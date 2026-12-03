@@ -14,3 +14,16 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). This draf
 The Cargo workspace is reduced to the two technical crates. Cargo.lock is an exact upstream resolution seed, not yet a validated standalone lock; reconcile it and test with --locked before merge. The copied crate README still contains monorepo links; update them after the exact snapshot is recorded. Keep publish=false; no package publishing or official releases.
 
 Protocol major in the NATS subject prefix, schema major at the suffix, complete versions in headers and explicit supported ranges remain unchanged. Preserve upstream tests and add an isolated broker lane and language-neutral schema checks. Do not remove upstream copies or repoint consumers until the SDK version, lock, DCO and gates are verified. Upstream PR #176 touches identity and #10 changes dependency resolution; synchronize their reviewed results.
+
+## Standalone checks (migration candidate)
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+sh tests/integration/messaging.sh
+python -m pip install -r tests/contracts/requirements.txt
+python tests/contracts/check.py
+```
+
+During lock reconciliation, CI runs Cargo metadata against the upstream lock seed, uploads the candidate lock for review, then runs locked checks. The job fails if Cargo changes the committed lock; a reviewed follow-up commit must contain the reconciled lock before the gate is green. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
