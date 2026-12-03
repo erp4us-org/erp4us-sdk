@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: ERP4US business requirements and product feedback
+    url: https://github.com/erp4us-org/erp4us/issues/new/choose
+    about: Submit strategic requirements, business scenarios and cross-repository proposals in the main repository.
