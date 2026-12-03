@@ -11,9 +11,17 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). This draf
 - Article schema and example are copied only to preserve the existing wire compatibility test. Master Data owns the business payload; no independent schema authority is declared yet.
 - `erpctl`, business services and domain-specific OpenAPI remain outside this SDK snapshot.
 
-The Cargo workspace is reduced to the two technical crates. Cargo.lock is an exact upstream resolution seed, not yet a validated standalone lock; reconcile it and test with --locked before merge. The copied crate README still contains monorepo links; update them after the exact snapshot is recorded. Keep publish=false; no package publishing or official releases.
+The Cargo workspace is reduced to the two technical crates. The standalone Cargo.lock was reconciled from the upstream seed and committed at `18fcce207f12edd6476cec3e107fb0c1234e1b68`; [SDK CI](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47063579887) passed the committed-lock gate. Keep `publish = false`; no package publishing or official releases. See the [messaging crate guide](crates/erp4us-messaging/README.md).
 
 Protocol major in the NATS subject prefix, schema major at the suffix, complete versions in headers and explicit supported ranges remain unchanged. Preserve upstream tests and add an isolated broker lane and language-neutral schema checks. Do not remove upstream copies or repoint consumers until the SDK version, lock, DCO and gates are verified. Upstream PR #176 touches identity and #10 changes dependency resolution; synchronize their reviewed results.
+
+## Versioning and consumer migration
+
+- Each Rust crate has its own package version (currently `0.1.0`); the NATS protocol major, payload schema major and producer service version are separate compatibility dimensions. A crate version does not imply a protocol or domain schema upgrade.
+- The envelope is the shared technical contract; the Article schema and example are compatibility fixtures, not a transfer of domain ownership. Non-Rust consumers use the JSON schemas, fixture and canonical wire specification with their own NATS client.
+- Until a coordinated cutover, consuming services continue to use the original workspace paths. Evaluate an immutable Git revision in a disposable downstream workspace before replacing those paths; do not use a floating branch or invent a published package.
+- Cargo patches are applied by the consuming workspace root. The existing `third-party/nkeys-compat` patch must be available and reconciled with the consumer's lockfile before switching to an external SDK revision. A passing standalone SDK lock does not prove consumer resolution.
+- Reconcile the reviewed upstream identity changes in [#176](https://github.com/erp4us-org/erp4us/pull/176) and dependency changes in [#10](https://github.com/erp4us-org/erp4us/pull/10) before cutover. Verify owner service builds and the public platform's real NATS integration using the exact candidate revision. Preserve historical fixtures, source paths and rollback to the original workspace until that evidence is accepted.
 
 ## Standalone checks (migration candidate)
 
@@ -26,4 +34,4 @@ python -m pip install -r tests/contracts/requirements.txt
 python tests/contracts/check.py
 ```
 
-During lock reconciliation, CI runs Cargo metadata against the upstream lock seed, uploads the candidate lock for review, then runs locked checks. The job fails if Cargo changes the committed lock; a reviewed follow-up commit must contain the reconciled lock before the gate is green. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
+CI verifies Cargo metadata, the committed standalone lock, Rust checks and the independent language-neutral contract lane. A lock change requires a reviewed dependency update; never accept an implicit change. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
