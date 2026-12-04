@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -125,7 +126,17 @@ def main():
         verify_resolution(metadata, args.sdk_revision)
         command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
         require(before == lock_inventory(lock), "Unrelated dependency drift after tests")
-        print("Pinned consumer unit-test rehearsal passed; no runtime claim.", flush=True)
+        print("Pinned consumer unit-test rehearsal passed.", flush=True)
+        # Reuse the pinned backend's existing isolated Mongo/JetStream proof.
+        # It checks the three exact ignored tests, scope and broker restart.
+        command(sys.executable, "tests/integration/joined_dispatch.py", cwd=workspace)
+        require(before == lock_inventory(lock), "Unrelated dependency drift after live proof")
+        metadata = json.loads(command(
+            "cargo", "metadata", "--locked", "--format-version", "1",
+            cwd=workspace, capture=True,
+        ))
+        verify_resolution(metadata, args.sdk_revision)
+        print("Pinned consumer joined dispatch rehearsal passed.", flush=True)
 
 
 if __name__ == "__main__":
