@@ -245,7 +245,10 @@ mod tests {
             ),
         ]);
         Auth(Arc::new(Policy {
-            keys: HashMap::from([("test".into(), DecodingKey::from_secret(TEST_KEY))]),
+            keys: HashMap::from([(
+                "test".into(),
+                DecodingKey::from_secret(TEST_KEY).expect("valid synthetic decoding key"),
+            )]),
             validation,
             principals,
         }))
@@ -263,7 +266,7 @@ mod tests {
                 "aud": "synthetic",
                 "exp": get_current_timestamp() + 300,
             }),
-            &EncodingKey::from_secret(key),
+            &EncodingKey::from_secret(key).expect("valid synthetic encoding key"),
         )
         .expect("encode synthetic access token");
         let mut headers = HeaderMap::new();
