@@ -171,12 +171,18 @@ impl Auth {
     }
 
     pub fn authorize_platform(&self, headers: &HeaderMap, permission: &str) -> Result<(), Denial> {
+        self.platform_actor(headers, permission).map(|_| ())
+    }
+
+    /// Return the verified actor for an explicit platform permission.
+    /// Tenant and organization grants do not authorize platform operations.
+    pub fn platform_actor(&self, headers: &HeaderMap, permission: &str) -> Result<Uuid, Denial> {
         let principal = self.authenticate(headers)?;
         principal
             .platform_permissions
             .iter()
             .any(|grant| grant == permission)
-            .then_some(())
+            .then_some(principal.actor_id)
             .ok_or(Denial::Forbidden)
     }
 }
@@ -196,4 +202,108 @@ fn scope_header(headers: &HeaderMap, name: &str) -> Result<Uuid, Denial> {
     one_header(headers, name)
         .and_then(|value| Uuid::try_parse(value).ok())
         .ok_or(Denial::InvalidScope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use jsonwebtoken::{EncodingKey, Header, encode, get_current_timestamp};
+    use serde_json::json;
+
+    const TEST_KEY: &[u8] = b"synthetic-unit-test-only-not-a-production-key";
+    const PERMISSION: &str = "platform.diagnostics.runtime.read";
+    const ACTOR: Uuid = Uuid::from_u128(42);
+
+    // Exercise authorization through verified test tokens, without altering the
+    // production RS256-only loader or requiring a network identity provider.
+    fn auth() -> Auth {
+        let mut validation = Validation::new(Algorithm::HS256);
+        validation.set_issuer(&["https://issuer.example.test"]);
+        validation.set_audience(&["synthetic"]);
+        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        let principals = HashMap::from([
+            (
+                "platform".into(),
+                Principal {
+                    actor_id: ACTOR,
+                    grants: vec![],
+                    platform_permissions: vec![PERMISSION.into()],
+                },
+            ),
+            (
+                "scoped".into(),
+                Principal {
+                    actor_id: Uuid::from_u128(43),
+                    grants: vec![Grant {
+                        tenant_id: Uuid::from_u128(1),
+                        organization_id: Uuid::from_u128(2),
+                        permissions: vec![PERMISSION.into()],
+                    }],
+                    platform_permissions: vec![],
+                },
+            ),
+        ]);
+        Auth(Arc::new(Policy {
+            keys: HashMap::from([("test".into(), DecodingKey::from_secret(TEST_KEY))]),
+            validation,
+            principals,
+        }))
+    }
+
+    fn headers(subject: &str, key: &[u8]) -> HeaderMap {
+        let mut jwt_header = Header::new(Algorithm::HS256);
+        jwt_header.kid = Some("test".into());
+        jwt_header.typ = Some("at+jwt".into());
+        let token = encode(
+            &jwt_header,
+            &json!({
+                "sub": subject,
+                "iss": "https://issuer.example.test",
+                "aud": "synthetic",
+                "exp": get_current_timestamp() + 300,
+            }),
+            &EncodingKey::from_secret(key),
+        )
+        .expect("encode synthetic access token");
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).expect("valid header"),
+        );
+        headers
+    }
+
+    #[test]
+    fn platform_actor_preserves_existing_authorization_and_returns_policy_actor() {
+        let auth = auth();
+        let headers = headers("platform", TEST_KEY);
+        assert!(matches!(auth.platform_actor(&headers, PERMISSION), Ok(actor) if actor == ACTOR));
+        assert!(auth.authorize_platform(&headers, PERMISSION).is_ok());
+        assert!(matches!(
+            auth.platform_actor(&headers, "platform.diagnostics.logs.read"),
+            Err(Denial::Forbidden)
+        ));
+    }
+
+    #[test]
+    fn platform_actor_rejects_scoped_grants_and_invalid_credentials() {
+        let auth = auth();
+        assert!(matches!(
+            auth.platform_actor(&headers("scoped", TEST_KEY), PERMISSION),
+            Err(Denial::Forbidden)
+        ));
+        assert!(matches!(
+            auth.platform_actor(&headers("unknown", TEST_KEY), PERMISSION),
+            Err(Denial::Forbidden)
+        ));
+        assert!(matches!(
+            auth.platform_actor(&headers("platform", b"wrong-test-key"), PERMISSION),
+            Err(Denial::Unauthenticated)
+        ));
+        assert!(matches!(
+            auth.platform_actor(&HeaderMap::new(), PERMISSION),
+            Err(Denial::Unauthenticated)
+        ));
+    }
 }
