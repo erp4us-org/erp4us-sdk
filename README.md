@@ -1,3 +1,41 @@
-# ERP4US SDK
+# ERP4US SDK — migration staging
 
-Public technical SDK staging repository. Migration is tracked in [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). No released SDK or production distribution is available yet.
+Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). This draft is a snapshot from source commit `dcb9bb8963594d25c5d6794d4a40a416c2d07c89`, not a released SDK. Original Git history and authoritative paths remain in the main repository until a coordinated cutover.
+
+## Candidate boundaries
+
+- `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
+- `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
+- `third-party/nkeys-compat`: existing workspace dependency patch; retain until upstream compatibility is reviewed.
+- `contracts/schemas/nats-envelope-v1.json`: shared protocol schema candidate.
+- Article schema and example are copied only to preserve the existing wire compatibility test. Master Data owns the business payload; no independent schema authority is declared yet.
+- `erpctl`, business services and domain-specific OpenAPI remain outside this SDK snapshot.
+
+The Cargo workspace is reduced to the two technical crates. The standalone Cargo.lock was reconciled from the upstream seed and committed at `18fcce207f12edd6476cec3e107fb0c1234e1b68`; [SDK CI](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47063579887) passed the committed-lock gate. Keep `publish = false`; no package publishing or official releases. See the [messaging crate guide](crates/erp4us-messaging/README.md).
+
+Protocol major in the NATS subject prefix, schema major at the suffix, complete versions in headers and explicit supported ranges remain unchanged. Preserve upstream tests and add an isolated broker lane and language-neutral schema checks. Do not remove upstream copies or repoint consumers until the SDK version, lock, DCO and gates are verified. Upstream PR #176 touches identity and #10 changes dependency resolution; synchronize their reviewed results.
+
+## Versioning and consumer migration
+
+- Each Rust crate has its own package version (currently `0.1.0`); the NATS protocol major, payload schema major and producer service version are separate compatibility dimensions. A crate version does not imply a protocol or domain schema upgrade.
+- The envelope is the shared technical contract; the Article schema and example are compatibility fixtures, not a transfer of domain ownership. Non-Rust consumers use the JSON schemas, fixture and canonical wire specification with their own NATS client.
+- Until a coordinated cutover, consuming services continue to use the original workspace paths. Evaluate an immutable Git revision in a disposable downstream workspace before replacing those paths; do not use a floating branch or invent a published package.
+- Cargo patches are applied by the consuming workspace root. The existing `third-party/nkeys-compat` patch must be available and reconciled with the consumer's lockfile before switching to an external SDK revision. A passing standalone SDK lock does not prove consumer resolution.
+- Reconcile the reviewed upstream identity changes in [#176](https://github.com/erp4us-org/erp4us/pull/176) and dependency changes in [#10](https://github.com/erp4us-org/erp4us/pull/10) before cutover. Verify owner service builds and the public platform's real NATS integration using the exact candidate revision. Preserve historical fixtures, source paths and rollback to the original workspace until that evidence is accepted.
+
+## Standalone checks (migration candidate)
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+sh tests/integration/messaging.sh
+python -m pip install -r tests/contracts/requirements.txt
+python tests/contracts/check.py
+```
+
+CI verifies Cargo metadata, the committed standalone lock, Rust checks and the independent language-neutral contract lane. A lock change requires a reviewed dependency update; never accept an implicit change. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
+
+## Pinned downstream rehearsal (candidate)
+
+The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision `9a7e749c228590bae37ab8afb0f98bc30fe5b87c` and SDK revision `13354b4242d3be21c3f4425c0a0e16852bb256b4`. It archives the exact backend into a temporary directory, substitutes only the two technical workspace dependencies with immutable Git revisions, retains the consuming root's nkeys patch, rejects unrelated lock package/source/checksum drift, and checks that both Sales and Inventory resolve both SDK crates before running their locked default tests. The original checkout and both committed locks are unchanged. This is a fixed baseline pin, not a check of arbitrary future SDK heads; advance it in a reviewed change after standalone CI. After the default tests, the workflow invokes the same pinned backend's `tests/integration/joined_dispatch.py` inside the disposable workspace, exercising the exact Sales → Inventory → Sales tests against isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery; dependency resolution and unrelated lock inventory are rechecked after the proof. A successful baseline run does not prove a new protocol change, artifact-qualified Platform installation, or release. The linked contract evolution and Platform runtime rehearsal remain separate acceptance criteria of erp4us#190.

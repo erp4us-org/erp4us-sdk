@@ -1,0 +1,32 @@
+name: Pinned SDK consumer rehearsal
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  consumer-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BACKEND_REVISION: 9a7e749c228590bae37ab8afb0f98bc30fe5b87c
+      SDK_REVISION: 13354b4242d3be21c3f4425c0a0e16852bb256b4
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: ${{ env.BACKEND_REVISION }}
+          path: backend-candidate
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Prove two owners use immutable SDK dependencies
+        run: python tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION"
