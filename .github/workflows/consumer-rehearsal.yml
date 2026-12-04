@@ -11,7 +11,8 @@ jobs:
     timeout-minutes: 45
     env:
       BACKEND_REVISION: 9a7e749c228590bae37ab8afb0f98bc30fe5b87c
-      SDK_REVISION: 13354b4242d3be21c3f4425c0a0e16852bb256b4
+      # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
+      SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
