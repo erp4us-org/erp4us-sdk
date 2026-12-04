@@ -35,3 +35,7 @@ python tests/contracts/check.py
 ```
 
 CI verifies Cargo metadata, the committed standalone lock, Rust checks and the independent language-neutral contract lane. A lock change requires a reviewed dependency update; never accept an implicit change. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
+
+## Pinned downstream rehearsal (candidate)
+
+The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision `9a7e749c228590bae37ab8afb0f98bc30fe5b87c` and SDK revision `13354b4242d3be21c3f4425c0a0e16852bb256b4`. It archives the exact backend into a temporary directory, substitutes only the two technical workspace dependencies with immutable Git revisions, retains the consuming root's nkeys patch, rejects unrelated lock package/source/checksum drift, and checks that both Sales and Inventory resolve both SDK crates before running their locked default tests. The original checkout and both committed locks are unchanged. This is a fixed baseline pin, not a check of arbitrary future SDK heads; advance it in a reviewed change after standalone CI. It is not a new protocol change, a live two-service NATS proof, or a release. The linked contract evolution and Platform runtime rehearsal remain separate acceptance criteria of erp4us#190.
