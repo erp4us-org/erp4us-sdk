@@ -12,8 +12,10 @@ import tempfile
 import tomllib
 
 SDK_URL = "https://github.com/erp4us-org/erp4us-sdk"
+SDK_VERSION = "0.1.0"
 SDK_CRATES = ("erp4us-identity", "erp4us-messaging")
 OWNERS = ("sales", "inventory")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def require(condition, message):
@@ -23,39 +25,59 @@ def require(condition, message):
 
 def command(*args, cwd, capture=False):
     return subprocess.run(
-        args, cwd=cwd, check=True, text=True, capture_output=capture
+        args, cwd=cwd, check=True, text=True, stdout=subprocess.PIPE if capture else None
     ).stdout
 
 
+def sdk_source(revision):
+    return f"git+{SDK_URL}?rev={revision}#{revision}"
+
+
 def prepare_manifest(path, revision):
-    original = path.read_text(encoding="utf-8")
-    expected = copy.deepcopy(tomllib.loads(original))
+    require(FULL_SHA.fullmatch(revision), "Expected a full SDK Git SHA")
+    original = path.read_bytes().decode("utf-8")
+    manifest = tomllib.loads(original)
+    dependencies = manifest.get("workspace", {}).get("dependencies", {})
+    expected = copy.deepcopy(manifest)
     updated = original
+    pins = {}
     for name in SDK_CRATES:
-        member = f"crates/{name}"
-        old = f'{name} = {{ path = "{member}", version = "0.1.0" }}'
-        new = f'{name} = {{ git = "{SDK_URL}", rev = "{revision}", version = "0.1.0" }}'
-        member_line = f'    "{member}",\n'
-        require(updated.count(old) == 1, f"Unexpected dependency definition: {name}")
-        require(updated.count(member_line) == 1, f"Unexpected workspace member: {member}")
-        updated = updated.replace(old, new).replace(member_line, "")
-        expected["workspace"]["members"].remove(member)
-        expected["workspace"]["dependencies"][name] = {
-            "git": SDK_URL,
-            "rev": revision,
-            "version": "0.1.0",
-        }
+        dependency = dependencies.get(name)
+        require(isinstance(dependency, dict), f"Missing workspace Git dependency: {name}")
+        pin = dependency.get("rev")
+        require(
+            isinstance(pin, str)
+            and FULL_SHA.fullmatch(pin)
+            and dependency == {"git": SDK_URL, "rev": pin, "version": SDK_VERSION},
+            f"Unexpected workspace Git pin: {name}",
+        )
+        # Match the reviewed declaration exactly; preserve all other manifest bytes.
+        old = f'{name} = {{ git = "{SDK_URL}", rev = "{pin}", version = "{SDK_VERSION}" }}'
+        pattern = re.compile(rf"^{re.escape(old)}(?=\r?$)", re.MULTILINE)
+        updated, count = pattern.subn(old.replace(f'rev = "{pin}"', f'rev = "{revision}"'), updated)
+        require(count == 1, f"Expected exactly one revision declaration: {name}")
+        expected["workspace"]["dependencies"][name]["rev"] = revision
+        pins[name] = pin
     require(tomllib.loads(updated) == expected, "Unexpected workspace manifest change")
-    path.write_text(updated, encoding="utf-8")
+    path.write_bytes(updated.encode("utf-8"))
+    return pins
 
 
-def lock_inventory(path):
-    packages = tomllib.loads(path.read_text(encoding="utf-8"))["package"]
-    return sorted(
-        (p["name"], p["version"], p.get("source", ""), p.get("checksum", ""))
-        for p in packages
-        if p["name"] not in SDK_CRATES
-    )
+def lock_inventory(path, pins):
+    lock = tomllib.loads(path.read_text(encoding="utf-8"))
+    packages = lock["package"]
+    for name in SDK_CRATES:
+        matches = [p for p in packages if p["name"] == name]
+        require(len(matches) == 1, f"Expected exactly one locked {name}")
+        package = matches[0]
+        require(
+            package["version"] == SDK_VERSION
+            and package.get("source") == sdk_source(pins[name])
+            and "checksum" not in package,
+            f"Unexpected lock entry for {name}: expected the exact SDK Git pin",
+        )
+    lock["package"] = [p for p in packages if p["name"] not in SDK_CRATES]
+    return lock
 
 
 def verify_resolution(metadata, revision):
@@ -66,9 +88,9 @@ def verify_resolution(metadata, revision):
         matches = [p for p in packages if p["name"] == name]
         require(len(matches) == 1, f"Expected exactly one resolved {name}")
         package = matches[0]
-        require(package["version"] == "0.1.0", f"Unexpected version of {name}")
+        require(package["version"] == SDK_VERSION, f"Unexpected version of {name}")
         require(
-            package["source"] == f"git+{SDK_URL}?rev={revision}#{revision}",
+            package["source"] == sdk_source(revision),
             f"{name} did not resolve from the exact SDK Git revision",
         )
         require(package["id"] not in metadata["workspace_members"], f"{name} remains local")
@@ -79,9 +101,69 @@ def verify_resolution(metadata, revision):
             if p["name"] == name and p["id"] in metadata["workspace_members"]
         ]
         require(len(owners) == 1, f"Unexpected workspace owner: {name}")
-        dependencies = set(nodes[owners[0]["id"]]["dependencies"])
+        dependencies = {
+            dep["pkg"]
+            for dep in nodes[owners[0]["id"]]["deps"]
+            if {"kind": None, "target": None} in dep["dep_kinds"]
+        }
         require(ids <= dependencies, f"{name} does not consume both pinned SDK crates")
         print(f"{name}: both technical dependencies resolve from {revision}", flush=True)
+
+
+def verify_originals(backend, backend_revision, sdk):
+    require(
+        command("git", "rev-parse", "HEAD", cwd=backend, capture=True).strip()
+        == backend_revision,
+        "Backend checkout is not the pinned revision",
+    )
+    require(
+        not command("git", "status", "--porcelain", "--untracked-files=no", cwd=backend, capture=True),
+        "Original backend checkout has tracked changes",
+    )
+    require(
+        not command("git", "status", "--porcelain", "--", "Cargo.lock", cwd=sdk, capture=True),
+        "Original SDK lock differs from the committed Cargo.lock",
+    )
+
+
+def rehearse(backend, backend_revision, sdk_revision):
+    # Only the disposable archive is edited. The original workspace remains untouched.
+    with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
+        root = Path(directory)
+        archive = root / "backend.tar"
+        workspace = root / "backend"
+        workspace.mkdir()
+        subprocess.run(
+            ["git", "archive", "--format=tar", "-o", str(archive), backend_revision],
+            cwd=backend, check=True,
+        )
+        with tarfile.open(archive) as source:
+            source.extractall(workspace, filter="data")
+        archive.unlink()
+        lock = workspace / "Cargo.lock"
+        before = lock_inventory(lock, prepare_manifest(workspace / "Cargo.toml", sdk_revision))
+        candidate_pins = dict.fromkeys(SDK_CRATES, sdk_revision)
+        # Reconcile the changed source IDs only in the disposable lock.
+        command("cargo", "metadata", "--format-version", "1", cwd=workspace, capture=True)
+        require(before == lock_inventory(lock, candidate_pins), "Unrelated dependency lock drift")
+        reconciled = lock.read_bytes()
+        metadata = json.loads(command(
+            "cargo", "metadata", "--locked", "--format-version", "1",
+            cwd=workspace, capture=True,
+        ))
+        verify_resolution(metadata, sdk_revision)
+        command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
+        require(reconciled == lock.read_bytes(), "Disposable lock changed after owner tests")
+        print("Pinned consumer unit-test rehearsal passed.", flush=True)
+        # Reuse the pinned backend's existing isolated Mongo/JetStream proof.
+        # It checks the three exact ignored tests, scope and broker restart.
+        command(sys.executable, "tests/integration/joined_dispatch.py", cwd=workspace)
+        metadata = json.loads(command(
+            "cargo", "metadata", "--locked", "--format-version", "1",
+            cwd=workspace, capture=True,
+        ))
+        require(reconciled == lock.read_bytes(), "Disposable lock changed after live proof")
+        verify_resolution(metadata, sdk_revision)
 
 
 def main():
@@ -91,52 +173,15 @@ def main():
     parser.add_argument("sdk_revision")
     args = parser.parse_args()
     for revision in (args.backend_revision, args.sdk_revision):
-        require(re.fullmatch(r"[0-9a-f]{40}", revision), "Expected a full Git SHA")
+        require(FULL_SHA.fullmatch(revision), "Expected a full Git SHA")
     backend = args.backend.resolve()
-    require(
-        command("git", "rev-parse", "HEAD", cwd=backend, capture=True).strip()
-        == args.backend_revision,
-        "Backend checkout is not the pinned revision",
-    )
-
-    # Only the disposable archive is edited. The original workspace remains untouched.
-    with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
-        root = Path(directory)
-        archive = root / "backend.tar"
-        workspace = root / "backend"
-        workspace.mkdir()
-        subprocess.run(
-            ["git", "archive", "--format=tar", "-o", str(archive), args.backend_revision],
-            cwd=backend, check=True,
-        )
-        with tarfile.open(archive) as source:
-            source.extractall(workspace, filter="data")
-        archive.unlink()
-        lock = workspace / "Cargo.lock"
-        before = lock_inventory(lock)
-        prepare_manifest(workspace / "Cargo.toml", args.sdk_revision)
-        # Reconcile the changed source IDs only in the disposable lock. Fail on
-        # any unrelated package version, source or registry checksum drift.
-        command("cargo", "metadata", "--format-version", "1", cwd=workspace, capture=True)
-        require(before == lock_inventory(lock), "Unrelated dependency lock drift")
-        metadata = json.loads(command(
-            "cargo", "metadata", "--locked", "--format-version", "1",
-            cwd=workspace, capture=True,
-        ))
-        verify_resolution(metadata, args.sdk_revision)
-        command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
-        require(before == lock_inventory(lock), "Unrelated dependency drift after tests")
-        print("Pinned consumer unit-test rehearsal passed.", flush=True)
-        # Reuse the pinned backend's existing isolated Mongo/JetStream proof.
-        # It checks the three exact ignored tests, scope and broker restart.
-        command(sys.executable, "tests/integration/joined_dispatch.py", cwd=workspace)
-        require(before == lock_inventory(lock), "Unrelated dependency drift after live proof")
-        metadata = json.loads(command(
-            "cargo", "metadata", "--locked", "--format-version", "1",
-            cwd=workspace, capture=True,
-        ))
-        verify_resolution(metadata, args.sdk_revision)
-        print("Pinned consumer joined dispatch rehearsal passed.", flush=True)
+    sdk = Path(__file__).resolve().parents[2]
+    verify_originals(backend, args.backend_revision, sdk)
+    try:
+        rehearse(backend, args.backend_revision, args.sdk_revision)
+    finally:
+        verify_originals(backend, args.backend_revision, sdk)
+    print("Pinned consumer joined dispatch rehearsal passed; original checkouts verified.", flush=True)
 
 
 if __name__ == "__main__":
