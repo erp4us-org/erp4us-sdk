@@ -31,14 +31,103 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Standalone development and checks
 
-Clone this public repository and use the Rust toolchain declared in `rust-toolchain.toml`, Python and Docker for the isolated integration test.
+### Verified development image
+
+Prefer the Linux amd64 SDK image for agent checks that do not need a Docker
+daemon. The [Platform runbook](https://github.com/erp4us-org/erp4us-platform/blob/46ec6438e3fb8923c23819daf91456eb89803b00/docs/development/sortie-images.md)
+describes the verification and isolation model. The successful
+[safe-four publication](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634)
+from Platform `main` at `46ec6438e3fb8923c23819daf91456eb89803b00`
+[verified the registry pull and attested the SDK manifest](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634/job/145754394770).
+Its [SDK smoke job](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634/job/145753006527)
+used SDK revision `b8f1f45e00a50b940be25dce859513b65331630f`.
+The publication tag is `source-46ec6438e3fb8923c23819daf91456eb89803b00-run-47545474634-1`;
+use the manifest subject digest in the commands below.
+
+Run from the root of your assigned, credential-free SDK clone as its
+non-root owner. Pull from the runner; keep any package-read credential on the
+runner. Mount only the SDK checkout at `/workspace`; match the owner's numeric
+UID and GID (the image defaults to `10001:10001`). Use synthetic repository
+fixtures. Do not mount a home directory, credentials, another checkout or a
+Docker socket, or run with `--privileged`. Keep Git writes on the host.
 
 ```sh
-git clone https://github.com/erp4us-org/erp4us-sdk.git
-cd erp4us-sdk
+(
+  set -eu
+  test "$(id -u)" -ne 0
+  test -d .git
+  image=ghcr.io/erp4us-org/erp4us-sortie-sdk@sha256:0f44ea1d67f731aed034ee17bd6b97712f6710da00e533bea92650bc305de7a3
+  docker pull --platform linux/amd64 "$image"
+  docker run --rm --init -i --platform linux/amd64 \
+    --user "$(id -u):$(id -g)" --workdir /workspace --env HOME=/tmp/sdk-home \
+    --mount "type=bind,src=$PWD,dst=/workspace" "$image" /bin/bash -s <<'CHECKS'
+set -eu
+umask 077
+export CARGO_HOME="$HOME/.cargo" CARGO_TARGET_DIR="$HOME/target" UV_CACHE_DIR="$HOME/.cache/uv"
+mkdir -p "$CARGO_HOME"
+id
+test "$(id -u)" -ne 0
+test -w "$PWD"
+test ! -S /var/run/docker.sock
+git --version
+git rev-parse HEAD
+rustc -V
+cargo -V
+cargo fmt --version
+cargo clippy --version
+python3 --version
+uv --version
+docker --version
+
+cargo metadata --locked --format-version 1 > /dev/null
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+git diff --exit-code -- Cargo.lock
+
+uv venv --python /usr/bin/python3 "$HOME/venv"
+uv pip install --python "$HOME/venv/bin/python" -r tests/contracts/requirements.txt
+"$HOME/venv/bin/python" -B tests/contracts/check.py
+"$HOME/venv/bin/python" -B tests/contracts/test_article_reader.py -v
+"$HOME/venv/bin/python" -B tests/integration/test_consumer.py -v
+CHECKS
+)
+```
+
+The commands use the bundled Rust toolchain (`rust-toolchain.toml`) and
+install Python requirements into a disposable uv environment. Public
+dependency downloads need network access during setup. Cargo and uv caches,
+the Python environment and Rust build outputs are container-local by default.
+If retaining download caches, scope them to this checkout and trust context
+and invalidate them on toolchain, architecture or lockfile changes. Keep
+credentials and build outputs out of reusable caches. Record the SDK
+revision, image digest, commands and results in the PR.
+
+### Native checks and live broker
+
+If Docker or the registry is unavailable, run the available checks natively
+on a disposable runner with the pinned Rust toolchain (including rustfmt and
+Clippy) and Python 3.13 as in CI. Record the limitation in the PR.
+For both real JetStream suites, run the commands directly on a disposable
+runner with its own Docker daemon: the harness publishes a random loopback
+port and removes its broker on exit. The socket-free image run above does
+not cover those checks. If no isolated daemon is available, you can exercise
+both clients against a disposable native JetStream server on loopback by
+setting `NATS_TEST_URL` for `cargo test --locked --workspace --test broker -- --ignored`
+and `python -B tests/contracts/article_jetstream.py -v` (install the
+hash-checked requirements below first). Record which broker and harness ran;
+the existing Docker-based CI gates still apply.
+
+```sh
+# From the SDK checkout root, in a disposable runner shell.
+scratch=$(mktemp -d)
+python3 -m venv "$scratch/venv"
+. "$scratch/venv/bin/activate"
+cargo metadata --locked --format-version 1 > /dev/null
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+git diff --exit-code -- Cargo.lock
 sh tests/integration/messaging.sh
 python -m pip install -r tests/contracts/requirements.txt
 python tests/contracts/check.py
