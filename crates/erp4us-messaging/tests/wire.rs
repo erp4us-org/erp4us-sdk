@@ -1,5 +1,5 @@
 use erp4us_messaging::{
-    Contract, Delivery, Envelope, Error, HeaderMap, Kind, Layer, Route, Scope, Subject,
+    Contract, Delivery, Envelope, Error, HeaderMap, Kind, Layer, Route, Scope, Subject, Version,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -59,11 +59,16 @@ struct CompatibilityFixture {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CompatibilityCase {
     name: String,
     subject: Option<String>,
     #[serde(default)]
     envelope: Map<String, Value>,
+    #[serde(default)]
+    remove_envelope_fields: Vec<String>,
+    #[serde(default)]
+    prepend_envelope_members: Map<String, Value>,
     #[serde(default)]
     headers: Map<String, Value>,
     expected: WireOutcome,
@@ -77,11 +82,12 @@ enum WireOutcome {
     MalformedSubject,
     UnsupportedProtocol,
     UnsupportedSchema,
+    InvalidEnvelope,
     InvalidHeader { name: String },
 }
 
 #[test]
-fn shared_envelope_version_and_header_compatibility() {
+fn shared_envelope_wire_compatibility() {
     let fixture: CompatibilityFixture = serde_json::from_str(include_str!(
         "../../../contracts/examples/nats/article-registered-envelope-compatibility.json"
     ))
@@ -96,14 +102,29 @@ fn shared_envelope_version_and_header_compatibility() {
             .as_deref()
             .unwrap_or_else(|| base["subject"].as_str().unwrap());
         let mut body = base["envelope"].clone();
-        body.as_object_mut().unwrap().extend(case.envelope);
+        let members = body.as_object_mut().unwrap();
+        members.extend(case.envelope);
+        for field in case.remove_envelope_fields {
+            assert!(members.remove(&field).is_some(), "{}: {field}", case.name);
+        }
+        let mut bytes = serde_json::to_vec(&body).unwrap();
+        if !case.prepend_envelope_members.is_empty() {
+            // Compose the JSON bytes directly; an object map would collapse duplicates.
+            let mut prefix = serde_json::to_vec(&case.prepend_envelope_members).unwrap();
+            *prefix.last_mut().unwrap() = b',';
+            prefix.extend_from_slice(&bytes[1..]);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&prefix).unwrap(),
+                body,
+                "{}",
+                case.name
+            );
+            bytes = prefix;
+        }
         let mut headers = base["headers"].as_object().unwrap().clone();
         headers.extend(case.headers);
-        let result = Envelope::<ArticleRegistered>::decode(
-            subject,
-            &wire_headers(&headers),
-            &serde_json::to_vec(&body).unwrap(),
-        );
+        let result =
+            Envelope::<ArticleRegistered>::decode(subject, &wire_headers(&headers), &bytes);
         let actual = match result {
             Ok(decoded) => {
                 assert_eq!(
@@ -114,7 +135,19 @@ fn shared_envelope_version_and_header_compatibility() {
                 );
                 WireOutcome::Accepted
             }
-            Err(Error::Deserialize(_)) => WireOutcome::MalformedVersion,
+            // Rust reports malformed SemVer through the same error as other JSON decode failures.
+            Err(Error::Deserialize(_))
+                if ["protocolVersion", "schemaVersion"]
+                    .into_iter()
+                    .any(|field| {
+                        body[field]
+                            .as_str()
+                            .is_some_and(|value| Version::parse(value).is_err())
+                    }) =>
+            {
+                WireOutcome::MalformedVersion
+            }
+            Err(Error::Deserialize(_) | Error::InvalidEnvelope(_)) => WireOutcome::InvalidEnvelope,
             Err(Error::InvalidSubject) => WireOutcome::MalformedSubject,
             Err(Error::UnsupportedProtocol) => WireOutcome::UnsupportedProtocol,
             Err(Error::UnsupportedSchema) => WireOutcome::UnsupportedSchema,

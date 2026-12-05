@@ -80,15 +80,12 @@ assert compatibility["base"] == "article-registered-v1.json"
 assert compatibility["cases"]
 for case in compatibility["cases"]:
     candidate = {**body, **case.get("envelope", {})}
+    for field in case.get("removeEnvelopeFields", ()):
+        del candidate[field]
+    # Schema validation sees the object after parsing, not duplicate JSON members.
     outcome = case["expected"]["outcome"]
-    errors = list(envelope.iter_errors(candidate))
-    if outcome == "malformedVersion":
-        assert [list(error.path) for error in errors] in (
-            [["protocolVersion"]],
-            [["schemaVersion"]],
-        ), case["name"]
-    else:
-        assert not errors, case["name"]
+    error_paths = [list(error.path) for error in envelope.iter_errors(candidate)]
+    assert error_paths == case.get("schemaErrorPaths", []), case["name"]
     if outcome in ("accepted", "unsupportedProtocol", "unsupportedSchema"):
         subject = case.get("subject", sample["subject"])
         candidate_headers = {**headers, **case.get("headers", {})}
