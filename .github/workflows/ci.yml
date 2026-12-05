@@ -37,6 +37,9 @@ jobs:
       - run: python -m pip install -r tests/contracts/requirements.txt
       - run: python tests/contracts/check.py
       - run: python -B tests/contracts/test_article_reader.py -v
+      - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
+      - name: Independent Python reader on isolated JetStream
+        run: sh tests/integration/messaging.sh python -B tests/contracts/article_jetstream.py -v
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -15,4 +15,7 @@ until docker exec "$container" wget -q -O /dev/null 'http://127.0.0.1:8222/healt
     sleep 1
 done
 address=$(docker port "$container" 4222/tcp)
-NATS_TEST_URL="nats://$address" cargo test --locked --workspace --test broker -- --ignored
+if [ "$#" -eq 0 ]; then
+    set -- cargo test --locked --workspace --test broker -- --ignored
+fi
+NATS_TEST_URL="nats://$address" "$@"
