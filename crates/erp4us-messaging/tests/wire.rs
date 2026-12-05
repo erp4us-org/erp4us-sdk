@@ -2,7 +2,7 @@ use erp4us_messaging::{
     Contract, Delivery, Envelope, Error, HeaderMap, Kind, Layer, Route, Scope, Subject,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -26,21 +26,103 @@ impl Contract for ArticleRegistered {
     const DELIVERY: Delivery = Delivery::JetStream("ERP4US_BUSINESS_EVENTS_V1");
 }
 
-fn fixture() -> (String, HeaderMap, Value) {
-    let mut data: Value = serde_json::from_str(include_str!(
+fn article_example() -> Value {
+    serde_json::from_str(include_str!(
         "../../../contracts/examples/nats/article-registered-v1.json"
     ))
-    .unwrap();
-    let raw = data["headers"].as_object().unwrap();
+    .unwrap()
+}
+
+fn wire_headers(raw: &Map<String, Value>) -> HeaderMap {
     let mut headers = HeaderMap::new();
     for (name, value) in raw {
-        headers.insert(name.as_str(), value.as_str().unwrap());
+        if !value.is_null() {
+            headers.append(name.as_str(), value.as_str().unwrap());
+        }
     }
+    headers
+}
+
+fn fixture() -> (String, HeaderMap, Value) {
+    let mut data = article_example();
     (
         data["subject"].as_str().unwrap().to_owned(),
-        headers,
+        wire_headers(data["headers"].as_object().unwrap()),
         data["envelope"].take(),
     )
+}
+
+#[derive(Deserialize)]
+struct CompatibilityFixture {
+    base: String,
+    cases: Vec<CompatibilityCase>,
+}
+
+#[derive(Deserialize)]
+struct CompatibilityCase {
+    name: String,
+    subject: Option<String>,
+    #[serde(default)]
+    envelope: Map<String, Value>,
+    #[serde(default)]
+    headers: Map<String, Value>,
+    expected: WireOutcome,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+enum WireOutcome {
+    Accepted,
+    MalformedVersion,
+    MalformedSubject,
+    UnsupportedProtocol,
+    UnsupportedSchema,
+    InvalidHeader { name: String },
+}
+
+#[test]
+fn shared_envelope_version_and_header_compatibility() {
+    let fixture: CompatibilityFixture = serde_json::from_str(include_str!(
+        "../../../contracts/examples/nats/article-registered-envelope-compatibility.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture.base, "article-registered-v1.json");
+    assert!(!fixture.cases.is_empty());
+
+    let base = article_example();
+    for case in fixture.cases {
+        let subject = case
+            .subject
+            .as_deref()
+            .unwrap_or_else(|| base["subject"].as_str().unwrap());
+        let mut body = base["envelope"].clone();
+        body.as_object_mut().unwrap().extend(case.envelope);
+        let mut headers = base["headers"].as_object().unwrap().clone();
+        headers.extend(case.headers);
+        let result = Envelope::<ArticleRegistered>::decode(
+            subject,
+            &wire_headers(&headers),
+            &serde_json::to_vec(&body).unwrap(),
+        );
+        let actual = match result {
+            Ok(decoded) => {
+                assert_eq!(
+                    serde_json::to_value(decoded).unwrap(),
+                    body,
+                    "{}",
+                    case.name
+                );
+                WireOutcome::Accepted
+            }
+            Err(Error::Deserialize(_)) => WireOutcome::MalformedVersion,
+            Err(Error::InvalidSubject) => WireOutcome::MalformedSubject,
+            Err(Error::UnsupportedProtocol) => WireOutcome::UnsupportedProtocol,
+            Err(Error::UnsupportedSchema) => WireOutcome::UnsupportedSchema,
+            Err(Error::InvalidHeader(name)) => WireOutcome::InvalidHeader { name: name.into() },
+            Err(error) => panic!("{}: unexpected error: {error}", case.name),
+        };
+        assert_eq!(actual, case.expected, "{}", case.name);
+    }
 }
 
 #[test]

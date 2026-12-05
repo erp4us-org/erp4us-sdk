@@ -1,0 +1,62 @@
+{
+  "base": "article-registered-v1.json",
+  "cases": [
+    {
+      "name": "case-insensitive version header and independent service version",
+      "envelope": {"serviceVersion": "3.2.1-rc.1+build.7"},
+      "headers": {
+        "Erp4us-Protocol-Version": null,
+        "erp4us-protocol-version": "1.0.0",
+        "Erp4us-Service-Version": "3.2.1-rc.1+build.7"
+      },
+      "expected": {"outcome": "accepted"}
+    },
+    {
+      "name": "malformed protocol major in the envelope",
+      "envelope": {"protocolVersion": "01.0.0"},
+      "headers": {"Erp4us-Protocol-Version": "01.0.0"},
+      "expected": {"outcome": "malformedVersion"}
+    },
+    {
+      "name": "malformed schema major in the envelope",
+      "envelope": {"schemaVersion": "01.0.0"},
+      "headers": {"Erp4us-Schema-Version": "01.0.0"},
+      "expected": {"outcome": "malformedVersion"}
+    },
+    {
+      "name": "noncanonical protocol major in the transport subject",
+      "subject": "v01.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.master-data.event.article.registered.v1",
+      "expected": {"outcome": "malformedSubject"}
+    },
+    {
+      "name": "unsupported protocol major with matching subject and header",
+      "subject": "v2.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.master-data.event.article.registered.v1",
+      "envelope": {
+        "messageType": "v2.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.master-data.event.article.registered.v1",
+        "protocolVersion": "2.0.0"
+      },
+      "headers": {"Erp4us-Protocol-Version": "2.0.0"},
+      "expected": {"outcome": "unsupportedProtocol"}
+    },
+    {
+      "name": "unsupported schema major with matching subject and header",
+      "subject": "v1.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.master-data.event.article.registered.v2",
+      "envelope": {
+        "messageType": "v1.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.master-data.event.article.registered.v2",
+        "schemaVersion": "2.0.0"
+      },
+      "headers": {"Erp4us-Schema-Version": "2.0.0"},
+      "expected": {"outcome": "unsupportedSchema"}
+    },
+    {
+      "name": "schema version header differs within the same major",
+      "headers": {"Erp4us-Schema-Version": "1.0.1"},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Schema-Version"}
+    },
+    {
+      "name": "duplicate protocol version header with identical value",
+      "headers": {"erp4us-protocol-version": "1.0.0"},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Protocol-Version"}
+    }
+  ]
+}

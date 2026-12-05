@@ -25,6 +25,23 @@ def validator(name):
     )
 
 
+def check_version_metadata(subject, headers, body, name):
+    assert subject == body["messageType"], name
+    parts = subject.split(".")
+    assert parts[0] == "v" + body["protocolVersion"].split(".")[0], name
+    assert parts[-1] == "v" + body["schemaVersion"].split(".")[0], name
+    for field, header in (
+        ("protocolVersion", "erp4us-protocol-version"),
+        ("schemaVersion", "erp4us-schema-version"),
+        ("serviceVersion", "erp4us-service-version"),
+    ):
+        values = [
+            value for key, value in headers.items()
+            if key.lower() == header and value is not None
+        ]
+        assert values == [body[field]], (name, header)
+
+
 sample = json.loads((root / "examples/nats/article-registered-v1.json").read_text())
 body = sample["envelope"]
 headers = sample["headers"]
@@ -32,13 +49,8 @@ envelope = validator("nats-envelope-v1.json")
 article = validator("nats-article-registered-v1.json")
 envelope.validate(body)
 article.validate(body)
-assert sample["subject"] == body["messageType"]
-assert sample["subject"].split(".")[0] == "v" + body["protocolVersion"].split(".")[0]
-assert sample["subject"].split(".")[-1] == "v" + body["schemaVersion"].split(".")[0]
+check_version_metadata(sample["subject"], headers, body, "Article v1 example")
 for field, header in (
-    ("protocolVersion", "Protocol-Version"),
-    ("schemaVersion", "Schema-Version"),
-    ("serviceVersion", "Service-Version"),
     ("messageId", "Message-Id"),
     ("correlationId", "Correlation-Id"),
     ("sourceService", "Source"),
@@ -59,4 +71,27 @@ bad = deepcopy(body)
 del bad["payload"]["articleId"]
 assert not article.is_valid(bad)
 assert not article.is_valid({**body, "schemaVersion": "2.0.0"})
+
+# A schema only sees the JSON envelope, not NATS metadata or consumer version bounds.
+compatibility = json.loads(
+    (root / "examples/nats/article-registered-envelope-compatibility.json").read_text()
+)
+assert compatibility["base"] == "article-registered-v1.json"
+assert compatibility["cases"]
+for case in compatibility["cases"]:
+    candidate = {**body, **case.get("envelope", {})}
+    outcome = case["expected"]["outcome"]
+    errors = list(envelope.iter_errors(candidate))
+    if outcome == "malformedVersion":
+        assert [list(error.path) for error in errors] in (
+            [["protocolVersion"]],
+            [["schemaVersion"]],
+        ), case["name"]
+    else:
+        assert not errors, case["name"]
+    if outcome in ("accepted", "unsupportedProtocol", "unsupportedSchema"):
+        subject = case.get("subject", sample["subject"])
+        candidate_headers = {**headers, **case.get("headers", {})}
+        check_version_metadata(subject, candidate_headers, candidate, case["name"])
+
 print("SDK envelope and Article compatibility fixture checks passed")
