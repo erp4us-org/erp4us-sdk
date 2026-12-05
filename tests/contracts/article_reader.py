@@ -46,6 +46,39 @@ def fits_u64(digits: str) -> bool:
     return (len(digits), digits) <= (len(MAX_U64), MAX_U64)
 
 
+def parse_envelope(body: bytes) -> dict:
+    duplicates = []
+
+    def collect_members(pairs):
+        obj = {}
+        repeated = set()
+        for key, value in pairs:
+            if key in obj:
+                repeated.add(key)
+            obj[key] = value
+        if repeated:
+            duplicates.append((obj, repeated))
+        return obj
+
+    try:
+        envelope = json.loads(body.decode("utf-8"), object_pairs_hook=collect_members)
+    except (ValueError, RecursionError):
+        raise RejectedMessage("invalidEnvelope") from None
+    if not isinstance(envelope, dict):
+        raise RejectedMessage("invalidEnvelope")
+
+    # Rust's typed envelope and Actor reject repeated known members. The owner
+    # payload and unknown additive fields are outside this metadata check.
+    fields = SCHEMA["properties"]
+    actor = envelope.get("actor")
+    for obj, repeated in duplicates:
+        if (obj is envelope and repeated.intersection(fields)) or (
+            obj is actor and repeated.intersection(fields["actor"]["properties"])
+        ):
+            raise RejectedMessage("invalidEnvelope")
+    return envelope
+
+
 def read_article(subject: str, header_entries: list[tuple[str, str]], body: bytes) -> dict:
     """Return the shared envelope; keep the payload opaque to the transport reader."""
     if not SUBJECT.fullmatch(subject):
@@ -58,12 +91,7 @@ def read_article(subject: str, header_entries: list[tuple[str, str]], body: byte
     ):
         raise RejectedMessage("malformedSubject")
 
-    try:
-        envelope = json.loads(body.decode("utf-8"))
-    except (ValueError, RecursionError):
-        raise RejectedMessage("invalidEnvelope") from None
-    if not isinstance(envelope, dict):
-        raise RejectedMessage("invalidEnvelope")
+    envelope = parse_envelope(body)
     for field in ("protocolVersion", "schemaVersion"):
         version = envelope.get(field)
         if not (

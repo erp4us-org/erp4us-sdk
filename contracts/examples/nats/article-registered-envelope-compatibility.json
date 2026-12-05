@@ -15,12 +15,14 @@
       "name": "malformed protocol major in the envelope",
       "envelope": {"protocolVersion": "01.0.0"},
       "headers": {"Erp4us-Protocol-Version": "01.0.0"},
+      "schemaErrorPaths": [["protocolVersion"]],
       "expected": {"outcome": "malformedVersion"}
     },
     {
       "name": "malformed schema major in the envelope",
       "envelope": {"schemaVersion": "01.0.0"},
       "headers": {"Erp4us-Schema-Version": "01.0.0"},
+      "schemaErrorPaths": [["schemaVersion"]],
       "expected": {"outcome": "malformedVersion"}
     },
     {
@@ -57,6 +59,121 @@
       "name": "duplicate protocol version header with identical value",
       "headers": {"erp4us-protocol-version": "1.0.0"},
       "expected": {"outcome": "invalidHeader", "name": "Erp4us-Protocol-Version"}
+    },
+    {
+      "name": "tenant envelope and header agree but differ from subject scope",
+      "envelope": {"tenantId": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "headers": {"Erp4us-Tenant-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "tenant header differs from envelope and subject scope",
+      "headers": {"Erp4us-Tenant-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Tenant-Id"}
+    },
+    {
+      "name": "organization header differs from envelope",
+      "headers": {"Erp4us-Organization-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Organization-Id"}
+    },
+    {
+      "name": "system scope carries an organization",
+      "subject": "v1.business.system.master-data.event.article.registered.v1",
+      "envelope": {"messageType": "v1.business.system.master-data.event.article.registered.v1"},
+      "removeEnvelopeFields": ["tenantId"],
+      "headers": {"Erp4us-Tenant-Id": null},
+      "schemaErrorPaths": [[]],
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "tenant message lacks its actor",
+      "removeEnvelopeFields": ["actor"],
+      "schemaErrorPaths": [[]],
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "actor ID is whitespace only",
+      "envelope": {"actor": {"id": " \t", "kind": "user"}},
+      "schemaErrorPaths": [["actor", "id"]],
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "actor kind is unknown",
+      "envelope": {"actor": {"id": "demo-user", "kind": "external"}},
+      "schemaErrorPaths": [["actor", "kind"]],
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "conflicting duplicate tenant member precedes the valid member",
+      "prependEnvelopeMembers": {"tenantId": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "conflicting duplicate actor member precedes the valid member",
+      "prependEnvelopeMembers": {"actor": {"id": "other-demo-user", "kind": "service"}},
+      "expected": {"outcome": "invalidEnvelope"}
+    },
+    {
+      "name": "missing required message ID header",
+      "headers": {"Erp4us-Message-Id": null},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Message-Id"}
+    },
+    {
+      "name": "missing tenant header on a tenant message",
+      "headers": {"Erp4us-Tenant-Id": null},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Tenant-Id"}
+    },
+    {
+      "name": "missing organization header when present in the envelope",
+      "headers": {"Erp4us-Organization-Id": null},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Organization-Id"}
+    },
+    {
+      "name": "conflicting duplicate organization header with mixed casing",
+      "headers": {"erp4us-organization-id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": {"outcome": "invalidHeader", "name": "Erp4us-Organization-Id"}
+    },
+    {
+      "name": "replay at the u64 sequence limit with case-insensitive header names",
+      "headers": {
+        "Erp4us-Tenant-Id": null,
+        "erp4us-tenant-id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+        "Erp4us-Organization-Id": null,
+        "ERP4US-ORGANIZATION-ID": "dd3fe796-c817-4208-a894-00e162be15cd",
+        "Nats-Msg-Id": null,
+        "nats-msg-id": "replay-18446744073709551615-0fdcdca2-08d9-46e4-9978-d4d0bd381c01"
+      },
+      "expected": {"outcome": "accepted"}
+    },
+    {
+      "name": "durable message lacks its deduplication header",
+      "headers": {"Nats-Msg-Id": null},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
+    },
+    {
+      "name": "duplicate durable deduplication header with mixed casing",
+      "headers": {"nats-msg-id": "0fdcdca2-08d9-46e4-9978-d4d0bd381c01"},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
+    },
+    {
+      "name": "replay sequence is zero",
+      "headers": {"Nats-Msg-Id": "replay-0-0fdcdca2-08d9-46e4-9978-d4d0bd381c01"},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
+    },
+    {
+      "name": "replay sequence has a leading zero",
+      "headers": {"Nats-Msg-Id": "replay-042-0fdcdca2-08d9-46e4-9978-d4d0bd381c01"},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
+    },
+    {
+      "name": "replay sequence exceeds u64",
+      "headers": {"Nats-Msg-Id": "replay-18446744073709551616-0fdcdca2-08d9-46e4-9978-d4d0bd381c01"},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
+    },
+    {
+      "name": "replay suffix is a different UUID from the envelope message ID",
+      "headers": {"Nats-Msg-Id": "replay-42-ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
+      "expected": {"outcome": "invalidHeader", "name": "Nats-Msg-Id"}
     }
   ]
 }

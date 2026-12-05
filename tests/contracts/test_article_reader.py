@@ -23,12 +23,14 @@ class ArticleReaderTest(unittest.TestCase):
     def read(self, subject, headers, envelope):
         return read_article(subject, headers, json.dumps(envelope).encode("utf-8"))
 
-    def assert_rejection(self, expected, *, subject=None, headers=None, envelope=None):
+    def assert_rejection(self, expected, *, subject=None, headers=None, envelope=None, body=None):
+        if body is None:
+            body = json.dumps(self.envelope if envelope is None else envelope).encode("utf-8")
         with self.assertRaises(RejectedMessage) as rejected:
-            self.read(
+            read_article(
                 self.subject if subject is None else subject,
                 list(self.headers.items()) if headers is None else headers,
-                self.envelope if envelope is None else envelope,
+                body,
             )
         actual = {"outcome": rejected.exception.outcome}
         if rejected.exception.header is not None:
@@ -44,20 +46,25 @@ class ArticleReaderTest(unittest.TestCase):
     def test_shared_compatibility_vectors(self):
         vectors = load("article-registered-envelope-compatibility.json")
         self.assertEqual(vectors["base"], "article-registered-v1.json")
-        self.assertEqual(len(vectors["cases"]), 8)
+        self.assertTrue(vectors["cases"])
         for case in vectors["cases"]:
             with self.subTest(case=case["name"]):
                 subject = case.get("subject", self.subject)
                 envelope = {**self.envelope, **case.get("envelope", {})}
+                for field in case.get("removeEnvelopeFields", ()):
+                    del envelope[field]
                 raw_headers = {**self.headers, **case.get("headers", {})}
                 headers = [(key, value) for key, value in raw_headers.items() if value is not None]
+                body = json.dumps(envelope)
+                if prefix := case.get("prependEnvelopeMembers"):
+                    body = json.dumps(prefix)[:-1] + "," + body[1:]
+                    self.assertEqual(json.loads(body), envelope)
+                body = body.encode("utf-8")
                 expected = case["expected"]
                 if expected["outcome"] == "accepted":
-                    self.assertEqual(self.read(subject, headers, envelope), envelope)
+                    self.assertEqual(read_article(subject, headers, body), envelope)
                 else:
-                    self.assert_rejection(
-                        expected, subject=subject, headers=headers, envelope=envelope
-                    )
+                    self.assert_rejection(expected, subject=subject, headers=headers, body=body)
 
     def test_matching_patch_versions_outside_either_supported_range(self):
         for axis in ("Protocol", "Schema"):
@@ -106,17 +113,18 @@ class ArticleReaderTest(unittest.TestCase):
                     {"outcome": "invalidHeader", "name": name}, headers=headers
                 )
 
-    def test_jetstream_replay_key_preserves_message_id(self):
-        key = "Nats-Msg-Id"
-        message_id = self.envelope["messageId"]
-        valid = {**self.headers, key: f"replay-42-{message_id}"}
-        self.assertEqual(self.read(self.subject, list(valid.items()), self.envelope), self.envelope)
-        for invalid in (f"replay-0-{message_id}", f"replay-42-{self.envelope['tenantId']}"):
-            with self.subTest(key=invalid):
-                headers = {**self.headers, key: invalid}
-                self.assert_rejection(
-                    {"outcome": "invalidHeader", "name": key}, headers=list(headers.items())
-                )
+    def test_duplicate_actor_member_is_invalid_envelope(self):
+        body = json.dumps(self.envelope).replace(
+            '"kind": "user"', '"kind": "service", "kind": "user"', 1
+        )
+        self.assert_rejection({"outcome": "invalidEnvelope"}, body=body.encode("utf-8"))
+
+    def test_duplicate_detection_does_not_apply_to_owner_payload(self):
+        body = json.dumps(self.envelope).replace(
+            '"payload": {', '"payload": {"tenantId": "first", "tenantId": "last", ', 1
+        )
+        decoded = read_article(self.subject, list(self.headers.items()), body.encode("utf-8"))
+        self.assertEqual(decoded, json.loads(body))
 
     def test_invalid_json_and_non_object_body(self):
         for body in (b"{", b"[]", b"\xff"):
