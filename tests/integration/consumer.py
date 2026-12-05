@@ -16,6 +16,11 @@ SDK_VERSION = "0.1.0"
 SDK_CRATES = ("erp4us-identity", "erp4us-messaging")
 OWNERS = ("sales", "inventory")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+SHARED_FIXTURES = (
+    ("Shared protocol envelope schema", "contracts/schemas/nats-envelope-v1.json"),
+    ("Master Data Article Registered schema", "contracts/schemas/nats-article-registered-v1.json"),
+    ("Master Data Article Registered example", "contracts/examples/nats/article-registered-v1.json"),
+)
 
 
 def require(condition, message):
@@ -126,6 +131,34 @@ def verify_originals(backend, backend_revision, sdk):
     )
 
 
+def fixture_object(backend, *args):
+    try:
+        return subprocess.run(
+            ["git", "--no-lazy-fetch", "--no-replace-objects", "cat-file", *args],
+            cwd=backend, capture_output=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"Cannot read local backend Git objects: {error}") from error
+
+
+def verify_fixtures(backend, revision, sdk):
+    require(FULL_SHA.fullmatch(revision), "Expected a full backend Git SHA")
+    commit = fixture_object(backend, "-t", revision)
+    require(
+        commit.returncode == 0 and commit.stdout == b"commit\n",
+        f"Backend pin {revision} is not an available local commit; no fetch was attempted",
+    )
+    for label, path in SHARED_FIXTURES:
+        blob = fixture_object(backend, "blob", f"{revision}:{path}")
+        require(blob.returncode == 0, f"{label}: missing blob {path} at backend {revision}")
+        try:
+            sdk_bytes = (sdk / path).read_bytes()
+        except OSError as error:
+            raise SystemExit(f"{label}: cannot read SDK fixture {path}: {error}") from error
+        require(sdk_bytes == blob.stdout, f"{label}: byte drift in {path} against backend {revision}")
+        print(f"{label}: {path} matches backend {revision} byte for byte", flush=True)
+
+
 def rehearse(backend, backend_revision, sdk_revision):
     # Only the disposable archive is edited. The original workspace remains untouched.
     with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
@@ -170,13 +203,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backend", type=Path)
     parser.add_argument("backend_revision")
-    parser.add_argument("sdk_revision")
+    parser.add_argument("sdk_revision", nargs="?")
+    parser.add_argument(
+        "--fixtures-only", action="store_true",
+        help="compare SDK files with pinned local backend Git blobs without network or runtime tests",
+    )
     args = parser.parse_args()
-    for revision in (args.backend_revision, args.sdk_revision):
-        require(FULL_SHA.fullmatch(revision), "Expected a full Git SHA")
     backend = args.backend.resolve()
     sdk = Path(__file__).resolve().parents[2]
+    if args.fixtures_only:
+        if args.sdk_revision is not None:
+            parser.error("--fixtures-only compares the current SDK files; omit sdk_revision")
+        verify_fixtures(backend, args.backend_revision, sdk)
+        return
+    if args.sdk_revision is None:
+        parser.error("sdk_revision is required for the full rehearsal")
+    for revision in (args.backend_revision, args.sdk_revision):
+        require(FULL_SHA.fullmatch(revision), "Expected a full Git SHA")
     verify_originals(backend, args.backend_revision, sdk)
+    verify_fixtures(backend, args.backend_revision, sdk)
     try:
         rehearse(backend, args.backend_revision, args.sdk_revision)
     finally:
