@@ -1,10 +1,11 @@
 """Synthetic, offline checks for the pinned consumer rehearsal guards."""
 
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from consumer import lock_inventory, prepare_manifest, verify_resolution
+from consumer import lock_inventory, prepare_manifest, verify_fixtures, verify_resolution
 
 
 OLD = "a" * 40
@@ -148,6 +149,96 @@ class ConsumerTest(unittest.TestCase):
         resolved["resolve"]["nodes"][1]["deps"][0]["dep_kinds"][0]["kind"] = "dev"
         with self.assertRaisesRegex(SystemExit, "inventory does not consume both"):
             verify_resolution(resolved, CANDIDATE)
+
+
+class FixtureDriftTest(unittest.TestCase):
+    FIXTURES = {
+        "contracts/schemas/nats-envelope-v1.json": b'{"title": "Synthetic envelope"}\n',
+        "contracts/schemas/nats-article-registered-v1.json": b'{"title": "Synthetic Article"}\n',
+        "contracts/examples/nats/article-registered-v1.json": b'{"sku": "SYNTHETIC"}\n',
+    }
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.backend = root / "backend"
+        self.backend.mkdir()
+        self.sdk = root / "sdk"
+        self.git("init", "--quiet", "--template=")
+        for path, data in self.FIXTURES.items():
+            for checkout in (self.backend, self.sdk):
+                fixture = checkout / path
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.write_bytes(data)
+        self.pin = self.commit_fixtures()
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Fixture Test", "-c", "user.email=fixture@example.test",
+             "-c", "commit.gpgsign=false", *args],
+            cwd=self.backend, text=True,
+        ).strip()
+
+    def commit_fixtures(self):
+        self.git("add", "contracts")
+        self.git("commit", "--quiet", "-m", "Synthetic fixtures")
+        return self.git("rev-parse", "HEAD")
+
+    def test_compares_local_commit_even_when_backend_head_and_worktree_differ(self):
+        path, data = next(iter(self.FIXTURES.items()))
+        fixture = self.backend / path
+        fixture.write_bytes(data + b"\n")
+        other_pin = self.commit_fixtures()
+        fixture.write_bytes(data)
+        verify_fixtures(self.backend, self.pin, self.sdk)
+        with self.assertRaisesRegex(SystemExit, f"byte drift.*{other_pin}"):
+            verify_fixtures(self.backend, other_pin, self.sdk)
+        self.assertEqual(self.git("rev-parse", "HEAD"), other_pin)
+        self.assertEqual(fixture.read_bytes(), data)
+
+    def test_rejects_formatting_only_sdk_drift_for_each_fixture(self):
+        for path, data in self.FIXTURES.items():
+            with self.subTest(path=path):
+                fixture = self.sdk / path
+                changed = data.replace(b"\n", b"\r\n")
+                fixture.write_bytes(changed)
+                with self.assertRaisesRegex(SystemExit, f"byte drift in {path}"):
+                    verify_fixtures(self.backend, self.pin, self.sdk)
+                self.assertEqual(fixture.read_bytes(), changed)
+                fixture.write_bytes(data)
+
+    def test_rejects_floating_short_and_unavailable_pins_offline(self):
+        for pin in ("HEAD", self.pin[:12]):
+            with self.subTest(pin=pin), self.assertRaisesRegex(SystemExit, "full backend Git SHA"):
+                verify_fixtures(self.backend, pin, self.sdk)
+        for pin in ("0" * 40, self.git("rev-parse", "HEAD^{tree}")):
+            with self.subTest(pin=pin), self.assertRaisesRegex(SystemExit, "no fetch was attempted"):
+                verify_fixtures(self.backend, pin, self.sdk)
+
+    def test_does_not_lazy_fetch_an_available_promised_blob(self):
+        partial = self.backend.parent / "partial"
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.git("clone", "--quiet", "--no-checkout", "--filter=blob:none",
+                 self.backend.as_uri(), str(partial))
+        path, data = next(iter(self.FIXTURES.items()))
+        with self.assertRaisesRegex(SystemExit, f"missing blob {path}"):
+            verify_fixtures(partial, self.pin, self.sdk)
+        # A regular Git read can retrieve the same blob from the local file remote.
+        self.assertEqual(self.git("-C", str(partial), "cat-file", "blob", f"{self.pin}:{path}"),
+                         data.decode().strip())
+
+    def test_rejects_fixture_missing_from_either_side(self):
+        path, data = next(iter(self.FIXTURES.items()))
+        fixture = self.sdk / path
+        fixture.unlink()
+        with self.assertRaisesRegex(SystemExit, f"cannot read SDK fixture {path}"):
+            verify_fixtures(self.backend, self.pin, self.sdk)
+        fixture.write_bytes(data)
+        (self.backend / path).unlink()
+        missing_pin = self.commit_fixtures()
+        with self.assertRaisesRegex(SystemExit, f"missing blob {path}"):
+            verify_fixtures(self.backend, missing_pin, self.sdk)
 
 
 if __name__ == "__main__":

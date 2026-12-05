@@ -56,6 +56,15 @@ The Python example uses one durable pull consumer with explicit acknowledgements
 
 The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision [`e1fb71341c6a00cd9951e82f03364633de3108c0`](https://github.com/erp4us-org/erp4us/actions/runs/47499616518) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
 
+Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The comparison provides evidence for the coordinated handoff while preserving the [current ownership](#contract-ownership).
+
+Run just the comparison offline with Python and Git 2.45 or newer. Supply a full backend commit SHA whose commit and fixture blobs are already in the local repository. The command reads the current SDK files and the pinned backend blobs, irrespective of the backend's checked-out files. It exits nonzero if the pin or any fixture is unavailable; it never fetches or updates either repository.
+
+```sh
+python tests/integration/consumer.py /path/to/public/backend \
+  e1fb71341c6a00cd9951e82f03364633de3108c0 --fixtures-only
+```
+
 The workflow then runs the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit:
 
 ```sh
