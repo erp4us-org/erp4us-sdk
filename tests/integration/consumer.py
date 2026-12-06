@@ -218,6 +218,10 @@ def rehearse(backend, backend_revision, sdk, sdk_revision):
         verify_resolution(metadata, sdk_revision)
         verify_adopted_envelope(workspace, sdk)
         require(reconciled == lock.read_bytes(), "Disposable lock changed after envelope gate")
+        command(
+            sys.executable, "-B", str(sdk / "tests/contracts/owner_envelope_compatibility.py"),
+            str(workspace), cwd=workspace,
+        )
         command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
         require(reconciled == lock.read_bytes(), "Disposable lock changed after owner tests")
         print("Pinned consumer unit-test rehearsal passed.", flush=True)
