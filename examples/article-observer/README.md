@@ -163,3 +163,34 @@ The observer checks the organization in the envelope. The package confers no
 authority. Operator approval, registration, activation, discovery,
 deactivation and rollback remain with backend/Platform in
 [erp4us#20](https://github.com/erp4us-org/erp4us/issues/20).
+
+### Registry admission rehearsal
+
+The backend's [registration API](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/contracts/openapi/registry-observer-v1.yaml)
+accepts the raw index and all six indexed documents as verbatim UTF-8 strings.
+`publisherId` and `bundleSha256` come from the separate host approval;
+tenant and organization are request headers that must match the verified
+operator's grant and the approval. The manifest's publisher text and the
+Article example's event scope do not supply those values.
+
+With the Python environment above, Git 2.45+, OpenSSL and the pinned Rust
+toolchain, run from the SDK root against a local backend Git repository that
+contains commit `cfb16754ef3386bef893c62d5a461387fc51f18f`:
+
+```sh
+"$scratch/venv/bin/python" -B tests/integration/observer_admission.py /path/to/public/backend \
+  --bundle-root "$scratch/observer-bundle"
+```
+
+Omit `--bundle-root` to use the SDK checkout's `contracts/` directly. The
+rehearsal builds the pinned Registry with its committed lock in a temporary
+directory, compares the SDK-derived request with the backend's synthetic
+submission, and validates it against the owner's OpenAPI. It then uses the
+backend's synthetic identity fixture over loopback HTTP. It checks that an
+exact submission registers once, preserves the manifest and audits the
+approved actor, publisher, digest and scope. Wrong identity, scope or publisher,
+changed index or inventory, unsupported versions and incompatible references
+are rejected, including when tampered documents are rehashed. The Registry
+remains in the `registered` phase with no discoverable observer. This is
+synthetic admission evidence; it does not qualify the runtime artifact or
+exercise activation, deployment or broker grant changes.
