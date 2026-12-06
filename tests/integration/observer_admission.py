@@ -11,7 +11,6 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from jsonschema import Draft202012Validator
 from openapi_spec_validator import validate
@@ -21,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND_REVISION = "76cd182b8c3c2760bdacae6dc863237ba7b89e9e"
 BACKEND_LOCK_SHA256 = "a5000e003ad47f45bba2a75aa3f42ea48526d811f279bc2fb281b78f345b270b"
 sys.path.insert(0, str(ROOT / "contracts"))
+sys.path.insert(0, str(ROOT / "examples/article-observer"))
+from verify_grant_plan import verify_grant_plan
 from verify_observer_bundle import INDEX, MANIFEST, read_document, read_file, verify_bundle
 
 
@@ -48,27 +49,6 @@ def validate_json(api, message, value):
         # Keep the owner document's local references resolvable.
         "components": api["components"],
     }, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(value)
-
-
-def assert_grant_plan(plan, scope, manifest):
-    stream = "ERP4US_BUSINESS_EVENTS_V1"
-    # The reviewed plan reserves a durable for the tenant/organization pair.
-    scope_bytes = UUID(scope["tenant"]).bytes + UUID(scope["organization"]).bytes
-    durable = "article-observer-" + sha256(scope_bytes).hexdigest()[:40]
-    consumer = f"{stream}.{durable}"
-    assert plan == {
-        "tenantId": scope["tenant"],
-        "organizationId": scope["organization"],
-        "stream": stream,
-        "durable": durable,
-        "filterSubject": manifest["messaging"][0]["subject"].replace("{tenantId}", scope["tenant"]),
-        "publish": [
-            f"$JS.API.CONSUMER.INFO.{consumer}",
-            f"$JS.API.CONSUMER.MSG.NEXT.{consumer}",
-            f"$JS.ACK.{consumer}.>",
-        ],
-        "subscribe": ["_INBOX.article-observer.>"],
-    }
 
 
 def exercise(owner, env, api, bundle):
@@ -131,7 +111,7 @@ def exercise(owner, env, api, bundle):
         owner.call(port, (403,), activate, body=change, organization=owner.identity.OTHER_ORGANIZATION)
         _, active = owner.call(port, (200,), activate, body=change, **scope)
         assert_record(active, "active", activate, "200")
-        assert_grant_plan(active["grantPlan"], scope, manifest)
+        verify_grant_plan(active, bundle, publisher=approval["publisherId"], **scope)
 
     with owner.registry(env) as (port, inactive_audit):
         owner.call(port, (422,), path, body=changed_file, **scope)
@@ -172,6 +152,7 @@ def exercise(owner, env, api, bundle):
             "revision": result["revision"],
         }
         assert [{key: entry[key] for key in expected} for entry in audit] == [expected]
+    return active
 
 
 def rehearse(backend, bundle, scratch):
@@ -190,13 +171,15 @@ def rehearse(backend, bundle, scratch):
             raise SystemExit("OBSERVER_TEST_MONGO_URI must use authenticated MongoDB on 127.0.0.1")
     mongo = nullcontext((uri, None, None)) if uri else owner.fixture_replica_set("registry")
     with chdir(backend), mongo as (mongo_uri, _, _):
-        exercise(owner, owner.setup(scratch, mongo_uri), api, bundle)
+        return exercise(owner, owner.setup(scratch, mongo_uri), api, bundle)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backend_repository", type=Path, help="local Git repo with the pinned commit")
     parser.add_argument("--bundle-root", type=Path, default=ROOT / "contracts")
+    parser.add_argument("--active-record-output", type=Path,
+                        help="save the synthetic active Registry response to a new file")
     args = parser.parse_args()
     bundle = args.bundle_root.resolve()
     with TemporaryDirectory(prefix="observer-admission-") as directory:
@@ -220,9 +203,13 @@ def main():
         subprocess.run(["cargo", "build", "--locked", "-p", "registry"], cwd=backend,
                         env=env, check=True)
         os.environ["CARGO_TARGET_DIR"] = env["CARGO_TARGET_DIR"]
-        rehearse(backend, bundle, scratch)
+        active = rehearse(backend, bundle, scratch)
         if sha256(lock.read_bytes()).hexdigest() != BACKEND_LOCK_SHA256:
             raise SystemExit("Reviewed backend lock changed during rehearsal")
+    if args.active_record_output:
+        with args.active_record_output.open("x", encoding="utf-8") as output:
+            json.dump(active, output, indent=2)
+            output.write("\n")
     print(f"Observer admission verified against {BACKEND_REVISION}: "
           "exact SDK bytes, scoped denials, immutable registration and durable desired state.")
 

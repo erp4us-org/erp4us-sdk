@@ -115,7 +115,9 @@ class ArticleObserverTest(unittest.IsolatedAsyncioTestCase):
             command.append(self.image)
         else:
             command = [sys.executable, "-PB", str(ROOT / "examples/article-observer/service.py")]
-            config["PYTHONPATH"] = str(ROOT / "tests/contracts")
+            config["PYTHONPATH"] = os.pathsep.join(
+                str(ROOT / directory) for directory in ("tests/contracts", "examples/article-observer")
+            )
 
         async def cleanup():
             if self.image:

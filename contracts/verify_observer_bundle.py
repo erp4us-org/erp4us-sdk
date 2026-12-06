@@ -105,7 +105,8 @@ def article_validator(root, documents):
     )
 
 
-def verify_bundle(root, expected_digest=None):
+def load_verified_bundle(root, expected_digest=None):
+    """Return the digest and the manifest from the very bytes verified."""
     root = root.resolve()
     raw_index = read_file(root, INDEX)
     digest = sha256(raw_index).hexdigest()
@@ -167,6 +168,11 @@ def verify_bundle(root, expected_digest=None):
         responses = paths[path]["get"]["responses"]
         if responses.keys() != statuses or any("content" in entry for entry in responses.values()):
             raise ValueError(f"Unexpected health status codes or response bodies: {path}")
+    return digest, manifest
+
+
+def verify_bundle(root, expected_digest=None):
+    digest, _ = load_verified_bundle(root, expected_digest)
     return digest
 
 

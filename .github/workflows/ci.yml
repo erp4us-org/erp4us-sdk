@@ -39,6 +39,7 @@ jobs:
       - run: python -B tests/contracts/test_nats_bundle.py -v
       - run: python -B contracts/verify_observer_bundle.py
       - run: python -B tests/contracts/test_observer_bundle.py -v
+      - run: python -B tests/contracts/test_observer_grant_plan.py -v
       - run: python tests/contracts/check.py
       - run: python -B tests/contracts/test_article_reader.py -v
       - run: python -B tests/contracts/test_config_authorization.py -v
