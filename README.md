@@ -25,7 +25,7 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 - Each Rust crate has its own package version (currently `0.1.0`); the NATS protocol major, payload schema major and producer service version are separate compatibility dimensions. A crate version does not imply a protocol or domain schema upgrade.
 - The envelope is the shared technical contract; the Article schema and example are compatibility fixtures, not a transfer of domain ownership. The [envelope compatibility cases](contracts/examples/nats/article-registered-envelope-compatibility.json) start from the named `base`, optionally replace the transport `subject`, and overlay top-level `envelope` fields and exact-name `headers` (`null` removes a header). Apply `removeEnvelopeFields` after the overlay. When provided, serialize `prependEnvelopeMembers` before the other members of the same JSON object so both occurrences of a repeated name reach the reader. Preserve differently cased header names as separate entries. `expected` describes the reader outcome; `schemaErrorPaths` records expected shape errors in the object before any wire-only prefix is inserted.
 - The [offline Python reader](tests/contracts/article_reader.py) and Rust wire tests exercise the same cases with exact `1.0.0` support on both wire axes. The cases cover scope, actor and header consistency, rejection of duplicate known envelope metadata, and JetStream deduplication IDs for normal delivery and replay. The Python example leaves owner payload validation to the owner. The [live Python example](tests/contracts/article_jetstream.py) publishes the canonical Article fixture through `nats-py` and passes the received subject, headers and body to the same reader. It checks broker redelivery after a missed ACK and rejection of mismatched tenant scope and unsupported protocol and schema versions before any simulated business effect.
-- The backend uses both crates as Cargo Git dependencies pinned to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` with a committed lockfile. Evaluate any new immutable SDK revision in a disposable downstream workspace before changing the pin; do not use a floating branch or invent a published package.
+- The backend adoption in [erp4us#264](https://github.com/erp4us-org/erp4us/pull/264) pins both crates as Cargo Git dependencies to `4a70a6cd851de3d85a718b986c188ae4adea794f` with a committed lockfile. Evaluate any new immutable SDK revision in a disposable downstream workspace before changing the pin; do not use a floating branch or invent a published package.
 - Cargo patches are applied by the consuming workspace root. The existing `third-party/nkeys-compat` patch must be available and reconciled with the consumer's lockfile before switching to an external SDK revision. A passing standalone SDK lock does not prove consumer resolution.
 - Verify owner service builds and the public Platform's real NATS integration using the exact candidate revision. Preserve historical fixtures and source paths until that evidence and the rollback are accepted under [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
@@ -147,7 +147,7 @@ The Python example uses one durable pull consumer with explicit acknowledgements
 
 ## Pinned downstream rehearsal (candidate)
 
-The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision [`535330d3ff58f33c57086cbb0df6690dd6618727`](https://github.com/erp4us-org/erp4us/commit/535330d3ff58f33c57086cbb0df6690dd6618727) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
+The independent `Pinned SDK consumer rehearsal` workflow uses the public backend adoption merge [`bf54de9724fe8b9afa5de935b0672f3b5a6a01d7`](https://github.com/erp4us-org/erp4us/commit/bf54de9724fe8b9afa5de935b0672f3b5a6a01d7) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
 
 Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The [bundle manifest](contracts/nats-envelope-bundle-v1.json) still records `e1fb71341c6a00cd9951e82f03364633de3108c0` as the Article fixture source. The runtime baseline and the recorded fixture provenance are independent pins.
 
@@ -155,20 +155,22 @@ Run just the comparison offline with Python and Git 2.45 or newer. Supply a full
 
 ```sh
 python tests/integration/consumer.py /path/to/public/backend \
-  535330d3ff58f33c57086cbb0df6690dd6618727 --fixtures-only
+  bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 --fixtures-only
 ```
 
 Use the same comparison with the manifest's `upstreamRevision` to verify the recorded Article fixture provenance.
 
-The workflow then runs the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit:
+After reconciling the disposable lock, the rehearsal runs the backend's `scripts/quality/check-nats-envelope.sh`. The gate fetches the candidate declared in the disposable manifest and lock from this SDK Git checkout and executes its committed bundle verifier. It must accept the original vendored envelope, reject a missing file and a whitespace-only change for the expected reasons, then accept the restored bytes.
+
+The workflow runs the locked owner tests and the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit available in the local SDK Git checkout:
 
 ```sh
 # Set SDK_REVISION to the full 40-character SHA of the public SDK candidate.
 python tests/integration/consumer.py /path/to/clean/public/backend \
-  535330d3ff58f33c57086cbb0df6690dd6618727 "$SDK_REVISION"
+  bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 "$SDK_REVISION"
 ```
 
-Passing establishes compatibility with this backend baseline. See the [baseline and rollback record](docs/migration/sdk-reconciliation.md#consumer-rehearsal-baseline-sdk-29) for the previous verified pair. Linked contract evolution and artifact-qualified Platform installation remain separate acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+Passing establishes compatibility with this backend baseline. See the [adoption and rollback record](docs/migration/sdk-reconciliation.md#backend-bundle-adoption-sdk-31) for the previous verified pair. Exact Platform pin proof, linked contract evolution and artifact-qualified Platform installation remain separate acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
 ## ERP4US ecosystem
 

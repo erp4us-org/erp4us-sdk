@@ -2,6 +2,14 @@
 
 Evidence for [SDK #2](https://github.com/erp4us-org/erp4us-sdk/issues/2) and the approved development migration in [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The issue remains open for coordinated ownership and end-to-end change evidence.
 
+## Backend bundle adoption (SDK #31)
+
+[Backend #264](https://github.com/erp4us-org/erp4us/pull/264) merged at `bf54de9724fe8b9afa5de935b0672f3b5a6a01d7` (committed `Cargo.lock` blob `e9a8046aab5492c7cfc3882aebf5ae83e9b60c9a`), pinning both SDK crates to `4a70a6cd851de3d85a718b986c188ae4adea794f`. The rehearsal uses that backend tree, substitutes the exact SDK candidate in the disposable manifest and lock, and runs the adopted envelope gate before the locked Sales/Inventory tests and joined dispatch. The gate must reject a missing or whitespace-drifted vendored envelope and pass again after restoration. The SDK envelope and Article schema/example match the adoption merge and the manifest's historical Article source `e1fb71341c6a00cd9951e82f03364633de3108c0` byte for byte.
+
+The last verified pre-adoption rehearsal paired backend `535330d3ff58f33c57086cbb0df6690dd6618727` (lock blob `429f15302005ba55217a35df62b6ac0351748c22`) with SDK #30 merge `6980e933c39b218314532a5109b0625f47d9232f` ([passing run](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47593621610)). To reproduce that fallback, use the rehearsal at that SDK revision with its backend pin; the older backend does not have the adopted gate. A backend adoption rollback is separate: in a reviewed backend PR, restore both Cargo pins to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` and restore the matching lock, envelope/reference and old gate together, as recorded in #264.
+
+Keep the manifest's `currentAuthority` until a reviewed Platform run proves the exact pins. The disposable rehearsal does not change the backend's committed Cargo pins.
+
 ## Consumer rehearsal baseline (SDK #29)
 
 The rehearsal targets backend [`535330d3ff58f33c57086cbb0df6690dd6618727`](https://github.com/erp4us-org/erp4us/commit/535330d3ff58f33c57086cbb0df6690dd6618727). Its committed `Cargo.lock` blob is `429f15302005ba55217a35df62b6ac0351748c22`. Its root manifest and lock pin both SDK crates (`0.1.0`) to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae`, and the root retains the `third-party/nkeys-compat` patch. The disposable rehearsal substitutes the exact SDK head and checks locked metadata, runs the Sales and Inventory tests and the backend's joined dispatch proof with a JetStream restart, then rechecks the lock and resolution.

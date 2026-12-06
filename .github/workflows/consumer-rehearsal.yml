@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BACKEND_REVISION: 535330d3ff58f33c57086cbb0df6690dd6618727
+      BACKEND_REVISION: bf54de9724fe8b9afa5de935b0672f3b5a6a01d7
       # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
       SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
@@ -32,5 +32,5 @@ jobs:
           python-version: '3.13'
       - name: Test disposable rehearsal guards
         run: python -B tests/integration/test_consumer.py -v
-      - name: Prove two owners use immutable SDK dependencies
+      - name: Verify the adopted envelope gate and locked joined dispatch
         run: python tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION"
