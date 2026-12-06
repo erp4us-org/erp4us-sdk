@@ -1,0 +1,103 @@
+[
+  {
+    "name": "startup without a snapshot",
+    "snapshot": null,
+    "expected": "unavailable",
+    "confirmed": {}
+  },
+  {
+    "name": "startup confirms the first snapshot",
+    "snapshot": [6, "initial"],
+    "expected": "applied",
+    "confirmed": {"primary": [6, "initial"]}
+  },
+  {
+    "name": "hint 8 cannot advance state when the query is unavailable",
+    "notification": "next notification requests a snapshot",
+    "snapshot": null,
+    "expected": "unavailable",
+    "confirmed": {"primary": [6, "initial"]}
+  },
+  {
+    "name": "an older snapshot cannot roll back confirmed state",
+    "notification": "next notification requests a snapshot",
+    "snapshot": [5, "old"],
+    "expected": "olderSnapshot",
+    "confirmed": {"primary": [6, "initial"]}
+  },
+  {
+    "name": "an equal revision with a different value cannot overwrite",
+    "notification": "next notification requests a snapshot",
+    "snapshot": [6, "conflict"],
+    "expected": "conflict",
+    "confirmed": {"primary": [6, "initial"]}
+  },
+  {
+    "name": "an equal revision with the same value is a no-op",
+    "notification": "next notification requests a snapshot",
+    "snapshot": [6, "initial"],
+    "expected": "unchanged",
+    "confirmed": {"primary": [6, "initial"]}
+  },
+  {
+    "name": "a newer snapshot below the hint advances only to its own revision",
+    "notification": "next notification requests a snapshot",
+    "snapshot": [7, "intermediate"],
+    "expected": "applied",
+    "confirmed": {"primary": [7, "intermediate"]}
+  },
+  {
+    "name": "a query result for a different organization is rejected",
+    "notification": "next notification requests a snapshot",
+    "snapshotScope": "other",
+    "snapshot": [9, "other"],
+    "expected": "wrongSnapshotScope",
+    "confirmed": {"primary": [7, "intermediate"]}
+  },
+  {
+    "name": "startup for another organization has its own confirmed state",
+    "scope": "other",
+    "snapshot": [1, "other"],
+    "expected": "applied",
+    "confirmed": {"primary": [7, "intermediate"], "other": [1, "other"]}
+  },
+  {
+    "name": "restart and replay accept an authorized snapshot ahead of the hint",
+    "restart": true,
+    "notification": "equal revision is already covered including on operator replay",
+    "snapshot": [9, "confirmed"],
+    "expected": "applied",
+    "confirmed": {"primary": [9, "confirmed"], "other": [1, "other"]}
+  },
+  {
+    "name": "restart and replay of a covered hint do not fetch again",
+    "restart": true,
+    "notification": "equal revision is already covered including on operator replay",
+    "expected": "stale",
+    "confirmed": {"primary": [9, "confirmed"], "other": [1, "other"]}
+  },
+  {
+    "name": "foreign organization notification cannot trigger a query",
+    "notification": "valid foreign organization is outside the grant",
+    "expected": "forbidden",
+    "confirmed": {"primary": [9, "confirmed"], "other": [1, "other"]}
+  },
+  {
+    "name": "unsupported schema cannot trigger a query",
+    "notification": "schema minor is outside exact support",
+    "expected": "unsupportedSchema",
+    "confirmed": {"primary": [9, "confirmed"], "other": [1, "other"]}
+  },
+  {
+    "name": "an invalid snapshot revision is not confirmed",
+    "snapshot": [0, "invalid"],
+    "expected": "invalidSnapshot",
+    "confirmed": {"primary": [9, "confirmed"], "other": [1, "other"]}
+  },
+  {
+    "name": "periodic read can find a newer snapshot without a notification",
+    "snapshot": [10, "latest"],
+    "expected": "applied",
+    "confirmed": {"primary": [10, "latest"], "other": [1, "other"]}
+  }
+]
