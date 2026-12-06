@@ -43,7 +43,7 @@ def verify_bundle(root, vendored_envelope=None):
     envelope = manifest.get("envelope")
     if not isinstance(envelope, dict) or (
         envelope.get("path") != ENVELOPE
-        or envelope.get("currentAuthority") != "erp4us-org/erp4us"
+        or envelope.get("currentAuthority") != "erp4us-org/erp4us-sdk"
         or envelope.get("targetAuthority") != "erp4us-org/erp4us-sdk"
         or not matches(V1, envelope.get("protocolVersion"))
         or not matches(V1, envelope.get("schemaVersion"))

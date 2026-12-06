@@ -7,7 +7,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `third-party/nkeys-compat`: existing workspace dependency patch; retain until upstream compatibility is reviewed.
-- `contracts/schemas/nats-envelope-v1.json`: standalone copy of the shared protocol schema pending the authority handoff described under [contract ownership](#contract-ownership).
+- `contracts/schemas/nats-envelope-v1.json`: authoritative shared protocol schema; see [contract ownership](#contract-ownership).
 - The Article schema and example are compatibility fixtures for the Master Data contract.
 - `erpctl`, business services and domain-specific OpenAPI remain outside this SDK snapshot.
 
@@ -17,7 +17,7 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Contract ownership
 
-- **Shared protocol:** During the development migration, use the backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md) and its [referenced envelope schema](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-envelope-v1.json). Backend schemas resolve their envelope references within the local contract bundle. The [SDK copy](contracts/schemas/nats-envelope-v1.json) keeps standalone validation offline. The [versioned bundle manifest](contracts/nats-envelope-bundle-v1.json) identifies the proposed canonical SDK path, hashes and current authority. The [ownership handoff](docs/migration/sdk-reconciliation.md#verify-and-adopt-the-envelope-bundle) requires a coordinated backend reference switch under [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+- **Shared protocol:** The SDK owns the [NATS envelope schema](contracts/schemas/nats-envelope-v1.json) and records its authority and raw-byte digest in the [versioned bundle manifest](contracts/nats-envelope-bundle-v1.json). The backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md) references an immutable SDK revision. The backend verifies its [vendored mirror](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-envelope-v1.json) against that pin so relative references resolve offline. See the [exact Platform proof and rollback](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof).
 - **Business payloads:** The producing service owns its schema. The [Master Data manifest](https://github.com/erp4us-org/erp4us/blob/main/contracts/manifests/master-data-v1.json) identifies the [Article Registered v1 contract](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-article-registered-v1.json); the [SDK schema](contracts/schemas/nats-article-registered-v1.json) and [example](contracts/examples/nats/article-registered-v1.json) are pinned compatibility fixtures. Sales owns [Order Confirmed v1](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-sales-order-confirmed-v1.json), which Inventory consumes; Inventory owns its [dispatch stock-posted event](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-inventory-dispatch-stock-posted-v1.json), which Sales consumes. Review shared envelope changes with both providers and consumers; keep business schemas in their owner repository.
 
 ## Versioning and consumer migration
@@ -170,7 +170,7 @@ python tests/integration/consumer.py /path/to/clean/public/backend \
   bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 "$SDK_REVISION"
 ```
 
-Passing establishes compatibility with this backend baseline. See the [adoption and rollback record](docs/migration/sdk-reconciliation.md#backend-bundle-adoption-sdk-31) for the previous verified pair. Exact Platform pin proof, linked contract evolution and artifact-qualified Platform installation remain separate acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
 ## ERP4US ecosystem
 

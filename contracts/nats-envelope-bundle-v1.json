@@ -3,7 +3,7 @@
   "envelope": {
     "path": "contracts/schemas/nats-envelope-v1.json",
     "targetAuthority": "erp4us-org/erp4us-sdk",
-    "currentAuthority": "erp4us-org/erp4us",
+    "currentAuthority": "erp4us-org/erp4us-sdk",
     "protocolVersion": "1.0.0",
     "schemaVersion": "1.0.0",
     "sha256": "ec56ac2f3e14bb92d4e36d38f46c8afd8ac7c43942a8bdda38c817634d25eeb3"

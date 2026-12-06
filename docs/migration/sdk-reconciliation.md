@@ -1,6 +1,14 @@
 # SDK reconciliation checkpoint
 
-Evidence for [SDK #2](https://github.com/erp4us-org/erp4us-sdk/issues/2) and the approved development migration in [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The issue remains open for coordinated ownership and end-to-end change evidence.
+Evidence for [SDK #2](https://github.com/erp4us-org/erp4us-sdk/issues/2) and the approved development migration in [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+
+## Envelope authority and Platform proof
+
+[Platform #49](https://github.com/erp4us-org/erp4us-platform/pull/49) merged at `17363e45745cf8280e61075c3cdbc98062ae2f52`. The [live workflow](https://github.com/erp4us-org/erp4us-platform/actions/runs/47627887373) passed runtime rehearsal, material allocation, operator entry and reset/reseed on exact head `54e6c15086e9dc78f3d55b42094de605cabdd0c5`. The merged [runtime source pins](https://github.com/erp4us-org/erp4us-platform/blob/17363e45745cf8280e61075c3cdbc98062ae2f52/scripts/rehearsal/runtime.sh) retain backend `b183cd2e4f2720eb3c0814f41673559cf382c0f2` and UI `f0108974f3401772a74ef856d13709f4f22994d2`. That backend's `Cargo.lock` blob `e9a8046aab5492c7cfc3882aebf5ae83e9b60c9a` resolves both SDK crates (`0.1.0`) to `4a70a6cd851de3d85a718b986c188ae4adea794f`. The offline backend envelope mirror has the same Git blob (`02e5c4ee0d7b4eaa268fc389caeb99a13fe05141`) as the pinned SDK schema.
+
+This completes the Platform source proof for the development handoff. The SDK maintains the shared envelope; only the backend's Master Data service owns the Article schema and example. The SDK's Article files remain pinned compatibility fixtures. The authority change only updates SDK metadata and guidance; the Platform run used the existing immutable SDK pin, and neither wire bytes nor dependency pins change here.
+
+For Platform source rollback, restore the reviewed [Platform #46](https://github.com/erp4us-org/erp4us-platform/pull/46) pin set together and rerun its live gates. For a separate backend bundle rollback, restore the matching reference, vendored bytes and gate with the previous Cargo pins and lock as described below. An authority rollback requires coordination with the same owners. Original source and history remain in place; publication and artifact-only cutover are separate.
 
 ## Backend bundle adoption (SDK #31)
 
@@ -8,7 +16,7 @@ Evidence for [SDK #2](https://github.com/erp4us-org/erp4us-sdk/issues/2) and the
 
 The last verified pre-adoption rehearsal paired backend `535330d3ff58f33c57086cbb0df6690dd6618727` (lock blob `429f15302005ba55217a35df62b6ac0351748c22`) with SDK #30 merge `6980e933c39b218314532a5109b0625f47d9232f` ([passing run](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47593621610)). To reproduce that fallback, use the rehearsal at that SDK revision with its backend pin; the older backend does not have the adopted gate. A backend adoption rollback is separate: in a reviewed backend PR, restore both Cargo pins to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` and restore the matching lock, envelope/reference and old gate together, as recorded in #264.
 
-Keep the manifest's `currentAuthority` until a reviewed Platform run proves the exact pins. The disposable rehearsal does not change the backend's committed Cargo pins.
+The disposable rehearsal does not change the backend's committed Cargo pins; the exact published source proof is recorded above.
 
 ## Consumer rehearsal baseline (SDK #29)
 
