@@ -40,7 +40,8 @@ restricted runtime role.
 Start the service independently of the test code:
 
 ```sh
-PYTHONPATH="$PWD/tests/contracts" "$scratch/venv/bin/python" -PB examples/article-observer/service.py
+PYTHONPATH="$PWD/tests/contracts:$PWD/examples/article-observer" \
+  "$scratch/venv/bin/python" -PB examples/article-observer/service.py
 ```
 
 For the same entry point in a non-root container on a disposable Linux Docker
@@ -182,7 +183,7 @@ blobs before running; the rehearsal reads local Git objects only.
 
 ```sh
 "$scratch/venv/bin/python" -B tests/integration/observer_admission.py /path/to/public/backend \
-  --bundle-root "$scratch/observer-bundle"
+  --bundle-root "$scratch/observer-bundle" --active-record-output "$scratch/registry-active.json"
 ```
 
 Omit `--bundle-root` to use the SDK checkout's `contracts/` directly. The
@@ -207,3 +208,37 @@ starts no observer or broker and applies no grants.
 Without Docker, set `OBSERVER_TEST_MONGO_URI` to a fresh authenticated
 loopback replica set on `127.0.0.1`, with a disposable user that has `readWrite`
 on the `registry` database. Provision and remove that fixture separately.
+
+### Offline grant-plan handoff
+
+Use the full **active registration response** saved by
+`--active-record-output` in the rehearsal above. It is a historical snapshot:
+the rehearsal subsequently deactivates the registration. A bare `grantPlan`
+or discovery response lacks the registration context needed by this check.
+Use the reviewed publisher ID and scope from the separate host approval.
+For the pinned rehearsal's synthetic approval:
+
+```sh
+"$scratch/venv/bin/python" -B examples/article-observer/verify_grant_plan.py \
+  "$scratch/registry-active.json" \
+  --publisher synthetic:sdk-publisher \
+  --tenant ddcae139-c1e8-47d2-8b48-349cb6f30ce5 \
+  --organization 3e793fb5-75a7-45f6-8f66-45a58fcec674
+```
+
+By default the command uses the checkout's `contracts/`; pass `--bundle-root`
+for the exported bundle. Only the offline contract requirements are needed.
+The check pins the reviewed raw bundle index digest, verifies the indexed
+files and compares the full manifest and provenance. It then checks the exact
+tenant filter, stream, tenant/organization-derived durable, INFO/pull/ACK
+publishes and observer reply inbox. Missing, duplicate or unsupported members
+and mismatches exit nonzero. On success it displays the four `ARTICLE_*`
+settings to compare with the separately prepared observer configuration.
+
+This is a consistency check on a proposed synthetic plan. It cannot authenticate
+the saved response, establish that its revision is current, or inspect a live
+consumer. Passing grants no authority to install broker ACLs or activate the
+observer. A tenant-level filter can deliver events from other organizations in
+that tenant. Observer-side envelope rejection happens after delivery and does
+not demonstrate organization isolation. Owner-side isolation is tracked in
+[erp4us#284](https://github.com/erp4us-org/erp4us/issues/284).

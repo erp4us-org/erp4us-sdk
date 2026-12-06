@@ -14,10 +14,10 @@ from nats.errors import TimeoutError
 from nats.js.api import AckPolicy
 
 from article_reader import NIL_UUID, UUID, RejectedMessage, read_article
+from observer_assignment import ARTICLE_SUBJECT, INBOX
 
 DEDUP_LIMIT = 128
 IO_TIMEOUT = 2
-INBOX = b"_INBOX.article-observer"
 
 
 class ServiceError(ValueError):
@@ -112,7 +112,7 @@ async def run():
         raise ServiceError("invalidScopeConfiguration")
     if any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) for name in (stream, durable)):
         raise ServiceError("invalidConsumerName")
-    subject = f"v1.business.{tenant}.master-data.event.article.registered.v1"
+    subject = ARTICLE_SUBJECT.format(tenantId=tenant)
     port = int(os.environ.get("ARTICLE_HEALTH_PORT", "8080"))
     if not 1 <= port <= 65535:
         raise ServiceError("invalidHealthPort")
@@ -143,7 +143,7 @@ async def run():
         nc = nats.NATS()
         try:
             await asyncio.wait_for(nc.connect(
-                url, user=user, password=password, inbox_prefix=INBOX,
+                url, user=user, password=password, inbox_prefix=INBOX.encode("ascii"),
                 allow_reconnect=False, connect_timeout=IO_TIMEOUT,
                 disconnected_cb=disconnected, error_cb=nats_error,
             ), timeout=IO_TIMEOUT)

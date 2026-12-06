@@ -10,3 +10,4 @@
 !examples/
 !examples/article-observer/
 !examples/article-observer/service.py
+!examples/article-observer/observer_assignment.py

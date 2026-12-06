@@ -93,6 +93,7 @@ uv pip install --python "$HOME/venv/bin/python" -r tests/contracts/requirements.
 "$HOME/venv/bin/python" -B tests/contracts/test_nats_bundle.py -v
 "$HOME/venv/bin/python" -B contracts/verify_observer_bundle.py
 "$HOME/venv/bin/python" -B tests/contracts/test_observer_bundle.py -v
+"$HOME/venv/bin/python" -B tests/contracts/test_observer_grant_plan.py -v
 "$HOME/venv/bin/python" -B tests/contracts/check.py
 "$HOME/venv/bin/python" -B tests/contracts/test_article_reader.py -v
 "$HOME/venv/bin/python" -B tests/contracts/test_config_authorization.py -v
@@ -141,6 +142,7 @@ python -B contracts/verify_nats_bundle.py
 python -B tests/contracts/test_nats_bundle.py -v
 python -B contracts/verify_observer_bundle.py
 python -B tests/contracts/test_observer_bundle.py -v
+python -B tests/contracts/test_observer_grant_plan.py -v
 python tests/contracts/check.py
 python -B tests/contracts/test_article_reader.py -v
 python -B tests/contracts/test_config_authorization.py -v
