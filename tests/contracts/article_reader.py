@@ -1,4 +1,4 @@
-"""Offline example: read the shared envelope on the Article Registered route."""
+"""Offline example: read a shared envelope without interpreting the owner payload."""
 
 import json
 import re
@@ -80,6 +80,17 @@ def parse_envelope(body: bytes) -> dict:
 
 
 def read_article(subject: str, header_entries: list[tuple[str, str]], body: bytes) -> dict:
+    return read_envelope(
+        subject, header_entries, body,
+        route=("business", "master-data", "event", "article", "registered"),
+        protocol_support=PROTOCOL_SUPPORT, schema_support=SCHEMA_SUPPORT,
+    )
+
+
+def read_envelope(
+    subject: str, header_entries: list[tuple[str, str]], body: bytes, *,
+    route: tuple[str, str, str, str, str], protocol_support: str, schema_support: str,
+) -> dict:
     """Return the shared envelope; keep the payload opaque to the transport reader."""
     if not SUBJECT.fullmatch(subject):
         raise RejectedMessage("malformedSubject")
@@ -102,14 +113,13 @@ def read_article(subject: str, header_entries: list[tuple[str, str]], body: byte
             raise RejectedMessage("malformedVersion")
     if not ENVELOPE.is_valid(envelope):
         raise RejectedMessage("invalidEnvelope")
-    if envelope["protocolVersion"] != PROTOCOL_SUPPORT:
+    if envelope["protocolVersion"] != protocol_support:
         raise RejectedMessage("unsupportedProtocol")
-    if envelope["schemaVersion"] != SCHEMA_SUPPORT:
+    if envelope["schemaVersion"] != schema_support:
         raise RejectedMessage("unsupportedSchema")
 
     if (
-        (layer, domain, kind, resource, action)
-        != ("business", "master-data", "event", "article", "registered")
+        (layer, domain, kind, resource, action) != route
         or envelope["messageType"] != subject
         or envelope.get("tenantId") != scope
         or protocol != "v" + envelope["protocolVersion"].split(".")[0]

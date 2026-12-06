@@ -162,9 +162,14 @@ Use the same comparison with the manifest's `upstreamRevision` to verify the rec
 
 After reconciling the disposable lock, the rehearsal runs the backend's `scripts/quality/check-nats-envelope.sh`. The gate fetches the candidate declared in the disposable manifest and lock from this SDK Git checkout and executes its committed bundle verifier. It must accept the original vendored envelope, reject a missing file and a whitespace-only change for the expected reasons, then accept the restored bytes.
 
+The [owner envelope probe](tests/contracts/owner_envelope_compatibility.py) uses the pinned backend's Sales Order Confirmed and Inventory Dispatch Stock Posted examples. For each direction it models a newer producer (`serviceVersion` `0.2.0`) adding an unknown optional top-level object, `compatibilityProbe`, while the protocol and payload schema stay at `1.0.0`. Inventory's typed confirmation decoder, Sales' stock-posted decoder and the independent Python reader accept both the original and the additive writer with the same known metadata (apart from the declared service version) and unchanged owner payload. Each reader rejects `1.1.0` independently on either wire axis, even when the version header and envelope agree and the subject majors still match: these consumers support exactly `1.0.0` on both axes. Both Rust probes run as test-only modules in the disposable owner workspace using the same subject, headers and body as Python.
+
+The probe covers the decode boundary; it doesn't introduce a protocol field or exercise authorization, persistence or delivery for the synthetic message. The SDK owns the envelope; Sales and Inventory own their respective payload schemas and examples. Any real envelope addition and expanded support ranges need review by the SDK and affected providers and consumers.
+
 The workflow runs the locked owner tests and the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit available in the local SDK Git checkout:
 
 ```sh
+python -m pip install -r tests/contracts/requirements.txt
 # Set SDK_REVISION to the full 40-character SHA of the public SDK candidate.
 python tests/integration/consumer.py /path/to/clean/public/backend \
   bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 "$SDK_REVISION"
