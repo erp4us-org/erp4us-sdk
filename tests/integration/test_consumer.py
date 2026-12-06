@@ -12,10 +12,11 @@ OLD = "a" * 40
 CANDIDATE = "b" * 40
 URL = "https://github.com/erp4us-org/erp4us-sdk"
 SDK_NAMES = ("erp4us-identity", "erp4us-messaging")
+EXPECTED_OWNERS = ("sales", "inventory", "procurement")
 IDENTITY = f'erp4us-identity = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0" }}'
 MESSAGING = f'erp4us-messaging = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0" }}'
 MANIFEST = f"""[workspace]
-members = ["services/sales", "services/inventory"]
+members = ["services/sales", "services/inventory", "services/procurement"]
 
 [workspace.dependencies]
 {IDENTITY}
@@ -49,17 +50,17 @@ dependencies = ["erp4us-identity"]
 
 def metadata():
     return {
-        "workspace_members": ["sales", "inventory"],
+        "workspace_members": list(EXPECTED_OWNERS),
         "packages": [
             {"id": name, "name": name, "version": "0.1.0", "source": source(CANDIDATE)}
             for name in SDK_NAMES
-        ] + [{"id": name, "name": name} for name in ("sales", "inventory")],
+        ] + [{"id": name, "name": name} for name in EXPECTED_OWNERS],
         "resolve": {"nodes": [
             {"id": owner, "deps": [
                 {"pkg": name, "dep_kinds": [{"kind": None, "target": None}]}
                 for name in SDK_NAMES
             ]}
-            for owner in ("sales", "inventory")
+            for owner in EXPECTED_OWNERS
         ]},
     }
 
@@ -135,7 +136,7 @@ class ConsumerTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "exact SDK Git pin|exactly one"):
                     lock_inventory(self.lock, pins)
 
-    def test_both_owners_resolve_both_sdk_crates(self):
+    def test_all_owners_resolve_both_sdk_crates(self):
         verify_resolution(metadata(), CANDIDATE)
 
     def test_metadata_rejects_wrong_resolved_commit(self):
@@ -146,8 +147,9 @@ class ConsumerTest(unittest.TestCase):
 
     def test_metadata_rejects_non_runtime_owner_dependency(self):
         resolved = metadata()
-        resolved["resolve"]["nodes"][1]["deps"][0]["dep_kinds"][0]["kind"] = "dev"
-        with self.assertRaisesRegex(SystemExit, "inventory does not consume both"):
+        procurement = resolved["resolve"]["nodes"][2]
+        procurement["deps"][0]["dep_kinds"][0]["kind"] = "dev"
+        with self.assertRaisesRegex(SystemExit, "procurement does not consume both"):
             verify_resolution(resolved, CANDIDATE)
 
 
