@@ -152,7 +152,7 @@ The live Python reader test uses one durable pull consumer with explicit acknowl
 
 ## Pinned downstream rehearsal (candidate)
 
-The independent `Pinned SDK consumer rehearsal` workflow uses the public backend adoption merge [`bf54de9724fe8b9afa5de935b0672f3b5a6a01d7`](https://github.com/erp4us-org/erp4us/commit/bf54de9724fe8b9afa5de935b0672f3b5a6a01d7) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
+The independent `Pinned SDK consumer rehearsal` workflow uses the public backend merge [`66cff3b72df118dedb616662b14f30a237db1ac6`](https://github.com/erp4us-org/erp4us/commit/66cff3b72df118dedb616662b14f30a237db1ac6) from [erp4us#273](https://github.com/erp4us-org/erp4us/pull/273) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
 
 Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The [bundle manifest](contracts/nats-envelope-bundle-v1.json) still records `e1fb71341c6a00cd9951e82f03364633de3108c0` as the Article fixture source. The runtime baseline and the recorded fixture provenance are independent pins.
 
@@ -160,7 +160,7 @@ Run just the comparison offline with Python and Git 2.45 or newer. Supply a full
 
 ```sh
 python tests/integration/consumer.py /path/to/public/backend \
-  bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 --fixtures-only
+  66cff3b72df118dedb616662b14f30a237db1ac6 --fixtures-only
 ```
 
 Use the same comparison with the manifest's `upstreamRevision` to verify the recorded Article fixture provenance.
@@ -169,7 +169,9 @@ After reconciling the disposable lock, the rehearsal runs the backend's `scripts
 
 The [owner envelope probe](tests/contracts/owner_envelope_compatibility.py) uses the pinned backend's Sales Order Confirmed and Inventory Dispatch Stock Posted examples. For each direction it models a newer producer (`serviceVersion` `0.2.0`) adding an unknown optional top-level object, `compatibilityProbe`, while the protocol and payload schema stay at `1.0.0`. Inventory's typed confirmation decoder, Sales' stock-posted decoder and the independent Python reader accept both the original and the additive writer with the same known metadata (apart from the declared service version) and unchanged owner payload. Each reader rejects `1.1.0` independently on either wire axis, even when the version header and envelope agree and the subject majors still match: these consumers support exactly `1.0.0` on both axes. Both Rust probes run as test-only modules in the disposable owner workspace using the same subject, headers and body as Python.
 
-The probe covers the decode boundary; it doesn't introduce a protocol field or exercise authorization, persistence or delivery for the synthetic message. The SDK owns the envelope; Sales and Inventory own their respective payload schemas and examples. Any real envelope addition and expanded support ranges need review by the SDK and affected providers and consumers.
+The same probe covers Procurement's worker decoder for Inventory's `v1.business.<tenant>.inventory.event.material-plan.netted.v1` event. It reads the [Inventory example](https://github.com/erp4us-org/erp4us/blob/66cff3b72df118dedb616662b14f30a237db1ac6/contracts/examples/nats/inventory-material-plan-netted-v1.json) and [owner schema](https://github.com/erp4us-org/erp4us/blob/66cff3b72df118dedb616662b14f30a237db1ac6/contracts/schemas/nats-inventory-material-plan-netted-v1.json) directly from the pinned archive. The offline schema check and independent reader accept the original and additive envelopes and reject either unsupported minor. With a fixed worker scope, Procurement's decoder preserves the message identity, scope, plan and origin (including the declared service version); the typed decoder checks each version error separately.
+
+The probe covers decoding and the worker's message validation. Live authorization, persistence and delivery are outside the synthetic probe. The SDK owns the envelope; Sales and Inventory own their respective payload schemas and examples. Any real envelope addition and expanded support ranges need review by the SDK and affected providers and consumers.
 
 The workflow runs the locked owner tests and the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit available in the local SDK Git checkout:
 
@@ -177,7 +179,7 @@ The workflow runs the locked owner tests and the pinned backend's `tests/integra
 python -m pip install -r tests/contracts/requirements.txt
 # Set SDK_REVISION to the full 40-character SHA of the public SDK candidate.
 python tests/integration/consumer.py /path/to/clean/public/backend \
-  bf54de9724fe8b9afa5de935b0672f3b5a6a01d7 "$SDK_REVISION"
+  66cff3b72df118dedb616662b14f30a237db1ac6 "$SDK_REVISION"
 ```
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).

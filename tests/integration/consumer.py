@@ -15,7 +15,7 @@ import tomllib
 SDK_URL = "https://github.com/erp4us-org/erp4us-sdk"
 SDK_VERSION = "0.1.0"
 SDK_CRATES = ("erp4us-identity", "erp4us-messaging")
-OWNERS = ("sales", "inventory")
+OWNERS = ("sales", "inventory", "procurement")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 ENVELOPE = "contracts/schemas/nats-envelope-v1.json"
 SHARED_FIXTURES = (
@@ -222,7 +222,8 @@ def rehearse(backend, backend_revision, sdk, sdk_revision):
             sys.executable, "-B", str(sdk / "tests/contracts/owner_envelope_compatibility.py"),
             str(workspace), cwd=workspace,
         )
-        command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
+        owner_packages = [arg for owner in OWNERS for arg in ("-p", owner)]
+        command("cargo", "test", "--locked", *owner_packages, cwd=workspace)
         require(reconciled == lock.read_bytes(), "Disposable lock changed after owner tests")
         print("Pinned consumer unit-test rehearsal passed.", flush=True)
         # Reuse the pinned backend's existing isolated Mongo/JetStream proof.
