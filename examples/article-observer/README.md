@@ -93,7 +93,16 @@ in its environment and a fresh temporary store directory. Run the same
 Python test with `NATS_TEST_URL` set to that server's explicit loopback port.
 The test starts the observer as an OS process by default; `ARTICLE_OBSERVER_TEST_IMAGE`
 selects the container. Both paths use the same test for scoped permissions,
-delivery, ACK/TERM, deduplication, health, log redaction and shutdown.
+delivery, ACK/TERM, deduplication, health, log redaction and shutdown. The
+lifecycle test cuts the running observer's broker connection while JetStream
+and its durable remain available to the test provisioner. Readiness becomes
+unavailable (503 or a closed listener) and the observer exits with a redacted
+failure diagnostic. A fresh process rejects a changed consumer filter. After
+the test provisioner restores the filter in place, invalid credentials still
+fail; a fresh observer with the assigned identity confirms the pending
+in-scope event without replaying the previously acknowledged event or
+consuming the foreign-tenant event. This is connection-loss and restart
+evidence; it does not exercise operator activation or revocation.
 
 ## Manifest handoff
 
