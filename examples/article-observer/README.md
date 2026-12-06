@@ -148,8 +148,9 @@ review the referenced contracts and compatibility, authenticate the publisher
 and deployment identity independently, then bind the reviewed bundle digest
 to those identities. `Unverified SDK example` is descriptive publisher text.
 Capability and messaging declarations describe discovery and required access;
-actual authority comes from operator-approved policy and separately provisioned
-broker grants for the assigned tenant, organization and durable. The package
-confers no authority. Operator approval, registration, activation, discovery,
+actual authority comes from operator-approved tenant and organization scope
+and separately provisioned broker grants for the assigned tenant's durable.
+The observer checks the organization in the envelope. The package confers no
+authority. Operator approval, registration, activation, discovery,
 deactivation and rollback remain with backend/Platform in
 [erp4us#20](https://github.com/erp4us-org/erp4us/issues/20).
