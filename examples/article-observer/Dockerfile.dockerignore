@@ -1,0 +1,12 @@
+**
+!tests/
+!tests/contracts/
+!tests/contracts/article_reader.py
+!tests/contracts/requirements.txt
+!tests/contracts/requirements-jetstream.txt
+!contracts/
+!contracts/schemas/
+!contracts/schemas/nats-envelope-v1.json
+!examples/
+!examples/article-observer/
+!examples/article-observer/service.py
