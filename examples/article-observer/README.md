@@ -78,8 +78,8 @@ From the SDK root with the venv above and an isolated Docker daemon:
 (
   set -eu
   export NATS_TEST_CONFIG="$PWD/tests/integration/article_observer.conf"
-  export ARTICLE_OBSERVER_TEST_PASSWORD=$("$scratch/venv/bin/python" -c 'import secrets; print(secrets.token_hex(24))')
-  export ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD=$("$scratch/venv/bin/python" -c 'import secrets; print(secrets.token_hex(24))')
+  export ARTICLE_OBSERVER_TEST_PASSWORD="observer-$("$scratch/venv/bin/python" -c 'import secrets; print(secrets.token_hex(24))')"
+  export ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD="admin-$("$scratch/venv/bin/python" -c 'import secrets; print(secrets.token_hex(24))')"
   sh tests/integration/messaging.sh "$scratch/venv/bin/python" -B tests/integration/article_observer.py -v
   docker build --file examples/article-observer/Dockerfile --tag sdk-article-observer .
   ARTICLE_OBSERVER_TEST_IMAGE=sdk-article-observer \
@@ -97,24 +97,60 @@ delivery, ACK/TERM, deduplication, health, log redaction and shutdown.
 
 ## Manifest handoff
 
-The backend's public revision
-[`54c17254677c7159e20c502fc682baeb0cc23194`](https://github.com/erp4us-org/erp4us/commit/54c17254677c7159e20c502fc682baeb0cc23194)
-contains the [service manifest schema](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/contracts/schemas/service-manifest-v1.json),
-the [Master Data reference manifest](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/contracts/manifests/master-data-v1.json),
-and the [draft protocol](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/docs/specifications/business-service-protocol.md#service-manifests).
-The schema requires OpenAPI and live/ready paths. The protocol requires
-references to resolve within a vetted immutable bundle without external
-fetching. Publisher text and messaging declarations confer no authority.
+The [example manifest](../../contracts/examples/article-observer/manifest.json)
+declares two local [health operations](../../contracts/examples/article-observer/health.openapi.json),
+no business capabilities or entities, and one JetStream `consume` entry for
+`v1.business.{tenantId}.master-data.event.article.registered.v1`. Delivery is
+at least once. The entry supports exactly `1.0.0` on each wire version axis,
+independently of the manifest's `1.0-draft` protocol version.
 
-For the future backend/Platform slice, review and package a manifest with
-OpenAPI for `/health/live` and `/health/ready`, empty business capabilities and
-entities, and a `consume` declaration for
-`v1.business.{tenantId}.master-data.event.article.registered.v1`: business
-layer, JetStream, at-least-once, `=1.0.0` independently on both wire axes.
-Resolve its contract reference to the unchanged Master Data Article schema
-and its relative envelope dependency within the vetted bundle. Bind that
-bundle's digest to reviewed publisher and deployment identities, grant only
-the assigned scope and pull/ack permissions, and verify discovery and removal
-under operator activation and deactivation. This checkout supplies the runtime
-handoff; registry validation, grants and operator lifecycle remain with
-backend/Platform.
+The [bundle index](../../contracts/examples/article-observer/bundle-v1.json)
+pins the exact backend commit
+[`54c17254677c7159e20c502fc682baeb0cc23194`](https://github.com/erp4us-org/erp4us/commit/54c17254677c7159e20c502fc682baeb0cc23194)
+and SHA-256 of every member's raw bytes. The local validation schema is a
+byte-for-byte copy of the backend's
+[`contracts/schemas/service-manifest-v1.json`](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/contracts/schemas/service-manifest-v1.json).
+The Article schema, envelope schema and example match their corresponding
+paths under `contracts/` at that same revision. Master Data owns the Article
+contract; the SDK owns the shared envelope. No wire contract has changed and
+there is no consumer migration.
+
+The bundle ID is `sha256:2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f`:
+SHA-256 of the raw `bundle-v1.json` bytes, including whitespace and the final
+newline. The digest covers all members through the index and is independent of
+archive metadata. A digest establishes byte identity when compared with a
+separately reviewed value; it does not authenticate a publisher.
+
+With the venv from [Run](#run), verify and export from the SDK root. `HEAD`
+must be the reviewed SDK commit containing this version of the bundle.
+
+```sh
+reviewed_digest=2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f
+git archive --format=tar --output="$scratch/article-observer-bundle.tar" HEAD:contracts \
+  examples/article-observer examples/nats/article-registered-v1.json \
+  schemas/nats-article-registered-v1.json schemas/nats-envelope-v1.json
+mkdir "$scratch/observer-bundle"
+tar -xf "$scratch/article-observer-bundle.tar" -C "$scratch/observer-bundle"
+"$scratch/venv/bin/python" -B contracts/verify_observer_bundle.py \
+  --root "$scratch/observer-bundle" --expected-digest "$reviewed_digest"
+```
+
+Verification performs no network lookup. Article references resolve against
+their containing document within the listed bundle files, including the
+envelope's local JSON Pointers. The verifier rejects missing files, digest
+mismatches, symlinks, external or escaping paths and unresolved references.
+The health OpenAPI uses inline definitions. The observer process does not load
+the bundle or fetch any contract at runtime.
+
+For operator registration under the
+[draft protocol](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/docs/specifications/business-service-protocol.md#service-manifests),
+review the referenced contracts and compatibility, authenticate the publisher
+and deployment identity independently, then bind the reviewed bundle digest
+to those identities. `Unverified SDK example` is descriptive publisher text.
+Capability and messaging declarations describe discovery and required access;
+actual authority comes from operator-approved tenant and organization scope
+and separately provisioned broker grants for the assigned tenant's durable.
+The observer checks the organization in the envelope. The package confers no
+authority. Operator approval, registration, activation, discovery,
+deactivation and rollback remain with backend/Platform in
+[erp4us#20](https://github.com/erp4us-org/erp4us/issues/20).
