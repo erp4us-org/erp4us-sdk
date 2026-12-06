@@ -4,6 +4,11 @@ This example supports the independent service journey in
 [erp4us#20](https://github.com/erp4us-org/erp4us/issues/20). It consumes Master
 Data's Article Registered event using the SDK's existing independent reader.
 
+Run it only with synthetic data on an isolated broker. The
+[current Registry](#registry-admission-rehearsal) permits scoped discovery
+but refuses external runtime access. Cached historical plans must never be
+used to configure the observer or broker.
+
 ## Run
 
 From the SDK root with Python 3.13:
@@ -157,17 +162,17 @@ For operator registration under the
 review the referenced contracts and compatibility, authenticate the publisher
 and deployment identity independently, then bind the reviewed bundle digest
 to those identities. `Unverified SDK example` is descriptive publisher text.
-Capability and messaging declarations describe discovery and required access;
-actual authority comes from operator-approved tenant and organization scope
-and separately provisioned broker grants for the assigned tenant's durable.
-The observer checks the organization in the envelope. The package confers no
-authority. Operator approval, registration, activation, discovery,
-deactivation and rollback remain with backend/Platform in
+Capability and messaging declarations describe discovery and required access.
+The Registry currently refuses external Article observer access: the tenant
+subject cannot isolate organizations, and the observer checks the envelope
+only after delivery. External access requires a separately reviewed,
+organization-isolated boundary. The package confers no authority.
+Backend/Platform integration remains tracked in
 [erp4us#20](https://github.com/erp4us-org/erp4us/issues/20).
 
 ### Registry admission rehearsal
 
-The backend's [Registry API](https://github.com/erp4us-org/erp4us/blob/76cd182b8c3c2760bdacae6dc863237ba7b89e9e/contracts/openapi/registry-observer-v1.yaml)
+The backend's [Registry API (v1.2 draft)](https://github.com/erp4us-org/erp4us/blob/42515aebf0340fcb82fe6ffdd97f45065f973ada/contracts/openapi/registry-observer-v1.yaml)
 accepts the raw index and all six indexed documents as verbatim UTF-8 strings.
 `publisherId` and `bundleSha256` come from the separate host approval;
 tenant and organization are request headers that must match the verified
@@ -177,18 +182,20 @@ Article example's event scope do not supply those values.
 With the Python environment above (including the hash-checked JetStream
 requirements), Git 2.45+, OpenSSL, Docker on a disposable runner and the pinned
 Rust toolchain, run from the SDK root against a local backend Git repository
-containing the [backend #281 merge](https://github.com/erp4us-org/erp4us/pull/281)
-`76cd182b8c3c2760bdacae6dc863237ba7b89e9e`. Fetch the full commit tree and
-blobs before running; the rehearsal reads local Git objects only.
+containing the reviewed [backend #285 head](https://github.com/erp4us-org/erp4us/commit/ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643)
+`ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643` with [passing PR CI](https://github.com/erp4us-org/erp4us/actions/runs/47681083128).
+It has the same tree as the accepted merge `42515aebf0340fcb82fe6ffdd97f45065f973ada`.
+Fetch the full commit tree and blobs before running; the rehearsal reads
+local Git objects only.
 
 ```sh
 "$scratch/venv/bin/python" -B tests/integration/observer_admission.py /path/to/public/backend \
-  --bundle-root "$scratch/observer-bundle" --active-record-output "$scratch/registry-active.json"
+  --bundle-root "$scratch/observer-bundle"
 ```
 
 Omit `--bundle-root` to use the SDK checkout's `contracts/` directly. The
 rehearsal builds only Registry from a temporary archive with the backend's
-unmodified `Cargo.lock` (Git blob `2f923e096576b3711e45fc341544a3b1159b357c`).
+unmodified `Cargo.lock` (Git blob `460ac881676a2e646efa6a210a96679edb9400df`).
 It compares the raw SDK index and all six documents with the owner's pinned
 submission and validates requests and replies against the owner's OpenAPI.
 The [hosted consumer check](../../.github/workflows/consumer-rehearsal.yml)
@@ -200,27 +207,35 @@ set on loopback. Registry restarts preserve the immutable publisher, digest and
 manifest and the current desired phase and revision. Exact replay returns the
 same record; a different approved publisher cannot replace it. Wrong identity
 or scope, tampered bytes (even if rehashed), and stale revisions are rejected.
-Active intent exposes discovery and a plan limited to the scoped durable's
-INFO, pull, ACK and reply-inbox subjects. Deactivation hides discovery and
-removes the plan. Observed state remains `unknown` throughout. The rehearsal
-starts no observer or broker and applies no grants.
+Active intent makes metadata discoverable to the approved scope after
+restart. Its management response contains
+`runtimeBlocker: "organization_isolation_unavailable"` and omits `grantPlan`.
+The historical offline checker rejects that response. Registered and
+inactive records have neither field, and deactivation hides discovery.
+Observed state remains `unknown` throughout. The rehearsal starts no
+observer or broker and applies no grants. Never use a cached #281 plan for
+runtime activation or broker ACLs.
 
 Without Docker, set `OBSERVER_TEST_MONGO_URI` to a fresh authenticated
 loopback replica set on `127.0.0.1`, with a disposable user that has `readWrite`
 on the `registry` database. Provision and remove that fixture separately.
 
-### Offline grant-plan handoff
+### Historical grant-plan fixture check (offline only)
 
-Use the full **active registration response** saved by
-`--active-record-output` in the rehearsal above. It is a historical snapshot:
-the rehearsal subsequently deactivates the registration. A bare `grantPlan`
-or discovery response lacks the registration context needed by this check.
-Use the reviewed publisher ID and scope from the separate host approval.
-For the pinned rehearsal's synthetic approval:
+The [backend #281 merge](https://github.com/erp4us-org/erp4us/pull/281)
+`76cd182b8c3c2760bdacae6dc863237ba7b89e9e` is retained as a historical
+synthetic fixture (lock Git blob `2f923e096576b3711e45fc341544a3b1159b357c`).
+With that revision available locally, use `--historical-fixture` to save a
+test snapshot of its full active management response. The rehearsal
+subsequently deactivates discovery. Use the publisher ID and scope from
+the fixture's separate synthetic approval:
 
 ```sh
+"$scratch/venv/bin/python" -B tests/integration/observer_admission.py /path/to/public/backend \
+  --historical-fixture --active-record-output "$scratch/historical-registry-active.json"
+
 "$scratch/venv/bin/python" -B examples/article-observer/verify_grant_plan.py \
-  "$scratch/registry-active.json" \
+  "$scratch/historical-registry-active.json" \
   --publisher synthetic:sdk-publisher \
   --tenant ddcae139-c1e8-47d2-8b48-349cb6f30ce5 \
   --organization 3e793fb5-75a7-45f6-8f66-45a58fcec674
@@ -231,14 +246,10 @@ for the exported bundle. Only the offline contract requirements are needed.
 The check pins the reviewed raw bundle index digest, verifies the indexed
 files and compares the full manifest and provenance. It then checks the exact
 tenant filter, stream, tenant/organization-derived durable, INFO/pull/ACK
-publishes and observer reply inbox. Missing, duplicate or unsupported members
-and mismatches exit nonzero. On success it displays the four `ARTICLE_*`
-settings to compare with the separately prepared observer configuration.
-
-This is a consistency check on a proposed synthetic plan. It cannot authenticate
-the saved response, establish that its revision is current, or inspect a live
-consumer. Passing grants no authority to install broker ACLs or activate the
-observer. A tenant-level filter can deliver events from other organizations in
-that tenant. Observer-side envelope rejection happens after delivery and does
-not demonstrate organization isolation. Owner-side isolation is tracked in
-[erp4us#284](https://github.com/erp4us-org/erp4us/issues/284).
+publishes and observer reply inbox. A bare `grantPlan`, discovery metadata,
+a blocked management response, or a blocked response mixed with a cached plan
+is rejected. Missing, duplicate or unsupported members and mismatches exit
+nonzero. Success reports historical fixture consistency without emitting any
+runtime settings. It cannot authenticate the snapshot or establish freshness,
+broker state, or authority. Keep external access disabled even if a legacy
+snapshot passes. See the [owner's isolation evidence](https://github.com/erp4us-org/erp4us/blob/42515aebf0340fcb82fe6ffdd97f45065f973ada/docs/development/observer-registry.md#external-article-event-access-is-blocked).

@@ -1,4 +1,4 @@
-"""Check a saved synthetic Registry registration offline for the Article observer."""
+"""Check the shape of the historical #281 synthetic Registry fixture offline."""
 
 import argparse
 from hashlib import sha256
@@ -14,7 +14,7 @@ CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 sys.path.insert(0, str(CONTRACTS))
 from verify_observer_bundle import load_verified_bundle, read_document
 
-# Bundle explicitly supported by the pinned Registry's registration response.
+# Bundle explicitly supported by the historical Registry fixture.
 REVIEWED_DIGEST = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f"
 STREAM = "ERP4US_BUSINESS_EVENTS_V1"
 MAX_RECORD_BYTES = 64 * 1024
@@ -45,7 +45,9 @@ def require_exact_object(value, expected, label):
 
 
 def verify_grant_plan(record, bundle, *, publisher, tenant, organization):
-    """Return the verified non-secret observer assignment for display."""
+    """Validate historical fixture consistency without producing runtime settings."""
+    if isinstance(record, dict) and "runtimeBlocker" in record:
+        raise HandoffError("Registry response contains a runtime blocker")
     scope_bytes = (
         canonical_uuid(tenant, "Expected tenant must be a non-nil canonical UUID").bytes
         + canonical_uuid(organization, "Expected organization must be a non-nil canonical UUID").bytes
@@ -87,17 +89,11 @@ def verify_grant_plan(record, bundle, *, publisher, tenant, organization):
         ],
         "subscribe": [f"{INBOX}.>"],
     }, "Grant plan")
-    return {
-        "ARTICLE_TENANT_ID": tenant,
-        "ARTICLE_ORGANIZATION_ID": organization,
-        "ARTICLE_STREAM": STREAM,
-        "ARTICLE_DURABLE": durable,
-    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("record", type=Path, help="saved active Registry registration JSON")
+    parser.add_argument("record", type=Path, help="saved historical #281 synthetic registration JSON")
     parser.add_argument("--bundle-root", type=Path, default=CONTRACTS)
     parser.add_argument("--publisher", required=True, help="independently reviewed publisher ID")
     parser.add_argument("--tenant", required=True, help="independently reviewed tenant UUID")
@@ -110,18 +106,17 @@ def main():
             raise ValueError("Oversized record")
         record = read_document(raw)
     except (OSError, ValueError, RecursionError):
-        parser.exit(1, "Grant plan check failed: expected a readable, unambiguous JSON record\n")
+        parser.exit(1, "Historical fixture check failed: expected a readable, unambiguous JSON record\n")
     try:
-        assignment = verify_grant_plan(
+        verify_grant_plan(
             record, args.bundle_root, publisher=args.publisher,
             tenant=args.tenant, organization=args.organization,
         )
     except HandoffError as error:
-        parser.exit(1, f"Grant plan check failed: {error}\n")
-    print("Proposed synthetic plan matches the reviewed observer assignment.")
-    for key, value in assignment.items():
-        print(f"  {key}: {value}")
-    print("No authority to apply broker ACLs; the tenant subject does not isolate organizations.")
+        parser.exit(1, f"Historical fixture check failed: {error}\n")
+    print("Historical #281 synthetic fixture only: consistency check passed.")
+    print("External runtime access remains blocked. Never use this plan (including cached copies) "
+          "to start an observer or apply broker ACLs.")
 
 
 if __name__ == "__main__":

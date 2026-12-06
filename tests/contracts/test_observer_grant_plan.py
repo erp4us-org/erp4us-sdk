@@ -53,15 +53,10 @@ class ObserverGrantPlanTest(unittest.TestCase):
     def verify(self, record, **scope):
         return verify_grant_plan(record, CONTRACTS, publisher=PUBLISHER, **(SCOPE | scope))
 
-    def test_exact_assignment_verifies_without_network(self):
+    def test_historical_fixture_verifies_without_network_or_runtime_settings(self):
         with patch("socket.socket", side_effect=AssertionError("Unexpected socket")), \
              patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")):
-            self.assertEqual(self.verify(self.record), {
-                "ARTICLE_TENANT_ID": SCOPE["tenant"],
-                "ARTICLE_ORGANIZATION_ID": SCOPE["organization"],
-                "ARTICLE_STREAM": STREAM,
-                "ARTICLE_DURABLE": DURABLE,
-            })
+            self.assertIsNone(self.verify(self.record))
 
     def test_rejects_intact_plan_for_other_tenant_or_same_tenant_other_organization(self):
         for key, value, diagnostic in (
@@ -101,7 +96,7 @@ class ObserverGrantPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(HandoffError, "missing or unsupported fields"):
             self.verify(record)
 
-    def test_cli_rejects_duplicate_members_and_displays_only_assignment_on_success(self):
+    def test_cli_rejects_blocked_mixed_and_ambiguous_records(self):
         with TemporaryDirectory() as directory:
             record = Path(directory) / "record.json"
             command = [
@@ -113,16 +108,29 @@ class ObserverGrantPlanTest(unittest.TestCase):
             record.write_text(raw, encoding="utf-8")
             result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"ARTICLE_DURABLE: {DURABLE}", result.stdout)
-            self.assertIn("No authority to apply broker ACLs", result.stdout)
+            self.assertIn("Historical #281 synthetic fixture only", result.stdout)
+            self.assertIn("External runtime access remains blocked", result.stdout)
+            self.assertIn("including cached copies", result.stdout)
+            self.assertNotIn("ARTICLE_", result.stdout)
+            self.assertNotIn(DURABLE, result.stdout)
             self.assertNotIn("$JS.API", result.stdout)
 
-            record.write_text(raw.replace('"subscribe":', '"subscribe": ["_INBOX.>"], "subscribe":'))
-            result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=10)
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout, "")
-            self.assertIn("unambiguous JSON", result.stderr)
-            self.assertNotIn("_INBOX", result.stderr)
+            mixed = self.record | {"runtimeBlocker": "organization_isolation_unavailable"}
+            blocked = {key: value for key, value in mixed.items() if key != "grantPlan"}
+            duplicate = raw.replace('"subscribe":', '"subscribe": ["_INBOX.>"], "subscribe":')
+            for name, contents, diagnostic in (
+                ("current response", json.dumps(blocked), "contains a runtime blocker"),
+                ("cached plan merged into blocked response", json.dumps(mixed), "contains a runtime blocker"),
+                ("null blocker", json.dumps(mixed | {"runtimeBlocker": None}), "contains a runtime blocker"),
+                ("duplicate member", duplicate, "unambiguous JSON"),
+            ):
+                with self.subTest(name=name):
+                    record.write_text(contents, encoding="utf-8")
+                    result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertNotIn("_INBOX", result.stderr)
 
 
 if __name__ == "__main__":
