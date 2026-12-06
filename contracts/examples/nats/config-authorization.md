@@ -44,7 +44,10 @@ confirmed revision from the notification. A reader also reconciles on startup
 and periodically even if no notification arrives. It applies only validated
 newer snapshots in the same scope; contradictory snapshot values at an
 already confirmed revision need reconciliation and must not overwrite it.
-An unavailable or older snapshot cannot confirm the hinted revision.
+An unavailable snapshot leaves the confirmed state unchanged. A snapshot
+newer than the confirmed revision but older than the hint can advance the
+confirmed state only to its own revision. A replay of that hint still
+requests reconciliation.
 
 Normal delivery and authorized operator replay use the same rules. Replay
 retains the original subject, scope, revision and message identity; only
@@ -56,14 +59,39 @@ this example defines no update message.
 
 ## Fixture format
 
-Each case starts from its named `query` or `changed` base. Override `subject`
+Each [authorization case](config-authorization-cases.json) starts from its
+named `query` or `changed` base. Override `subject`
 if present, shallow-overlay `headers`, `envelope`, and the separately supplied
 `trusted` context, and omit headers set to `null`. `payloadJson`, if present,
 replaces the payload with literal JSON bytes so duplicate names reach the
 reader. `expected` is an offline decision, not a reply, ACK, or status code.
 `snapshotRevision` describes pre-existing local state for that exact scope.
-The tests exercise the authorization and notification decisions without
-claiming a live config ACL, provider, or persistence proof.
+
+The [reconciliation sequence](config-reconciliation-steps.json) reuses the
+named `changed` cases for notifications, ignoring their `snapshotRevision`
+overrides. The reader uses its own confirmed state for one fixed synthetic
+setting, keyed by tenant and organization. `primary` is the base `changed`
+scope and `other` is the existing foreign organization in the same tenant.
+Steps without a notification model startup or a periodic read. `snapshot`
+is the result of a simulated, independently authorized `get` for the
+requested scope: absent means no query is expected, `null` means unavailable,
+and `[revision, value]` supplies a synthetic result. `snapshotScope` can
+override the result scope to exercise rejection. This result format is
+test data, not a wire contract.
+
+Both readers check each decision, the actual query scope and the full
+`confirmed` state after each step. `restart` checkpoints and restores only
+the confirmed state before processing the next delivery. Run either reader
+offline from the SDK root. For Python, first install
+[`tests/contracts/requirements.txt`](../../../tests/contracts/requirements.txt)
+in a virtual environment as described in the [SDK checks](../../../README.md#native-checks-and-live-broker).
+
+```sh
+cargo test --locked -p erp4us-messaging --test wire shared_config
+python3 -B tests/contracts/test_config_authorization.py -v
+```
+
+The sequence does not prove a live config ACL, provider, or persistence.
 
 [wire]: https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md#configuration-and-diagnostics
 [heartbeat]: https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-relay-heartbeat-config-v1.json
