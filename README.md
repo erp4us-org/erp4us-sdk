@@ -116,13 +116,13 @@ revision, image digest, commands and results in the PR.
 If Docker or the registry is unavailable, run the available checks natively
 on a disposable runner with the pinned Rust toolchain (including rustfmt and
 Clippy) and Python 3.13 as in CI. Record the limitation in the PR.
-For both real JetStream suites, run the commands directly on a disposable
+For the real JetStream suites, run the commands directly on a disposable
 runner with its own Docker daemon: the harness publishes a random loopback
 port and removes its broker on exit. The socket-free image run above does
-not cover those checks. If no isolated daemon is available, you can exercise
-both clients against a disposable native JetStream server on loopback by
-setting `NATS_TEST_URL` for `cargo test --locked --workspace --test broker -- --ignored`
-and `python -B tests/contracts/article_jetstream.py -v` (install the
+not cover those checks. If no isolated daemon is available, you can set
+`NATS_TEST_URL` to a disposable native JetStream server on loopback for
+`cargo test --locked --workspace --test broker -- --ignored` and
+`python -B tests/contracts/article_jetstream.py -v` (install the
 hash-checked requirements below first). Record which broker and harness ran;
 the existing Docker-based CI gates still apply.
 
@@ -154,6 +154,51 @@ python -B tests/integration/test_consumer.py -v
 CI verifies Cargo metadata, the committed standalone lock, Rust checks and the independent language-neutral contract lane. A lock change requires a reviewed dependency update; never accept an implicit change. No crate is published. The broker binds a random loopback port and is removed on exit; this is a real broker test, not the full platform security or delivery suite.
 
 The live Python reader test uses one durable pull consumer with explicit acknowledgements and at most two deliveries. It confirms ACK after applying the simulated effect or recognizing its duplicate, and sends TERM for permanently invalid messages after recording the stream sequence and rejection reason in memory. Deduplication is keyed by tenant, organization and message ID in a single test process; it does not survive restart or prove exactly-once processing. This test exercises the headers exposed by the native client for these fixtures; the offline cases separately exercise repeated header entries. See the [standalone observer checks](examples/article-observer/README.md#smoke-check) for the additional scoped process and container proof. Manifest registration, operator activation/deactivation and platform authorization remain open in [erp4us#20](https://github.com/erp4us-org/erp4us/issues/20).
+
+### Candidate organization account isolation
+
+The [wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md#trust)
+puts organization in the envelope and headers; the application subject carries
+the tenant. An exact tenant subject grant or durable filter therefore cannot
+prevent receipt of another organization's event on that subject in a shared
+account. The existing [observer smoke test](tests/integration/article_observer.py)
+shows that the observer can reject it **after** receipt.
+
+The [candidate broker fixture](tests/integration/organization_accounts.conf)
+uses two independent NATS accounts without imports or exports, one synthetic
+organization per account within the same tenant. Both accounts use the same
+Article subject, stream name and JetStream reply address. The
+[live test](tests/integration/organization_accounts.py) checks raw Core receipt
+and pull replies before envelope validation. Both observers can receive, pull
+and acknowledge their own event, and neither receives the other's publication
+or pull reply. The broker explicitly denies broad subscriptions, an unrelated
+reply subscription, reply publication, durable creation and pulling the other
+durable. Authorized empty pulls and durable state checks distinguish those
+denials from a missing publisher or inactive consumer.
+
+Run on the disposable Docker runner after installing the hash-checked JetStream
+requirements above:
+
+```sh
+(
+  set -eu
+  export NATS_TEST_CONFIG="$PWD/tests/integration/organization_accounts.conf"
+  for principal in OWNER_A OBSERVER_A OWNER_B OBSERVER_B; do
+    password=$(python -c 'import secrets; print(secrets.token_hex(24))')
+    export "ORG_TEST_${principal}_PASSWORD=fixture-$password"
+  done
+  sh tests/integration/messaging.sh python -B tests/integration/organization_accounts.py -v
+)
+```
+
+**Candidate only, not adopted.** The fixture publisher stands in for trusted
+owner routing: an owner would need to select the destination account from
+authorized organization context before publishing, including on replay. The
+broker does not check the envelope against that account; a misrouted
+publication can still reach an observer in the destination account. The test
+does not validate owner routing, production identity and provisioning, broker
+topology, or operator access. It changes no subject, wire protocol or schema,
+and does not use or activate Registry grant plans.
 
 ## Pinned downstream rehearsal (candidate)
 

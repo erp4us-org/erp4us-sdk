@@ -8,6 +8,8 @@ start_broker() {
         docker run -d --rm -p 127.0.0.1::4222 \
             --mount "type=bind,src=$NATS_TEST_CONFIG,dst=/test.conf,readonly" \
             --env ARTICLE_OBSERVER_TEST_PASSWORD --env ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD \
+            --env ORG_TEST_OWNER_A_PASSWORD --env ORG_TEST_OBSERVER_A_PASSWORD \
+            --env ORG_TEST_OWNER_B_PASSWORD --env ORG_TEST_OBSERVER_B_PASSWORD \
             "$image" -c /test.conf -js -m 8222
     else
         docker run -d --rm -p 127.0.0.1::4222 "$image" -js -m 8222
