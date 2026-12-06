@@ -17,11 +17,17 @@ from openapi_spec_validator import validate
 from openapi_spec_validator.readers import read_from_filename
 
 ROOT = Path(__file__).resolve().parents[2]
-BACKEND_REVISION = "76cd182b8c3c2760bdacae6dc863237ba7b89e9e"
-BACKEND_LOCK_SHA256 = "a5000e003ad47f45bba2a75aa3f42ea48526d811f279bc2fb281b78f345b270b"
+CURRENT_REGISTRY = (
+    "ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643",
+    "e0e5e2d70f667d19d35a2a8964165e080eca08b39109e0486123c963e6ca8716",
+)
+HISTORICAL_REGISTRY = (
+    "76cd182b8c3c2760bdacae6dc863237ba7b89e9e",
+    "a5000e003ad47f45bba2a75aa3f42ea48526d811f279bc2fb281b78f345b270b",
+)
 sys.path.insert(0, str(ROOT / "contracts"))
 sys.path.insert(0, str(ROOT / "examples/article-observer"))
-from verify_grant_plan import verify_grant_plan
+from verify_grant_plan import HandoffError, verify_grant_plan
 from verify_observer_bundle import INDEX, MANIFEST, read_document, read_file, verify_bundle
 
 
@@ -51,7 +57,7 @@ def validate_json(api, message, value):
     }, format_checker=Draft202012Validator.FORMAT_CHECKER).validate(value)
 
 
-def exercise(owner, env, api, bundle):
+def exercise(owner, env, api, bundle, *, historical_fixture):
     approval = json.loads(Path(env["ERP4US_OBSERVER_APPROVAL"]).read_bytes())
     body = registration_body(bundle, approval)
     assert body == owner.submission(), "SDK byte submission differs from the reviewed owner fixture"
@@ -71,7 +77,15 @@ def exercise(owner, env, api, bundle):
         assert {key: record[key] for key in provenance} == provenance
         assert record["phase"] == phase
         assert record["observedState"] == "unknown"
-        assert ("grantPlan" in record) == (phase == "active")
+        if historical_fixture:
+            assert ("grantPlan" in record) == (phase == "active")
+            assert "runtimeBlocker" not in record
+        else:
+            assert "grantPlan" not in record
+            if phase == "active":
+                assert record["runtimeBlocker"] == "organization_isolation_unavailable"
+            else:
+                assert "runtimeBlocker" not in record
 
     def assert_recovered(port, record):
         _, recovered = owner.call(port, (200,), path, **scope)
@@ -111,11 +125,19 @@ def exercise(owner, env, api, bundle):
         owner.call(port, (403,), activate, body=change, organization=owner.identity.OTHER_ORGANIZATION)
         _, active = owner.call(port, (200,), activate, body=change, **scope)
         assert_record(active, "active", activate, "200")
-        verify_grant_plan(active, bundle, publisher=approval["publisherId"], **scope)
 
     with owner.registry(env) as (port, inactive_audit):
         owner.call(port, (422,), path, body=changed_file, **scope)
         assert_recovered(port, active)
+        if historical_fixture:
+            verify_grant_plan(active, bundle, publisher=approval["publisherId"], **scope)
+        else:
+            try:
+                verify_grant_plan(active, bundle, publisher=approval["publisherId"], **scope)
+            except HandoffError as error:
+                assert str(error) == "Registry response contains a runtime blocker"
+            else:
+                raise AssertionError("Offline historical checker accepted a blocked Registry response")
         _, discovered = owner.call(port, (200,), subject="synthetic-reader", **scope)
         validate_json(api, paths[owner.URL]["get"]["responses"]["200"], discovered)
         assert discovered == provenance
@@ -155,8 +177,9 @@ def exercise(owner, env, api, bundle):
     return active
 
 
-def rehearse(backend, bundle, scratch):
+def rehearse(backend, bundle, scratch, *, historical_fixture):
     sys.path.insert(0, str(backend / "tests/integration"))
+    from fixture_mongo import fixture_replica_set
     import observer_registry as owner
 
     api, _ = read_from_filename(str(backend / "contracts/openapi/registry-observer-v1.yaml"))
@@ -169,18 +192,22 @@ def rehearse(backend, bundle, scratch):
         if (endpoint.scheme != "mongodb" or endpoint.hostname != "127.0.0.1"
                 or not endpoint.port or not endpoint.username or not endpoint.password):
             raise SystemExit("OBSERVER_TEST_MONGO_URI must use authenticated MongoDB on 127.0.0.1")
-    mongo = nullcontext((uri, None, None)) if uri else owner.fixture_replica_set("registry")
+    mongo = nullcontext((uri, None, None)) if uri else fixture_replica_set("registry")
     with chdir(backend), mongo as (mongo_uri, _, _):
-        return exercise(owner, owner.setup(scratch, mongo_uri), api, bundle)
+        return exercise(owner, owner.setup(scratch, mongo_uri), api, bundle,
+                        historical_fixture=historical_fixture)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backend_repository", type=Path, help="local Git repo with the pinned commit")
     parser.add_argument("--bundle-root", type=Path, default=ROOT / "contracts")
+    parser.add_argument("--historical-fixture", action="store_true",
+                        help="check the superseded #281 synthetic fixture only; never use its plan for access")
     parser.add_argument("--active-record-output", type=Path,
-                        help="save the synthetic active Registry response to a new file")
+                        help="save the synthetic active management response as test evidence to a new file")
     args = parser.parse_args()
+    revision, lock_sha256 = HISTORICAL_REGISTRY if args.historical_fixture else CURRENT_REGISTRY
     bundle = args.bundle_root.resolve()
     with TemporaryDirectory(prefix="observer-admission-") as directory:
         scratch = Path(directory)
@@ -188,14 +215,13 @@ def main():
         archive = scratch / "backend.tar"
         subprocess.run(
             ["git", "--no-lazy-fetch", "--no-replace-objects", "-C", str(args.backend_repository), "archive",
-             "-o", str(archive),
-             BACKEND_REVISION],
+             "-o", str(archive), revision],
             check=True,
         )
         with tarfile.open(archive) as source:
             source.extractall(backend, filter="data")
         lock = backend / "Cargo.lock"
-        if sha256(lock.read_bytes()).hexdigest() != BACKEND_LOCK_SHA256:
+        if sha256(lock.read_bytes()).hexdigest() != lock_sha256:
             raise SystemExit("Archived Cargo.lock does not match the reviewed backend lock")
         # Hosted checks can share their disposable target; standalone runs default to scratch.
         target = Path(os.getenv("CARGO_TARGET_DIR", scratch / "target")).resolve()
@@ -203,15 +229,20 @@ def main():
         subprocess.run(["cargo", "build", "--locked", "-p", "registry"], cwd=backend,
                         env=env, check=True)
         os.environ["CARGO_TARGET_DIR"] = env["CARGO_TARGET_DIR"]
-        active = rehearse(backend, bundle, scratch)
-        if sha256(lock.read_bytes()).hexdigest() != BACKEND_LOCK_SHA256:
+        active = rehearse(backend, bundle, scratch, historical_fixture=args.historical_fixture)
+        if sha256(lock.read_bytes()).hexdigest() != lock_sha256:
             raise SystemExit("Reviewed backend lock changed during rehearsal")
     if args.active_record_output:
         with args.active_record_output.open("x", encoding="utf-8") as output:
             json.dump(active, output, indent=2)
             output.write("\n")
-    print(f"Observer admission verified against {BACKEND_REVISION}: "
-          "exact SDK bytes, scoped denials, immutable registration and durable desired state.")
+    if args.historical_fixture:
+        print(f"Historical #281 synthetic fixture only ({revision}): "
+              "durable discovery verified. Never use the historical plan for runtime access or ACLs.")
+    else:
+        print(f"Observer admission verified against {revision}: exact SDK bytes, scoped denials, "
+              "immutable registration and durable active discovery with "
+              "organization_isolation_unavailable and no grant plan.")
 
 
 if __name__ == "__main__":

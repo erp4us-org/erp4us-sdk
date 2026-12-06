@@ -37,10 +37,17 @@ jobs:
         run: printf 'CARGO_TARGET_DIR=%s/consumer-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Verify exact SDK resolution, owner decoders and locked joined dispatch
         run: python tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION"
-      - name: Verify durable observer admission against the reviewed Registry
+      - name: Verify durable observer discovery and runtime refusal against the reviewed Registry
         env:
-          REGISTRY_REVISION: 76cd182b8c3c2760bdacae6dc863237ba7b89e9e
+          # Exact green #285 head; its tree is identical to the accepted merge.
+          REGISTRY_REVISION: ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643
         run: |
           git -C backend-candidate fetch --no-tags --depth=1 origin "$REGISTRY_REVISION"
           python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
           python -B tests/integration/observer_admission.py backend-candidate
+      - name: Verify the historical synthetic Registry fixture only
+        env:
+          HISTORICAL_REGISTRY_REVISION: 76cd182b8c3c2760bdacae6dc863237ba7b89e9e
+        run: |
+          git -C backend-candidate fetch --no-tags --depth=1 origin "$HISTORICAL_REGISTRY_REVISION"
+          python -B tests/integration/observer_admission.py backend-candidate --historical-fixture
