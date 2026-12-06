@@ -46,7 +46,7 @@ def fits_u64(digits: str) -> bool:
     return (len(digits), digits) <= (len(MAX_U64), MAX_U64)
 
 
-def parse_envelope(body: bytes) -> dict:
+def parse_envelope(body: bytes, *, payload_fields: tuple[str, ...] = ()) -> dict:
     duplicates = []
 
     def collect_members(pairs):
@@ -68,13 +68,13 @@ def parse_envelope(body: bytes) -> dict:
         raise RejectedMessage("invalidEnvelope")
 
     # Rust's typed envelope and Actor reject repeated known members. The owner
-    # payload and unknown additive fields are outside this metadata check.
+    # payload is opaque unless the caller supplies its known fields.
     fields = SCHEMA["properties"]
     actor = envelope.get("actor")
     for obj, repeated in duplicates:
         if (obj is envelope and repeated.intersection(fields)) or (
             obj is actor and repeated.intersection(fields["actor"]["properties"])
-        ):
+        ) or (obj is envelope.get("payload") and repeated.intersection(payload_fields)):
             raise RejectedMessage("invalidEnvelope")
     return envelope
 
@@ -90,8 +90,9 @@ def read_article(subject: str, header_entries: list[tuple[str, str]], body: byte
 def read_envelope(
     subject: str, header_entries: list[tuple[str, str]], body: bytes, *,
     route: tuple[str, str, str, str, str], protocol_support: str, schema_support: str,
+    jetstream: bool = True, payload_fields: tuple[str, ...] = (),
 ) -> dict:
-    """Return the shared envelope; keep the payload opaque to the transport reader."""
+    """Return the shared envelope; leave payload values to the contract reader."""
     if not SUBJECT.fullmatch(subject):
         raise RejectedMessage("malformedSubject")
     protocol, layer, scope, domain, kind, resource, action, schema = subject.split(".")
@@ -102,7 +103,7 @@ def read_envelope(
     ):
         raise RejectedMessage("malformedSubject")
 
-    envelope = parse_envelope(body)
+    envelope = parse_envelope(body, payload_fields=payload_fields)
     for field in ("protocolVersion", "schemaVersion"):
         version = envelope.get(field)
         if not (
@@ -121,7 +122,7 @@ def read_envelope(
     if (
         (layer, domain, kind, resource, action) != route
         or envelope["messageType"] != subject
-        or envelope.get("tenantId") != scope
+        or envelope.get("tenantId") != (None if scope == "system" else scope)
         or protocol != "v" + envelope["protocolVersion"].split(".")[0]
         or schema != "v" + envelope["schemaVersion"].split(".")[0]
     ):
@@ -137,6 +138,9 @@ def read_envelope(
     for name, value in expected.items():
         if headers[name.lower()] != ([] if value is None else [value]):
             raise RejectedMessage("invalidHeader", name)
+
+    if not jetstream:
+        return envelope
 
     message_id = envelope["messageId"]
     keys = headers["nats-msg-id"]

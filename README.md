@@ -25,6 +25,7 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 - Each Rust crate has its own package version (currently `0.1.0`); the NATS protocol major, payload schema major and producer service version are separate compatibility dimensions. A crate version does not imply a protocol or domain schema upgrade.
 - The envelope is the shared technical contract; the Article schema and example are compatibility fixtures, not a transfer of domain ownership. The [envelope compatibility cases](contracts/examples/nats/article-registered-envelope-compatibility.json) start from the named `base`, optionally replace the transport `subject`, and overlay top-level `envelope` fields and exact-name `headers` (`null` removes a header). Apply `removeEnvelopeFields` after the overlay. When provided, serialize `prependEnvelopeMembers` before the other members of the same JSON object so both occurrences of a repeated name reach the reader. Preserve differently cased header names as separate entries. `expected` describes the reader outcome; `schemaErrorPaths` records expected shape errors in the object before any wire-only prefix is inserted.
 - The [offline Python reader](tests/contracts/article_reader.py) and Rust wire tests exercise the same cases with exact `1.0.0` support on both wire axes. The cases cover scope, actor and header consistency, rejection of duplicate known envelope metadata, and JetStream deduplication IDs for normal delivery and replay. The Python example leaves owner payload validation to the owner. The [live Python example](tests/contracts/article_jetstream.py) publishes the canonical Article fixture through `nats-py` and passes the received subject, headers and body to the same reader. It checks broker redelivery after a missed ACK and rejection of mismatched tenant scope and unsupported protocol and schema versions before any simulated business effect.
+- The [scoped config authorization example](contracts/examples/nats/config-authorization.md) uses shared offline Rust and Python cases for explicit grants, scope and version rejection, and notification revision/replay decisions. It does not activate a config contract or change the shared envelope.
 - The [standalone Python Article observer](examples/article-observer/README.md) runs as a separate process or non-root container with a pre-provisioned, scoped JetStream consumer. Its guide includes the isolated smoke check and an [offline-verifiable example manifest bundle](examples/article-observer/README.md#manifest-handoff).
 - The backend adoption in [erp4us#264](https://github.com/erp4us-org/erp4us/pull/264) pins both crates as Cargo Git dependencies to `4a70a6cd851de3d85a718b986c188ae4adea794f` with a committed lockfile. Evaluate any new immutable SDK revision in a disposable downstream workspace before changing the pin; do not use a floating branch or invent a published package.
 - Cargo patches are applied by the consuming workspace root. The existing `third-party/nkeys-compat` patch must be available and reconciled with the consumer's lockfile before switching to an external SDK revision. A passing standalone SDK lock does not prove consumer resolution.
@@ -94,6 +95,7 @@ uv pip install --python "$HOME/venv/bin/python" -r tests/contracts/requirements.
 "$HOME/venv/bin/python" -B tests/contracts/test_observer_bundle.py -v
 "$HOME/venv/bin/python" -B tests/contracts/check.py
 "$HOME/venv/bin/python" -B tests/contracts/test_article_reader.py -v
+"$HOME/venv/bin/python" -B tests/contracts/test_config_authorization.py -v
 "$HOME/venv/bin/python" -B tests/integration/test_consumer.py -v
 CHECKS
 )
@@ -141,6 +143,7 @@ python -B contracts/verify_observer_bundle.py
 python -B tests/contracts/test_observer_bundle.py -v
 python tests/contracts/check.py
 python -B tests/contracts/test_article_reader.py -v
+python -B tests/contracts/test_config_authorization.py -v
 python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
 sh tests/integration/messaging.sh python -B tests/contracts/article_jetstream.py -v
 python -B tests/integration/test_consumer.py -v

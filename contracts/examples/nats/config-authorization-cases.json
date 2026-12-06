@@ -1,0 +1,248 @@
+{
+  "query": {
+    "subject": "v1.config.system.messaging-test.query.settings.get.v1",
+    "headers": {
+      "Content-Type": "application/json",
+      "Erp4us-Protocol-Version": "1.0.0",
+      "Erp4us-Schema-Version": "1.0.0",
+      "Erp4us-Service-Version": "0.1.0",
+      "Erp4us-Message-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "Erp4us-Correlation-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "Erp4us-Source": "erp4us.messaging-test-reader"
+    },
+    "envelope": {
+      "messageType": "v1.config.system.messaging-test.query.settings.get.v1",
+      "protocolVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "serviceVersion": "0.1.0",
+      "messageId": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "correlationId": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "timestamp": "2026-11-23T12:00:00Z",
+      "sourceService": "erp4us.messaging-test-reader",
+      "payload": {"key": "synthetic"}
+    },
+    "trusted": {
+      "principal": "fixture-reader",
+      "grant": {
+        "principal": "fixture-reader",
+        "subject": "v1.config.system.messaging-test.query.settings.get.v1"
+      }
+    }
+  },
+  "changed": {
+    "subject": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.event.settings.changed.v1",
+    "headers": {
+      "Content-Type": "application/json",
+      "Erp4us-Protocol-Version": "1.0.0",
+      "Erp4us-Schema-Version": "1.0.0",
+      "Erp4us-Service-Version": "0.1.0",
+      "Erp4us-Message-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "Erp4us-Correlation-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "Erp4us-Source": "erp4us.messaging-test",
+      "Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "Erp4us-Organization-Id": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee",
+      "Nats-Msg-Id": "53207a94-739d-4c19-943d-f50f9be2938b"
+    },
+    "envelope": {
+      "messageType": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.event.settings.changed.v1",
+      "protocolVersion": "1.0.0",
+      "schemaVersion": "1.0.0",
+      "serviceVersion": "0.1.0",
+      "messageId": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "correlationId": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "timestamp": "2026-11-23T12:00:00Z",
+      "sourceService": "erp4us.messaging-test",
+      "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organizationId": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee",
+      "actor": {"kind": "service", "id": "fixture-writer"},
+      "payload": {"revision": 8}
+    },
+    "trusted": {
+      "principal": "fixture-writer",
+      "grant": {
+        "principal": "fixture-writer",
+        "subject": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.event.settings.changed.v1",
+        "organizationId": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee"
+      },
+      "snapshotRevision": 7
+    }
+  },
+  "cases": [
+    {"name": "authorized system read", "base": "query", "expected": "read"},
+    {
+      "name": "revision claim on read is inert",
+      "base": "query",
+      "payloadJson": "{\"key\":\"synthetic\",\"revision\":123}",
+      "expected": "read"
+    },
+    {
+      "name": "actor and source claims do not authenticate the connection",
+      "base": "query",
+      "envelope": {"actor": {"kind": "service", "id": "fixture-reader"}},
+      "headers": {"Fixture-Principal": "fixture-reader"},
+      "trusted": {"principal": null},
+      "expected": "forbidden"
+    },
+    {
+      "name": "authenticated reader needs an explicit grant",
+      "base": "query",
+      "trusted": {"grant": null},
+      "expected": "forbidden"
+    },
+    {
+      "name": "system grant is not a tenant grant",
+      "base": "query",
+      "subject": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.query.settings.get.v1",
+      "envelope": {
+        "messageType": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.query.settings.get.v1",
+        "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+        "actor": {"kind": "service", "id": "fixture-reader"}
+      },
+      "headers": {"Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
+      "expected": "forbidden"
+    },
+    {
+      "name": "tenant claim on system subject",
+      "base": "query",
+      "envelope": {
+        "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+        "actor": {"kind": "service", "id": "fixture-reader"}
+      },
+      "headers": {"Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "protocol minor is outside exact support",
+      "base": "query",
+      "envelope": {"protocolVersion": "1.1.0"},
+      "headers": {"Erp4us-Protocol-Version": "1.1.0"},
+      "expected": "unsupportedProtocol"
+    },
+    {
+      "name": "schema minor is outside exact support",
+      "base": "changed",
+      "envelope": {"schemaVersion": "1.1.0"},
+      "headers": {"Erp4us-Schema-Version": "1.1.0"},
+      "expected": "unsupportedSchema"
+    },
+    {"name": "next notification requests a snapshot", "base": "changed", "expected": "reconcile"},
+    {
+      "name": "gap requests a snapshot without advancing the cursor",
+      "base": "changed",
+      "trusted": {"snapshotRevision": 2},
+      "expected": "reconcile"
+    },
+    {
+      "name": "startup needs a snapshot even without a cursor",
+      "base": "changed",
+      "trusted": {"snapshotRevision": null},
+      "expected": "reconcile"
+    },
+    {
+      "name": "equal revision is already covered including on operator replay",
+      "base": "changed",
+      "headers": {"Nats-Msg-Id": "replay-42-53207a94-739d-4c19-943d-f50f9be2938b"},
+      "trusted": {"snapshotRevision": 8},
+      "expected": "alreadyCurrent"
+    },
+    {
+      "name": "older notification cannot roll back a snapshot",
+      "base": "changed",
+      "trusted": {"snapshotRevision": 9},
+      "expected": "stale"
+    },
+    {
+      "name": "a read grant does not authorize notifications",
+      "base": "changed",
+      "trusted": {
+        "principal": "fixture-reader",
+        "grant": {
+          "principal": "fixture-reader",
+          "subject": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.query.settings.get.v1",
+          "organizationId": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee"
+        }
+      },
+      "expected": "forbidden"
+    },
+    {
+      "name": "matching notification claims and replay key do not grant publication",
+      "base": "changed",
+      "headers": {"Nats-Msg-Id": "replay-42-53207a94-739d-4c19-943d-f50f9be2938b"},
+      "trusted": {"principal": "fixture-reader"},
+      "expected": "forbidden"
+    },
+    {
+      "name": "valid foreign tenant is outside the grant",
+      "base": "changed",
+      "subject": "v1.config.87ae5f2a-c155-405a-b62a-5b6fe238db33.messaging-test.event.settings.changed.v1",
+      "envelope": {
+        "messageType": "v1.config.87ae5f2a-c155-405a-b62a-5b6fe238db33.messaging-test.event.settings.changed.v1",
+        "tenantId": "87ae5f2a-c155-405a-b62a-5b6fe238db33"
+      },
+      "headers": {"Erp4us-Tenant-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "expected": "forbidden"
+    },
+    {
+      "name": "valid foreign organization is outside the grant",
+      "base": "changed",
+      "envelope": {"organizationId": "227ba87f-589d-445e-a0b0-248a052816c0"},
+      "headers": {"Erp4us-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
+      "expected": "forbidden"
+    },
+    {
+      "name": "organization header disagrees with envelope",
+      "base": "changed",
+      "headers": {"Erp4us-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "missing organization header for an organization-scoped envelope",
+      "base": "changed",
+      "headers": {"Erp4us-Organization-Id": null},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "matching grant cannot fix contradictory source metadata",
+      "base": "changed",
+      "headers": {"Erp4us-Source": "erp4us.other"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "missing revision",
+      "base": "changed",
+      "payloadJson": "{}",
+      "expected": "invalidWire"
+    },
+    {
+      "name": "conflicting revision members",
+      "base": "changed",
+      "payloadJson": "{\"revision\":9,\"revision\":8}",
+      "expected": "invalidWire"
+    },
+    {
+      "name": "notification cannot carry baseline revision zero",
+      "base": "changed",
+      "payloadJson": "{\"revision\":0}",
+      "expected": "invalidWire"
+    },
+    {
+      "name": "fractional JSON representation is not an integer token",
+      "base": "changed",
+      "payloadJson": "{\"revision\":8.0}",
+      "expected": "invalidWire"
+    },
+    {
+      "name": "largest fixture revision is compared exactly",
+      "base": "changed",
+      "payloadJson": "{\"revision\":9223372036854775807}",
+      "trusted": {"snapshotRevision": 9223372036854775806},
+      "expected": "reconcile"
+    },
+    {
+      "name": "revision overflow is invalid",
+      "base": "changed",
+      "payloadJson": "{\"revision\":9223372036854775808}",
+      "expected": "invalidWire"
+    }
+  ]
+}
