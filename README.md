@@ -17,7 +17,7 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Contract ownership
 
-- **Shared protocol:** During the development migration, use the backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md) and its [referenced envelope schema](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-envelope-v1.json). Backend schemas resolve their envelope references within the local contract bundle. The [SDK copy](contracts/schemas/nats-envelope-v1.json) keeps standalone validation offline. [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190) assigns shared protocol schemas to the SDK; SDK and backend maintainers still need to accept the reference switch together before treating the SDK copy as authoritative.
+- **Shared protocol:** During the development migration, use the backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md) and its [referenced envelope schema](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-envelope-v1.json). Backend schemas resolve their envelope references within the local contract bundle. The [SDK copy](contracts/schemas/nats-envelope-v1.json) keeps standalone validation offline. The [versioned bundle manifest](contracts/nats-envelope-bundle-v1.json) identifies the proposed canonical SDK path, hashes and current authority. The [ownership handoff](docs/migration/sdk-reconciliation.md#verify-and-adopt-the-envelope-bundle) requires a coordinated backend reference switch under [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 - **Business payloads:** The producing service owns its schema. The [Master Data manifest](https://github.com/erp4us-org/erp4us/blob/main/contracts/manifests/master-data-v1.json) identifies the [Article Registered v1 contract](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-article-registered-v1.json); the [SDK schema](contracts/schemas/nats-article-registered-v1.json) and [example](contracts/examples/nats/article-registered-v1.json) are pinned compatibility fixtures. Sales owns [Order Confirmed v1](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-sales-order-confirmed-v1.json), which Inventory consumes; Inventory owns its [dispatch stock-posted event](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-inventory-dispatch-stock-posted-v1.json), which Sales consumes. Review shared envelope changes with both providers and consumers; keep business schemas in their owner repository.
 
 ## Versioning and consumer migration
@@ -87,6 +87,8 @@ git diff --exit-code -- Cargo.lock
 
 uv venv --python /usr/bin/python3 "$HOME/venv"
 uv pip install --python "$HOME/venv/bin/python" -r tests/contracts/requirements.txt
+"$HOME/venv/bin/python" -B contracts/verify_nats_bundle.py
+"$HOME/venv/bin/python" -B tests/contracts/test_nats_bundle.py -v
 "$HOME/venv/bin/python" -B tests/contracts/check.py
 "$HOME/venv/bin/python" -B tests/contracts/test_article_reader.py -v
 "$HOME/venv/bin/python" -B tests/integration/test_consumer.py -v
@@ -130,6 +132,8 @@ cargo test --workspace --locked
 git diff --exit-code -- Cargo.lock
 sh tests/integration/messaging.sh
 python -m pip install -r tests/contracts/requirements.txt
+python -B contracts/verify_nats_bundle.py
+python -B tests/contracts/test_nats_bundle.py -v
 python tests/contracts/check.py
 python -B tests/contracts/test_article_reader.py -v
 python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt

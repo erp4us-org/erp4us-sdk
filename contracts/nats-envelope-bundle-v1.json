@@ -1,0 +1,20 @@
+{
+  "manifestVersion": "1",
+  "envelope": {
+    "path": "contracts/schemas/nats-envelope-v1.json",
+    "targetAuthority": "erp4us-org/erp4us-sdk",
+    "currentAuthority": "erp4us-org/erp4us",
+    "protocolVersion": "1.0.0",
+    "schemaVersion": "1.0.0",
+    "sha256": "ec56ac2f3e14bb92d4e36d38f46c8afd8ac7c43942a8bdda38c817634d25eeb3"
+  },
+  "articleCompatibilityFixtures": {
+    "owner": "Master Data",
+    "upstreamRepository": "erp4us-org/erp4us",
+    "upstreamRevision": "e1fb71341c6a00cd9951e82f03364633de3108c0",
+    "files": {
+      "contracts/schemas/nats-article-registered-v1.json": "ee89d81666c6288db759a1e4837d05449fea25d81ee6db37e9e064a13f978960",
+      "contracts/examples/nats/article-registered-v1.json": "c82e174cd7e8b6176e966082b81720eab53a2c14f2c31054521cf66e79434245"
+    }
+  }
+}
