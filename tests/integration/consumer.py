@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,8 +17,9 @@ SDK_VERSION = "0.1.0"
 SDK_CRATES = ("erp4us-identity", "erp4us-messaging")
 OWNERS = ("sales", "inventory")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+ENVELOPE = "contracts/schemas/nats-envelope-v1.json"
 SHARED_FIXTURES = (
-    ("Shared protocol envelope schema", "contracts/schemas/nats-envelope-v1.json"),
+    ("Shared protocol envelope schema", ENVELOPE),
     ("Master Data Article Registered schema", "contracts/schemas/nats-article-registered-v1.json"),
     ("Master Data Article Registered example", "contracts/examples/nats/article-registered-v1.json"),
 )
@@ -159,7 +161,36 @@ def verify_fixtures(backend, revision, sdk):
         print(f"{label}: {path} matches backend {revision} byte for byte", flush=True)
 
 
-def rehearse(backend, backend_revision, sdk_revision):
+def verify_adopted_envelope(workspace, sdk):
+    gate = ["sh", "scripts/quality/check-nats-envelope.sh"]
+    env = {**os.environ, "SDK_GIT": str(sdk)}
+    subprocess.run(gate, cwd=workspace, env=env, check=True)
+
+    envelope = workspace / ENVELOPE
+    original = envelope.read_bytes()
+    try:
+        for case, changed_bytes, reason in (
+            ("missing", None, f"[Errno 2] No such file or directory: '{ENVELOPE}'"),
+            ("byte drift", original + b"\n", f"SHA-256 mismatch: {ENVELOPE}"),
+        ):
+            if changed_bytes is None:
+                envelope.unlink()
+            else:
+                envelope.write_bytes(changed_bytes)
+            result = subprocess.run(gate, cwd=workspace, env=env, capture_output=True, text=True)
+            require(
+                result.returncode == 1
+                and f"NATS bundle verification failed: {reason}" in result.stderr.splitlines(),
+                f"Backend envelope gate did not reject {case} as expected:\n"
+                f"{result.stdout}{result.stderr}",
+            )
+            print(f"Backend envelope gate rejected {case}: {reason}", flush=True)
+    finally:
+        envelope.write_bytes(original)
+    subprocess.run(gate, cwd=workspace, env=env, check=True)
+
+
+def rehearse(backend, backend_revision, sdk, sdk_revision):
     # Only the disposable archive is edited. The original workspace remains untouched.
     with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
         root = Path(directory)
@@ -185,6 +216,8 @@ def rehearse(backend, backend_revision, sdk_revision):
             cwd=workspace, capture=True,
         ))
         verify_resolution(metadata, sdk_revision)
+        verify_adopted_envelope(workspace, sdk)
+        require(reconciled == lock.read_bytes(), "Disposable lock changed after envelope gate")
         command("cargo", "test", "--locked", "-p", "sales", "-p", "inventory", cwd=workspace)
         require(reconciled == lock.read_bytes(), "Disposable lock changed after owner tests")
         print("Pinned consumer unit-test rehearsal passed.", flush=True)
@@ -223,7 +256,7 @@ def main():
     verify_originals(backend, args.backend_revision, sdk)
     verify_fixtures(backend, args.backend_revision, sdk)
     try:
-        rehearse(backend, args.backend_revision, args.sdk_revision)
+        rehearse(backend, args.backend_revision, sdk, args.sdk_revision)
     finally:
         verify_originals(backend, args.backend_revision, sdk)
     print("Pinned consumer joined dispatch rehearsal passed; original checkouts verified.", flush=True)
