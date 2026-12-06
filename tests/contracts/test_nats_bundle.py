@@ -48,6 +48,13 @@ class BundleTest(unittest.TestCase):
         copy.write_bytes((self.root / ENVELOPE).read_bytes() + b"\n")
         self.assert_rejected("SHA-256 mismatch", "--vendored-envelope", copy)
 
+    def test_rejects_former_envelope_authority(self):
+        path = self.root / MANIFEST
+        manifest = json.loads(path.read_text())
+        manifest["envelope"]["currentAuthority"] = "erp4us-org/erp4us"
+        path.write_text(json.dumps(manifest))
+        self.assert_rejected("Invalid NATS envelope metadata")
+
     def test_missing_and_changed_bundle_files(self):
         envelope = self.root / ENVELOPE
         envelope.unlink()
