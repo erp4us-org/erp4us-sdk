@@ -176,6 +176,17 @@ reply subscription, reply publication, durable creation and pulling the other
 durable. Authorized empty pulls and durable state checks distinguish those
 denials from a missing publisher or inactive consumer.
 
+The same suite deliberately sends A's unchanged event on B's trusted
+publisher connection. B's observer receives the raw event on Core and
+JetStream, while A receives nothing. A synthetic `(tenant, organization)`
+mapping then selects the publisher from independently supplied authorized
+context before normal publication, replay or retry. Missing or unknown
+context, inconsistent event scope and an unavailable selected connection
+leave both accounts empty. With valid context, both accounts retain their
+own original and replay despite identical subjects, message IDs and replay
+deduplication keys. Immediate retries of each send return duplicate
+acknowledgements only within the selected account's stream.
+
 Run on the disposable Docker runner after installing the hash-checked JetStream
 requirements above:
 
@@ -191,14 +202,15 @@ requirements above:
 )
 ```
 
-**Candidate only, not adopted.** The fixture publisher stands in for trusted
-owner routing: an owner would need to select the destination account from
-authorized organization context before publishing, including on replay. The
-broker does not check the envelope against that account; a misrouted
-publication can still reach an observer in the destination account. The test
-does not validate owner routing, production identity and provisioning, broker
-topology, or operator access. It changes no subject, wire protocol or schema,
-and does not use or activate Registry grant plans.
+**Candidate only, not adopted.** The Backend owner still needs to derive and
+enforce tenant and organization authorization, bind committed outbox records
+and authorized replay to that scope, and resolve it to a provisioned account
+before every send. Owner tests must cover scoped lookup, retries and recovery
+without fallback, and verify production identity, provisioning, broker
+topology and operator access before external runtime activation. Fixture
+deduplication is broker-local and does not prove durable inbox idempotency
+or production isolation. The fixture changes no subject, wire protocol or
+schema and does not use or activate Registry grant plans.
 
 ## Pinned downstream rehearsal (candidate)
 
