@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BACKEND_REVISION: e1fb71341c6a00cd9951e82f03364633de3108c0
+      BACKEND_REVISION: 535330d3ff58f33c57086cbb0df6690dd6618727
       # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
       SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'

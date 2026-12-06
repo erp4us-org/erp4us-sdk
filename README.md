@@ -147,26 +147,28 @@ The Python example uses one durable pull consumer with explicit acknowledgements
 
 ## Pinned downstream rehearsal (candidate)
 
-The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision [`e1fb71341c6a00cd9951e82f03364633de3108c0`](https://github.com/erp4us-org/erp4us/actions/runs/47499616518) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
+The independent `Pinned SDK consumer rehearsal` workflow uses the public backend revision [`535330d3ff58f33c57086cbb0df6690dd6618727`](https://github.com/erp4us-org/erp4us/commit/535330d3ff58f33c57086cbb0df6690dd6618727) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Both Sales and Inventory must directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
 
-Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The comparison provides evidence for the coordinated handoff while preserving the [current ownership](#contract-ownership).
+Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The [bundle manifest](contracts/nats-envelope-bundle-v1.json) still records `e1fb71341c6a00cd9951e82f03364633de3108c0` as the Article fixture source. The runtime baseline and the recorded fixture provenance are independent pins.
 
 Run just the comparison offline with Python and Git 2.45 or newer. Supply a full backend commit SHA whose commit and fixture blobs are already in the local repository. The command reads the current SDK files and the pinned backend blobs, irrespective of the backend's checked-out files. It exits nonzero if the pin or any fixture is unavailable; it never fetches or updates either repository.
 
 ```sh
 python tests/integration/consumer.py /path/to/public/backend \
-  e1fb71341c6a00cd9951e82f03364633de3108c0 --fixtures-only
+  535330d3ff58f33c57086cbb0df6690dd6618727 --fixtures-only
 ```
+
+Use the same comparison with the manifest's `upstreamRevision` to verify the recorded Article fixture provenance.
 
 The workflow then runs the pinned backend's `tests/integration/joined_dispatch.py` in the same disposable workspace. It exercises Sales → Inventory → Sales using isolated MongoDB replica-set databases and a scoped JetStream broker that restarts between stages. The test verifies cross-owner database denial and durable dispatch delivery. Locked resolution is rechecked after the proof, and the reconciled lock must remain unchanged throughout the tests. The synthetic guard tests in the checks above run without network access or Docker. The full rehearsal requires Docker and a public SDK commit:
 
 ```sh
 # Set SDK_REVISION to the full 40-character SHA of the public SDK candidate.
 python tests/integration/consumer.py /path/to/clean/public/backend \
-  e1fb71341c6a00cd9951e82f03364633de3108c0 "$SDK_REVISION"
+  535330d3ff58f33c57086cbb0df6690dd6618727 "$SDK_REVISION"
 ```
 
-Passing establishes compatibility with this backend baseline. Linked contract evolution and artifact-qualified Platform installation remain separate acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+Passing establishes compatibility with this backend baseline. See the [baseline and rollback record](docs/migration/sdk-reconciliation.md#consumer-rehearsal-baseline-sdk-29) for the previous verified pair. Linked contract evolution and artifact-qualified Platform installation remain separate acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
 ## ERP4US ecosystem
 

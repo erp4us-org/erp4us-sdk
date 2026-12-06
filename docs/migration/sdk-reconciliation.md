@@ -2,6 +2,14 @@
 
 Evidence for [SDK #2](https://github.com/erp4us-org/erp4us-sdk/issues/2) and the approved development migration in [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The issue remains open for coordinated ownership and end-to-end change evidence.
 
+## Consumer rehearsal baseline (SDK #29)
+
+The rehearsal targets backend [`535330d3ff58f33c57086cbb0df6690dd6618727`](https://github.com/erp4us-org/erp4us/commit/535330d3ff58f33c57086cbb0df6690dd6618727). Its committed `Cargo.lock` blob is `429f15302005ba55217a35df62b6ac0351748c22`. Its root manifest and lock pin both SDK crates (`0.1.0`) to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae`, and the root retains the `third-party/nkeys-compat` patch. The disposable rehearsal substitutes the exact SDK head and checks locked metadata, runs the Sales and Inventory tests and the backend's joined dispatch proof with a JetStream restart, then rechecks the lock and resolution.
+
+The envelope and both Master Data Article Registered files match the SDK fixtures byte for byte at the new baseline and at the manifest's recorded Article source, `e1fb71341c6a00cd9951e82f03364633de3108c0`. The [envelope authority handoff](https://github.com/erp4us-org/erp4us/issues/263) and Platform acceptance remain separate.
+
+The previous verified pair is backend `e1fb71341c6a00cd9951e82f03364633de3108c0` (committed `Cargo.lock` blob `d3550eb824837747ce760b506849d74332c58c68`) and SDK `4a70a6cd851de3d85a718b986c188ae4adea794f` ([passing rehearsal](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47587596744)). If the new combination fails, keep or restore that backend pin in `.github/workflows/consumer-rehearsal.yml` and rerun the same gates. Use the exact previous pair to reproduce the known-good result; a run against a newer SDK head is a fresh compatibility check. Discard the disposable candidate workspace and lock.
+
 ## Ownership handoff evidence (SDK #27)
 
 The backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/84e961df58de69b873a94ce130df63568457efd0/docs/specifications/nats-messaging.md) still links the local envelope; owner schemas still use relative `$ref`s. The [Master Data manifest](https://github.com/erp4us-org/erp4us/blob/84e961df58de69b873a94ce130df63568457efd0/contracts/manifests/master-data-v1.json) references the Article Registered schema. The backend remains authoritative for the shared envelope until the paired backend PR is accepted; Master Data continues to own the Article schema and example.
