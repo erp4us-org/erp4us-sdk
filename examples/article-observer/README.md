@@ -166,16 +166,19 @@ deactivation and rollback remain with backend/Platform in
 
 ### Registry admission rehearsal
 
-The backend's [registration API](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/contracts/openapi/registry-observer-v1.yaml)
+The backend's [Registry API](https://github.com/erp4us-org/erp4us/blob/76cd182b8c3c2760bdacae6dc863237ba7b89e9e/contracts/openapi/registry-observer-v1.yaml)
 accepts the raw index and all six indexed documents as verbatim UTF-8 strings.
 `publisherId` and `bundleSha256` come from the separate host approval;
 tenant and organization are request headers that must match the verified
 operator's grant and the approval. The manifest's publisher text and the
 Article example's event scope do not supply those values.
 
-With the Python environment above, Git 2.45+, OpenSSL and the pinned Rust
-toolchain, run from the SDK root against a local backend Git repository that
-contains commit `cfb16754ef3386bef893c62d5a461387fc51f18f`:
+With the Python environment above (including the hash-checked JetStream
+requirements), Git 2.45+, OpenSSL, Docker on a disposable runner and the pinned
+Rust toolchain, run from the SDK root against a local backend Git repository
+containing the [backend #281 merge](https://github.com/erp4us-org/erp4us/pull/281)
+`76cd182b8c3c2760bdacae6dc863237ba7b89e9e`. Fetch the full commit tree and
+blobs before running; the rehearsal reads local Git objects only.
 
 ```sh
 "$scratch/venv/bin/python" -B tests/integration/observer_admission.py /path/to/public/backend \
@@ -183,14 +186,24 @@ contains commit `cfb16754ef3386bef893c62d5a461387fc51f18f`:
 ```
 
 Omit `--bundle-root` to use the SDK checkout's `contracts/` directly. The
-rehearsal builds the pinned Registry with its committed lock in a temporary
-directory, compares the SDK-derived request with the backend's synthetic
-submission, and validates it against the owner's OpenAPI. It then uses the
-backend's synthetic identity fixture over loopback HTTP. It checks that an
-exact submission registers once, preserves the manifest and audits the
-approved actor, publisher, digest and scope. Wrong identity, scope or publisher,
-changed index or inventory, unsupported versions and incompatible references
-are rejected, including when tampered documents are rehashed. The Registry
-remains in the `registered` phase with no discoverable observer. This is
-synthetic admission evidence; it does not qualify the runtime artifact or
-exercise activation, deployment or broker grant changes.
+rehearsal builds only Registry from a temporary archive with the backend's
+unmodified `Cargo.lock` (Git blob `2f923e096576b3711e45fc341544a3b1159b357c`).
+It compares the raw SDK index and all six documents with the owner's pinned
+submission and validates requests and replies against the owner's OpenAPI.
+The [hosted consumer check](../../.github/workflows/consumer-rehearsal.yml)
+runs the same command and shares the job's disposable Cargo target directory
+with the existing consumer build.
+
+The test uses the owner's synthetic identity and authenticated MongoDB replica
+set on loopback. Registry restarts preserve the immutable publisher, digest and
+manifest and the current desired phase and revision. Exact replay returns the
+same record; a different approved publisher cannot replace it. Wrong identity
+or scope, tampered bytes (even if rehashed), and stale revisions are rejected.
+Active intent exposes discovery and a plan limited to the scoped durable's
+INFO, pull, ACK and reply-inbox subjects. Deactivation hides discovery and
+removes the plan. Observed state remains `unknown` throughout. The rehearsal
+starts no observer or broker and applies no grants.
+
+Without Docker, set `OBSERVER_TEST_MONGO_URI` to a fresh authenticated
+loopback replica set on `127.0.0.1`, with a disposable user that has `readWrite`
+on the `registry` database. Provision and remove that fixture separately.
