@@ -1,14 +1,16 @@
-"""Verify raw delivery and synthetic publisher routing for two disposable NATS accounts."""
+"""Verify delivery, routing and observer revocation in two disposable NATS accounts."""
 
 import asyncio
 import json
 import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from uuid import uuid4
 
-import nats
-from nats.errors import ConnectionClosedError, TimeoutError
+from nats.aio.client import Client
+from nats.errors import ConnectionClosedError, Error, TimeoutError
 from nats.js.api import AckPolicy, ConsumerConfig, StorageType
 
 FIXTURE = Path(__file__).resolve().parents[2] / "contracts/examples/nats/article-registered-v1.json"
@@ -50,24 +52,25 @@ async def publish_for_scope(routes, authorized_scope, subject, headers, body, *,
 
 class OrganizationAccountsTest(unittest.IsolatedAsyncioTestCase):
     async def connect(self, role, account, **kwargs):
-        client = await nats.connect(
+        client = Client()
+        self.addAsyncCleanup(client.close)
+        await client.connect(
             os.environ["NATS_TEST_URL"],
             user=f"test-{role}-{account}",
             password=os.environ[f"ORG_TEST_{role.upper()}_{account.upper()}_PASSWORD"],
             inbox_prefix=INBOX_PREFIX, allow_reconnect=False, connect_timeout=TIMEOUT,
             **kwargs,
         )
-        self.addAsyncCleanup(client.close)
         return client
 
-    async def provision(self, account, subject):
+    async def provision(self, account, subject, **consumer_options):
         owner = await self.connect("owner", account)
         js = owner.jetstream(timeout=TIMEOUT)
         await js.add_stream(name=STREAM, subjects=[subject], storage=StorageType.MEMORY)
         self.addAsyncCleanup(js.delete_stream, STREAM)
         await js.add_consumer(STREAM, ConsumerConfig(
             durable_name=f"observer-{account}", filter_subject=subject,
-            ack_policy=AckPolicy.EXPLICIT,
+            ack_policy=AckPolicy.EXPLICIT, **consumer_options,
         ))
         return js
 
@@ -296,6 +299,168 @@ class OrganizationAccountsTest(unittest.IsolatedAsyncioTestCase):
 
         for js in (js_a, js_b):
             self.assertEqual((await js.stream_info(STREAM)).state.messages, 2)
+
+    async def broker_command(self, *args):
+        return await asyncio.to_thread(
+            subprocess.check_output, ["docker", *args], timeout=TIMEOUT,
+        )
+
+    async def broker_monitor(self, endpoint):
+        response = await self.broker_command(
+            "exec", os.environ["NATS_TEST_CONTAINER"], "wget", "-qO-",
+            f"http://127.0.0.1:8222/{endpoint}",
+        )
+        return json.loads(response)
+
+    async def reload_fixture(self, config):
+        container = os.environ["NATS_TEST_CONTAINER"]
+        previous = (await self.broker_monitor("varz"))["config_load_time"]
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "test.conf"
+            path.write_text(config, encoding="utf-8")
+            await self.broker_command("cp", str(path), f"{container}:/test.conf")
+        # HUP only reloads authorization; no broker restart or client kill.
+        await self.broker_command("kill", "--signal=HUP", container)
+        async with asyncio.timeout(TIMEOUT):
+            while (await self.broker_monitor("varz"))["config_load_time"] == previous:
+                await asyncio.sleep(0.05)
+
+    async def publish_event(self, js, organization):
+        subject, headers, envelope = article_fixture()
+        message_id = str(uuid4())
+        body = json.dumps({
+            **envelope, "organizationId": organization,
+            "messageId": message_id, "correlationId": message_id,
+        }).encode()
+        headers = {
+            **headers, "Erp4us-Organization-Id": organization,
+            "Nats-Msg-Id": message_id, "Erp4us-Message-Id": message_id,
+            "Erp4us-Correlation-Id": message_id,
+        }
+        ack = await js.publish(subject, body, headers=headers)
+        self.assertEqual(ack.stream, STREAM)
+        return body, headers, ack.seq
+
+    async def assert_observer_a_revocation(self, *, stopped):
+        config = Path(__file__).with_suffix(".conf").read_text(encoding="utf-8")
+        before, grant, after = config.split("      # observer-a reload boundary\n")
+        replacement_grant = grant.replace("test-observer-a", "test-replacement-a").replace(
+            "$ORG_TEST_OBSERVER_A_PASSWORD", "$ORG_TEST_REPLACEMENT_A_PASSWORD",
+        )
+        self.addAsyncCleanup(self.reload_fixture, config)
+        subject, _, envelope = article_fixture()
+        organization = envelope["organizationId"]
+        js_a = await self.provision("a", subject, ack_wait=1, max_ack_pending=1)
+        js_b = await self.provision("b", subject)
+        closed_a = asyncio.Event()
+        errors_b = asyncio.Queue()
+
+        async def mark_closed():
+            closed_a.set()
+
+        async def record_error(error):
+            errors_b.put_nowait(error)
+
+        async def ignore_expected_error(_error):
+            # Closure and refused handshakes are asserted below.
+            pass
+
+        observer_a = await self.connect(
+            "observer", "a", closed_cb=mark_closed, error_cb=ignore_expected_error,
+        )
+        cid_a = observer_a.client_id
+        observer_b = await self.connect("observer", "b", error_cb=record_error)
+        replies_a = await observer_a.subscribe(REPLY)
+        replies_b = await observer_b.subscribe(REPLY)
+        await observer_a.flush(timeout=TIMEOUT)
+        await observer_b.flush(timeout=TIMEOUT)
+        durable = "observer-a"
+
+        async def check_b():
+            body, headers, seq = await self.publish_event(js_b, OTHER_ORGANIZATION)
+            await self.pull(observer_b, "observer-b")
+            await self.assert_pull(replies_b, subject, body, headers, seq)
+
+        async def check_backlog():
+            state = await js_a.consumer_info(STREAM, durable)
+            self.assertEqual(state.ack_floor.stream_seq, acked_seq)
+            self.assertEqual(state.delivered.stream_seq, in_flight[2])
+            self.assertEqual((state.num_ack_pending, state.num_pending), (1, 1))
+
+        await check_b()
+        body, headers, acked_seq = await self.publish_event(js_a, organization)
+        await self.pull(observer_a, durable)
+        await self.assert_pull(replies_a, subject, body, headers, acked_seq)
+        in_flight = await self.publish_event(js_a, organization)
+        queued = await self.publish_event(js_a, organization)
+        await self.pull(observer_a, durable)
+        stale = await replies_a.next_msg(timeout=TIMEOUT)
+        self.assertEqual((stale.data, stale.headers, stale.metadata.sequence.stream), in_flight)
+        await check_backlog()
+
+        if stopped:
+            await observer_a.close()
+        else:
+            # The original session is still usable immediately before removal.
+            await observer_a.flush(timeout=TIMEOUT)
+        await self.reload_fixture(before + after)
+        if not stopped:
+            await asyncio.wait_for(closed_a.wait(), TIMEOUT)
+            # The broker records closed connections asynchronously.
+            async with asyncio.timeout(TIMEOUT):
+                while not (await self.broker_monitor(f"connz?state=closed&cid={cid_a}"))["connections"]:
+                    await asyncio.sleep(0.05)
+        self.assertTrue(observer_a.is_closed)
+        with self.assertRaises(ConnectionClosedError):
+            await self.pull(observer_a, durable)
+        with self.assertRaises(ConnectionClosedError):
+            await stale.ack_sync(timeout=TIMEOUT)
+
+        with self.assertRaisesRegex(Error, "Authorization Violation"):
+            await self.connect("observer", "a", error_cb=ignore_expected_error)
+
+        # B remains on the original connection but cannot use A's actual NEXT
+        # or ACK subject. The owner's durable state proves no side effect in A.
+        await check_b()
+        await self.pull(observer_b, durable)
+        await self.assert_denied(errors_b, "publish", pull_subject(durable))
+        await observer_b.publish(stale.reply, b"+ACK")
+        await self.assert_denied(errors_b, "publish", stale.reply)
+        await check_backlog()
+
+        with self.assertRaisesRegex(Error, "Authorization Violation"):
+            await self.connect("replacement", "a", error_cb=ignore_expected_error)
+        await self.reload_fixture(before + replacement_grant + after)
+        with self.assertRaisesRegex(Error, "Authorization Violation"):
+            await self.connect("observer", "a", error_cb=ignore_expected_error)
+        replacement = await self.connect("replacement", "a")
+        replies = await replacement.subscribe(REPLY)
+        await replacement.flush(timeout=TIMEOUT)
+        await check_b()
+        await check_backlog()
+
+        # With one ACK slot, redelivery must be acknowledged before the queued
+        # event can arrive. Allow the pull to wait through the ACK deadline.
+        for expected, deliveries in ((in_flight, 2), (queued, 1)):
+            await replacement.publish(
+                pull_subject(durable), b'{"batch":1,"expires":3000000000}', reply=REPLY,
+            )
+            message = await replies.next_msg(timeout=TIMEOUT)
+            self.assertEqual(message.subject, subject)
+            self.assertEqual((message.data, message.headers, message.metadata.sequence.stream), expected)
+            self.assertEqual(message.metadata.num_delivered, deliveries)
+            await message.ack_sync(timeout=TIMEOUT)
+        await self.assert_empty_pull(replacement, durable, replies)
+        await self.assert_empty_pull(observer_b, "observer-b", replies_b)
+        state = await js_a.consumer_info(STREAM, durable)
+        self.assertEqual(state.ack_floor.stream_seq, queued[2])
+        self.assertEqual((state.num_ack_pending, state.num_pending), (0, 0))
+
+    async def test_revocation_closes_connected_observer(self):
+        await self.assert_observer_a_revocation(stopped=False)
+
+    async def test_revocation_denies_restart_of_stopped_observer(self):
+        await self.assert_observer_a_revocation(stopped=True)
 
 
 if __name__ == "__main__":

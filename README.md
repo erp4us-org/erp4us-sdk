@@ -187,6 +187,23 @@ own original and replay despite identical subjects, message IDs and replay
 deduplication keys. Immediate retries of each send return duplicate
 acknowledgements only within the selected account's stream.
 
+The revocation cases remove A's synthetic observer user and its ACL from the
+running broker configuration, once with its client connected and once after
+the client has stopped. On the pinned NATS 2.12.15 fixture, a completed SIGHUP
+reload closes the connected observer without a separate session termination.
+The old session cannot pull or ACK, and a fresh connection with the old
+credentials receives an authorization violation in both cases. This result is
+for removal of a static fixture user, not a guarantee about other revocation
+mechanisms or broker topologies.
+
+B continues to pull and ACK on its original connection across both reloads,
+and its ACL denies A's pull and ACK addresses. A's existing durable retains
+one unacknowledged delivery and one undelivered event. Only after a second
+reload explicitly adds a distinct synthetic A observer with its own credential
+and scoped ACL can that observer recover and acknowledge both events. The test
+verifies redelivery and the final acknowledgement state without recreating the
+durable or restarting the broker.
+
 Run on the disposable Docker runner after installing the hash-checked JetStream
 requirements above:
 
@@ -194,7 +211,7 @@ requirements above:
 (
   set -eu
   export NATS_TEST_CONFIG="$PWD/tests/integration/organization_accounts.conf"
-  for principal in OWNER_A OBSERVER_A OWNER_B OBSERVER_B; do
+  for principal in OWNER_A OBSERVER_A REPLACEMENT_A OWNER_B OBSERVER_B; do
     password=$(python -c 'import secrets; print(secrets.token_hex(24))')
     export "ORG_TEST_${principal}_PASSWORD=fixture-$password"
   done
