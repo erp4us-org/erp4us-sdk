@@ -1,0 +1,65 @@
+{
+  "permissions": {
+    "/v1/admin/application-health": "platform.health.read",
+    "/v1/admin/runtime": "platform.runtime.read",
+    "/v1/admin/diagnostic-logs": "platform.logs.read"
+  },
+  "health": {
+    "observed_at_unix_ms": 1800000000000,
+    "application_checks": [
+      {"service": "master-data", "readiness": "ready"},
+      {"service": "manufacturing", "readiness": "unreachable"},
+      {"service": "jetstream", "readiness": "unreachable"}
+    ],
+    "jetstream": {
+      "stream": null,
+      "consumer": null,
+      "pipeline_consumers": {"inventory_sales": null, "procurement_material_plans": null}
+    },
+    "article_relay_heartbeat": {
+      "state": "stale",
+      "interval_seconds": 5,
+      "instance_id": "00000000-0000-4000-8000-000000000001",
+      "age_seconds": 15
+    }
+  },
+  "runtime": [
+    {
+      "state": "fresh",
+      "observed_at_unix_ms": 1800000000000,
+      "expires_at_unix_ms": 1800000030000,
+      "services": {
+        "master-data": "present_running",
+        "manufacturing": "present_exited",
+        "article-relay": "absent"
+      }
+    },
+    {
+      "state": "stale",
+      "observed_at_unix_ms": 1800000000000,
+      "expires_at_unix_ms": null,
+      "services": null
+    },
+    {
+      "state": "unavailable",
+      "observed_at_unix_ms": null,
+      "expires_at_unix_ms": null,
+      "services": null
+    }
+  ],
+  "logs": [
+    {
+      "state": "available",
+      "page": {
+        "records": [
+          {"observed_at_unix_ms": 1799999999000, "service": "manufacturing", "severity": "info", "code": "manufacturing_listening"},
+          {"observed_at_unix_ms": 1799999999999, "service": "article-relay", "severity": "warning", "code": "relay_delivery_delayed"}
+        ],
+        "before_cursor": null,
+        "after_cursor": "synthetic_cursor",
+        "gap_before": true
+      }
+    },
+    {"state": "unavailable", "page": null}
+  ]
+}

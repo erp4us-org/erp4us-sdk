@@ -380,6 +380,51 @@ filtered pages, stable detail IDs on seed replay, and the persistence failure
 and recovery path. The SDK fixture uses synthetic exchanges and makes no live
 owner call.
 
+### Role-scoped platform observation compatibility fixture
+
+The [synthetic exchanges](contracts/examples/platform-observation.json) use the
+Backend Diagnostics contracts from the exact Backend pin in reviewed
+[Platform #11](https://github.com/erp4us-org/erp4us-platform/pull/11):
+[`diagnostics-v1.yaml`](https://github.com/erp4us-org/erp4us/blob/1c05ca999d63525412cbae7235f829e21c14c5ac/contracts/openapi/diagnostics-v1.yaml)
+and [`diagnostics-runtime-preview-v1.yaml`](https://github.com/erp4us-org/erp4us/blob/1c05ca999d63525412cbae7235f829e21c14c5ac/contracts/openapi/diagnostics-runtime-preview-v1.yaml).
+Python checks the raw Git blob digests before validating the responses against
+the owner's OpenAPI. Rust checks the same observations and exercises SDK
+identity authorization with synthetic verified tokens: a tenant admin can
+authorize only in the granted tenant and organization, and each Platform
+reader can use only its explicit health, runtime or logs permission.
+
+Health and heartbeat do not establish container state. The runtime sample
+distinguishes running, exited and absent in a completed scan; stale and
+unavailable evidence carry no current services. Unknown runtime state is
+rejected. The log sample preserves an explicit gap and an opaque cursor; both
+readers reject oversized pages and injected raw log or token fields. The
+SDK fixture does not mint real grants or run a collector. The
+[pinned live rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464)
+at `d12c726eaa52a227258f5f5d4cefbfff2a7a656e` supplies separate evidence for
+stop/recovery, foreign project exclusion, selector and cursor denial, and
+canary redaction through the artifact, API and browser. The preview scope is
+one disposable Compose project; these contracts expose no container
+image/version or deployment metadata.
+
+```sh
+cargo test --locked -p erp4us-identity platform_observation
+python -B tests/contracts/test_platform_observation.py --owner-root /path/to/public/backend -v
+```
+
+**Operator contract gap.** The pinned
+[Platform erpctl guide](https://github.com/erp4us-org/erp4us-platform/blob/b76f30ef7e0c3471f6bf3d18d3347df9ba03fec7/docs/development/erpctl.md)
+documents local development-project restart and a typed, offline
+`update plan-component` result. The plan hash is not an authorization; the
+owner already tests plan generation and stale-plan rejection. Neither CLI
+operation defines an authenticated per-service operator API. The reviewed
+observation contracts contain no executable per-service restart, selective
+download/install with exact-plan confirmation and durable progress/recovery,
+or demo reset with deployment ownership and admission checks. Those typed
+requests, outcomes and dedicated grants remain with the owners in
+[erp4us#154](https://github.com/erp4us-org/erp4us/issues/154),
+[Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68) and
+[erp4us#153](https://github.com/erp4us-org/erp4us/issues/153).
+
 ## ERP4US ecosystem
 
 - [ERP4US](https://github.com/erp4us-org/erp4us): business services, architecture and requirements.

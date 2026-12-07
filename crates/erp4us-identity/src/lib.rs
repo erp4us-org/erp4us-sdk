@@ -212,17 +212,30 @@ mod tests {
     use serde_json::json;
 
     const TEST_KEY: &[u8] = b"synthetic-unit-test-only-not-a-production-key";
-    const PERMISSION: &str = "platform.diagnostics.runtime.read";
+    mod platform_observation;
+
+    const PERMISSION: &str = "platform.runtime.read";
     const ACTOR: Uuid = Uuid::from_u128(42);
 
     // Exercise authorization through verified test tokens, without altering the
     // production RS256-only loader or requiring a network identity provider.
-    fn auth() -> Auth {
+    fn auth_with(principals: HashMap<String, Principal>) -> Auth {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&["https://issuer.example.test"]);
         validation.set_audience(&["synthetic"]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        let principals = HashMap::from([
+        Auth(Arc::new(Policy {
+            keys: HashMap::from([(
+                "test".into(),
+                DecodingKey::from_secret(TEST_KEY).expect("valid synthetic decoding key"),
+            )]),
+            validation,
+            principals,
+        }))
+    }
+
+    fn auth() -> Auth {
+        auth_with(HashMap::from([
             (
                 "platform".into(),
                 Principal {
@@ -243,15 +256,7 @@ mod tests {
                     platform_permissions: vec![],
                 },
             ),
-        ]);
-        Auth(Arc::new(Policy {
-            keys: HashMap::from([(
-                "test".into(),
-                DecodingKey::from_secret(TEST_KEY).expect("valid synthetic decoding key"),
-            )]),
-            validation,
-            principals,
-        }))
+        ]))
     }
 
     fn headers(subject: &str, key: &[u8]) -> HeaderMap {
@@ -284,7 +289,7 @@ mod tests {
         assert!(matches!(auth.platform_actor(&headers, PERMISSION), Ok(actor) if actor == ACTOR));
         assert!(auth.authorize_platform(&headers, PERMISSION).is_ok());
         assert!(matches!(
-            auth.platform_actor(&headers, "platform.diagnostics.logs.read"),
+            auth.platform_actor(&headers, "platform.logs.read"),
             Err(Denial::Forbidden)
         ));
     }
