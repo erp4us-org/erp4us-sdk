@@ -376,6 +376,35 @@ The runner only instruments a temporary archive, uses the pinned Backend
 lockfile and starts a dedicated loopback MongoDB container, which the owner
 harness removes on exit.
 
+### Scoped purchase-line receipt and lifecycle evidence
+
+The [pinned consumer check](tests/integration/purchase_line_evidence.py) uses
+the [Backend #268 merge](https://github.com/erp4us-org/erp4us/commit/b39879fa43811dc67276e3491752617191713e6d)
+for both opt-in reads. In a disposable archive with the original locked Cargo
+Git dependencies, it captures Procurement's immutable issued line and its
+synthetic closure from the owner HTTP fixture. Inventory's HTTP checkpoint
+reads the same line against its own replica-set fixture. The loopback
+receipt-source responder uses the issued tuple and checks the same synthetic
+actor and scope. No owner response carries an actor field.
+
+The [Python check](tests/contracts/purchase_line_evidence.py) validates the
+captured responses against both pinned OpenAPI blobs and passes the same cases
+to the independent Rust reader. Empty and uncommitted history both show `0`
+at sequence `0`; the commit yields `8` at sequence `1` against `12` issued.
+Missing or stale checkpoints and unknown completeness provide no quantity;
+foreign tuples or actors and changes to issuance are rejected. The synthetic
+attestation retains its source ID and fixture revision and is only shown inside
+its validity window. Even with this attestation, the operational lifecycle and
+outstanding quantity remain unavailable. Neither observation time establishes a
+joint snapshot, and the fixture does not establish a deployed owner connection.
+
+With the native Rust and Python contract prerequisites and a disposable Docker
+daemon, run:
+
+```sh
+python -B tests/integration/purchase_line_evidence.py /path/to/public/backend
+```
+
 ### Supplier-price preview compatibility fixture
 
 The [shared HTTP fixture](contracts/examples/supplier-price-preview.json) models
