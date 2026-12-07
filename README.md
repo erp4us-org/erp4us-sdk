@@ -263,6 +263,59 @@ python tests/integration/consumer.py /path/to/clean/public/backend \
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
+### Procurement v1 command retry fixture
+
+The same rehearsal workflow independently tests Procurement's
+[`applySupplierConfirmation` HTTP command](https://github.com/erp4us-org/erp4us/blob/9ffac06ca50790e3a2464873dfccc564ce50099b/contracts/openapi/procurement-v1.yaml#L356-L419)
+at Backend `main` merge `9ffac06ca50790e3a2464873dfccc564ce50099b`
+([erp4us#306](https://github.com/erp4us-org/erp4us/pull/306)).
+The [standalone fixture](tests/contracts/supplier_confirmation_client.py)
+uses the owner OpenAPI bytes from that commit (verified by SHA-256), without
+copying the schema into the SDK. It validates the request and both success
+responses using the operation's schema references. The
+[Rust codec](crates/erp4us-messaging/examples/supplier_confirmation_codec.rs)
+and Python produce identical compact request bytes and independently
+round-trip the same owner response bytes. Byte parity is evidence for these
+fixtures; JSON member order is not a requirement for callers.
+
+The runner reuses the owner's issued-batch seed, synthetic identity policy,
+HTTP routes and real MongoDB replica-set fixture. A loopback relay observes
+the owner's `201` but closes the connection before the first caller can
+receive it. Python then retries the Rust-encoded command using the same
+`command_id`, body, actor, scope and line and receives `200` with the original
+body, including its timestamp and revision. The test also checks:
+
+- The same ID with different valid input, a fresh ID with a stale revision,
+  and reuse by another authorized buyer in the same scope each return `409`.
+- The other buyer is authorized to write a new revision in the original
+  scope. Their attempts under a separately authorized organization or tenant
+  return `404` for that line; selectors on their own grant no access (`403`
+  for the original buyer).
+- Neither failures nor retries advance the stored revision. After a later
+  confirmation, retry still returns the earlier result with its original
+  revision and leaves the current confirmation intact.
+
+Procurement binds the ID to the verified tenant/organization and plan for
+this operation, and checks actor, target and input on replay. The source does
+not specify a retention window ([erp4us#65](https://github.com/erp4us-org/erp4us/issues/65)).
+A timeout or missing reply alone does not establish whether a write committed.
+This fixture deliberately loses an already committed response; it does not
+establish outcomes after an arbitrary timeout, after receipt retention ends,
+or for other commands. It exercises HTTP only; there is no NATS command,
+new permission, or deployment in this proof.
+
+Run with the native prerequisites above, on the disposable Docker runner:
+
+```sh
+# Install tests/contracts/requirements.txt first.
+# Supply a local Backend Git checkout containing the exact merge above.
+python -B tests/integration/procurement_retry.py /path/to/public/backend
+```
+
+The runner only instruments a temporary archive, uses the pinned Backend
+lockfile and starts a dedicated loopback MongoDB container, which the owner
+harness removes on exit.
+
 ## ERP4US ecosystem
 
 - [ERP4US](https://github.com/erp4us-org/erp4us): business services, architecture and requirements.

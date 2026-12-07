@@ -35,6 +35,15 @@ jobs:
       - run: python -m pip install -r tests/contracts/requirements.txt
       - name: Share a disposable Cargo target
         run: printf 'CARGO_TARGET_DIR=%s/consumer-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          # Reviewed Backend main merge of #306; independent of the adoption baseline.
+          ref: 9ffac06ca50790e3a2464873dfccc564ce50099b
+          path: backend-command
+          persist-credentials: false
+      - name: Verify Rust and Python retry identity against Procurement v1
+        run: python -B tests/integration/procurement_retry.py backend-command
       - name: Verify exact SDK resolution, owner decoders and locked joined dispatch
         run: python tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION"
       - name: Verify durable observer discovery and runtime refusal against the reviewed Registry
