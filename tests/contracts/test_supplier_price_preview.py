@@ -1,9 +1,7 @@
 """Validate synthetic preview exchanges against pinned Master Data contract bytes."""
 
 import argparse
-import hashlib
 import json
-import subprocess
 import sys
 import unittest
 from copy import deepcopy
@@ -13,6 +11,8 @@ from uuid import UUID
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
+
+from pinned_owner import verified_blobs
 
 FIXTURE = Path(__file__).resolve().parents[2] / "contracts/examples/supplier-price-preview.json"
 OWNER_REVISION = "5d5e6da6b279a0f1139c7a63ed7f67a5575ab375"
@@ -28,15 +28,7 @@ OWNER_SHA256 = {
 
 def owner_contract(repository, path, method):
     """Resolve only vetted blobs; no checked-out files or remote schema lookup."""
-    blobs = {}
-    for name, digest in OWNER_SHA256.items():
-        raw = subprocess.check_output(
-            ["git", "--no-lazy-fetch", "-C", repository, "show", f"{OWNER_REVISION}:{name}"],
-            timeout=10,
-        )
-        if hashlib.sha256(raw).hexdigest() != digest:
-            raise ValueError(f"Master Data contract byte drift: {name}")
-        blobs[name] = raw
+    blobs = verified_blobs(repository, OWNER_REVISION, OWNER_SHA256)
 
     spec = yaml.safe_load(blobs.pop(OPENAPI))
     route = spec["paths"][path]
