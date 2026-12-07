@@ -405,6 +405,16 @@ daemon, run:
 python -B tests/integration/purchase_line_evidence.py /path/to/public/backend
 ```
 
+### Synthetic job forecast interchange
+
+The [forecast fixture check](tests/contracts/job_forecast_fixture.py) projects
+the reviewed Backend #330 results into JSON and feeds an
+[independent JavaScript reader](tests/contracts/job_forecast_reader.cjs).
+It checks exact EUR cents, unchanged EAC when committed work is recognized,
+and absence of totals when evidence is incomplete. See the
+[test-only format and compatibility handoff](docs/compatibility/job-forecast-fixture.md)
+for the pinned source, local command and owner decisions still open.
+
 ### Supplier-price preview compatibility fixture
 
 The [shared HTTP fixture](contracts/examples/supplier-price-preview.json) models

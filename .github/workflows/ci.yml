@@ -90,6 +90,13 @@ jobs:
           # Backend main merge of #321; this is a fixture pin, not a deployment pin.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 49e501b426ec3da8ec6fb10c2880eee34583045d
           python -B tests/contracts/test_service_restart_preview.py --owner-root backend-preview-owner -v
+      - name: Verify versioned synthetic job forecast interchange
+        shell: bash
+        run: |
+          # Backend main merge of #330, independent of all runtime pins.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 524a71aa42713a8da6215b724e6d31964a2a14ba
+          python -B tests/contracts/job_forecast_fixture.py --owner-root backend-preview-owner \
+            | node tests/contracts/job_forecast_reader.cjs
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
