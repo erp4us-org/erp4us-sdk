@@ -10,8 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # Coordinated dependency-only Backend candidate from erp4us#313.
-      BACKEND_REVISION: bb8e90643911452d1c74ace1b196b0431d0b77d6
+      # Reviewed Backend main merge of erp4us#315, including the NovaMotion seed from #311.
+      BACKEND_REVISION: 9f5b2d998fab0195d781b595b658fe0c8d885f8e
+      BACKEND_LOCK_SHA256: a4584664dc2c6c56b110f3e5f487c0d551b4bfff94e1f184b9bbedcb2251ba6b
+      # Preserve the coordinated dependency-only transition from erp4us#313.
+      BACKEND_TRANSITION_CANDIDATE: bb8e90643911452d1c74ace1b196b0431d0b77d6
       BACKEND_TRANSITION_BASE: 5d5e6da6b279a0f1139c7a63ed7f67a5575ab375
       SDK_DEPENDENCY_REVISION: c50adda337a677e90b5cada1507b8fad12b88895
       # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
@@ -36,6 +39,7 @@ jobs:
       - name: Test disposable rehearsal guards
         run: python -B tests/integration/test_consumer.py -v
       - run: python -m pip install -r tests/contracts/requirements.txt
+      - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
       - name: Share a disposable Cargo target
         run: printf 'CARGO_TARGET_DIR=%s/consumer-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -53,19 +57,14 @@ jobs:
         run: |
           git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_FIXTURE_REVISION"
           python -B tests/integration/consumer.py backend-candidate "$BACKEND_FIXTURE_REVISION" --fixtures-only
-      - name: Verify exact SDK resolution, owner decoders and locked joined dispatch
+      - name: Verify exact SDK resolution, owner decoders, joined dispatch and NovaMotion fallback
         run: |
-          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_TRANSITION_BASE"
+          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_TRANSITION_BASE" "$BACKEND_TRANSITION_CANDIDATE"
           python -B tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION" \
-            --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION"
+            --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION" \
+            --reviewed-main "$BACKEND_TRANSITION_CANDIDATE" "$BACKEND_LOCK_SHA256"
       - name: Verify durable observer discovery and runtime refusal against the reviewed Registry
-        env:
-          # Exact green #285 head; its tree is identical to the accepted merge.
-          REGISTRY_REVISION: ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643
-        run: |
-          git -C backend-candidate fetch --no-tags --depth=1 origin "$REGISTRY_REVISION"
-          python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
-          python -B tests/integration/observer_admission.py backend-candidate
+        run: python -B tests/integration/observer_admission.py backend-candidate
       - name: Verify the historical synthetic Registry fixture only
         env:
           HISTORICAL_REGISTRY_REVISION: 76cd182b8c3c2760bdacae6dc863237ba7b89e9e

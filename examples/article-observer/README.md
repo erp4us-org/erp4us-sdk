@@ -182,9 +182,12 @@ Article example's event scope do not supply those values.
 With the Python environment above (including the hash-checked JetStream
 requirements), Git 2.45+, OpenSSL, Docker on a disposable runner and the pinned
 Rust toolchain, run from the SDK root against a local backend Git repository
-containing the reviewed [backend #285 head](https://github.com/erp4us-org/erp4us/commit/ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643)
-`ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643` with [passing PR CI](https://github.com/erp4us-org/erp4us/actions/runs/47681083128).
-It has the same tree as the accepted merge `42515aebf0340fcb82fe6ffdd97f45065f973ada`.
+containing the reviewed [Backend #315 merge](https://github.com/erp4us-org/erp4us/commit/9f5b2d998fab0195d781b595b658fe0c8d885f8e)
+`9f5b2d998fab0195d781b595b658fe0c8d885f8e` after [passing PR CI](https://github.com/erp4us-org/erp4us/actions/runs/47812884204).
+The prior admission baseline was [Backend #285](https://github.com/erp4us-org/erp4us/commit/ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643)
+with [passing PR CI](https://github.com/erp4us-org/erp4us/actions/runs/47681083128),
+the same tree as merge `42515aebf0340fcb82fe6ffdd97f45065f973ada`, and lock
+blob `460ac881676a2e646efa6a210a96679edb9400df`.
 Fetch the full commit tree and blobs before running; the rehearsal reads
 local Git objects only.
 
@@ -195,7 +198,7 @@ local Git objects only.
 
 Omit `--bundle-root` to use the SDK checkout's `contracts/` directly. The
 rehearsal builds only Registry from a temporary archive with the backend's
-unmodified `Cargo.lock` (Git blob `460ac881676a2e646efa6a210a96679edb9400df`).
+unmodified `Cargo.lock` (Git blob `17f7c90a462ea086d5088c0b669773edb39caa09`).
 It compares the raw SDK index and all six documents with the owner's pinned
 submission and validates requests and replies against the owner's OpenAPI.
 The [hosted consumer check](../../.github/workflows/consumer-rehearsal.yml)

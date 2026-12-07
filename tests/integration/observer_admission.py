@@ -18,8 +18,8 @@ from openapi_spec_validator.readers import read_from_filename
 
 ROOT = Path(__file__).resolve().parents[2]
 CURRENT_REGISTRY = (
-    "ad87e6ab8928bdbbcbaf1bb5d4d8771f4192c643",
-    "e0e5e2d70f667d19d35a2a8964165e080eca08b39109e0486123c963e6ca8716",
+    "9f5b2d998fab0195d781b595b658fe0c8d885f8e",
+    "a4584664dc2c6c56b110f3e5f487c0d551b4bfff94e1f184b9bbedcb2251ba6b",
 )
 HISTORICAL_REGISTRY = (
     "76cd182b8c3c2760bdacae6dc863237ba7b89e9e",
