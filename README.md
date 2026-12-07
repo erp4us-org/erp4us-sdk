@@ -231,7 +231,7 @@ schema and does not use or activate Registry grant plans.
 
 ## Pinned downstream rehearsal (candidate)
 
-The independent `Pinned SDK consumer rehearsal` workflow uses the exact Backend candidate from [erp4us#313](https://github.com/erp4us-org/erp4us/pull/313). Its immutable pins are in [the workflow](.github/workflows/consumer-rehearsal.yml). Before testing the SDK head, it checks that the Backend candidate differs from the pinned Backend `main` baseline only in the two SDK revisions, the two exact `serde_json` pins, and the matching lock entries (`serde_json` 1.0.157 and `foldhash` 0.2.0 for the existing `preserve_order` feature). Locked metadata must resolve both crates from the stable SDK dependency commit declared by the Backend candidate.
+The independent `Pinned SDK consumer rehearsal` workflow uses Backend [`main` at #315](https://github.com/erp4us-org/erp4us/commit/9f5b2d998fab0195d781b595b658fe0c8d885f8e), which includes the NovaMotion scenario from [#311](https://github.com/erp4us-org/erp4us/pull/311). Its immutable pins are in [the workflow](.github/workflows/consumer-rehearsal.yml). Before testing the SDK head it still verifies the dependency-only [#313 candidate](https://github.com/erp4us-org/erp4us/commit/bb8e90643911452d1c74ace1b196b0431d0b77d6) against its original baseline: only the two SDK revisions, the two exact `serde_json` pins, and the matching lock entries (`serde_json` 1.0.157 and `foldhash` 0.2.0 for `preserve_order`) may differ. The reviewed `main` snapshot retains those dependency declarations and is checked against its own raw lock digest. The only lock change since the #313 candidate is the model adapter's edge to the already locked `tokio-rustls` package. Locked metadata must resolve both crates from the declared stable SDK dependency commit before testing the candidate.
 
 The rehearsal then replaces only the two workspace SDK `rev` values in a disposable archive with the exact SDK PR head SHA (or pushed main SHA). It retains the consuming root's nkeys patch and permits only the two SDK source IDs to change in the lock during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from that exact Git source before their locked default tests run. The original Backend checkout and SDK lock are verified unchanged.
 
@@ -258,12 +258,34 @@ The workflow runs the locked owner tests and the pinned backend's `tests/integra
 
 ```sh
 python -m pip install -r tests/contracts/requirements.txt
+python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
 # Use the immutable Backend pins and stable SDK dependency SHA from the workflow,
-# and set SDK_REVISION to the full SHA of the exact public SDK head to test.
+# and check out the exact public SDK head named by SDK_REVISION.
 python tests/integration/consumer.py /path/to/clean/public/backend \
   "$BACKEND_REVISION" "$SDK_REVISION" \
-  --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION"
+  --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION" \
+  --reviewed-main "$BACKEND_TRANSITION_CANDIDATE" "$BACKEND_LOCK_SHA256"
 ```
+
+The [NovaMotion workspace probe](tests/integration/novamotion_workspace.py)
+builds Registry and Master Data with the reconciled lock in the same disposable
+archive. It uses the owner's existing catalog seed, selects the scenario's
+product SKU and checks the live scoped Article against the pinned owner schema
+and the SDK catalog fixture's ID, SKU, name and revision. The deterministic
+read with AI off, successful classification through the owner's synthetic
+loopback TLS fixture, and explicit exact lookup after an upstream failure all
+return the same Article and relative owner evidence path. A foreign organization
+with a read grant gets `no_match`; an ungranted tenant gets `403`. Neither
+deterministic nor denied requests reach the model.
+
+The [owner's NovaMotion suite](https://github.com/erp4us-org/erp4us/actions/runs/47807117548/job/146590376962#step:31:1)
+supplies the separate end-to-end order, shortage, purchase and delivery evidence.
+Those are owner reads, outside the Registry intent catalog. The SDK probe
+qualifies the Article path only. The [owner's HTTPS suite](https://github.com/erp4us-org/erp4us/actions/runs/47812884204/job/146607648238)
+covers trust configuration and the broader failure matrix. Embeddings are
+disabled; assistant and reasoning profiles are metadata only. Indexing and
+retrieval remain under [erp4us#235](https://github.com/erp4us-org/erp4us/issues/235)
+and [#248](https://github.com/erp4us-org/erp4us/issues/248). No remote model is used.
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 

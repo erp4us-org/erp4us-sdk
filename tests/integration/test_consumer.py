@@ -163,7 +163,7 @@ class ConsumerTest(unittest.TestCase):
         resolved = metadata()
         procurement = resolved["resolve"]["nodes"][2]
         procurement["deps"][0]["dep_kinds"][0]["kind"] = "dev"
-        with self.assertRaisesRegex(SystemExit, "procurement does not consume both"):
+        with self.assertRaisesRegex(SystemExit, "procurement does not consume the expected pinned SDK crates"):
             verify_resolution(resolved, CANDIDATE)
 
 

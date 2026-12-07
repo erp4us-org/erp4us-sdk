@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -120,7 +121,13 @@ def verify_serde_json_lock_transition(before, after):
     require(before == after, "Unexpected lock drift in the serde_json dependency transition")
 
 
-def verify_dependency_transition(backend, baseline, candidate, workspace, sdk_revision):
+def backend_blob(backend, revision, path):
+    blob = fixture_object(backend, "blob", f"{revision}:{path}")
+    require(blob.returncode == 0, f"Missing Backend blob {path} at {revision}")
+    return blob.stdout
+
+
+def verify_dependency_transition(backend, baseline, candidate, sdk_revision):
     paths = ("Cargo.toml", INVENTORY_MANIFEST, "Cargo.lock")
     changed = command("git", "diff", "--name-only", baseline, candidate, cwd=backend, capture=True)
     require(sorted(changed.splitlines()) == sorted(paths),
@@ -136,19 +143,22 @@ def verify_dependency_transition(backend, baseline, candidate, workspace, sdk_re
         updated, count = re.subn(
             r'^serde_json = "=1\.0\.150"$', 'serde_json = "=1.0.157"', manifest, flags=re.MULTILINE,
         )
-        require(count == 1 and (workspace / path).read_bytes() == updated.encode("utf-8"),
+        require(count == 1 and backend_blob(backend, candidate, path) == updated.encode("utf-8"),
                 f"Unexpected serde_json pin or manifest drift: {path}")
     original_lock = command("git", "show", f"{baseline}:Cargo.lock", cwd=backend, capture=True)
     before = normalize_sdk_sources(tomllib.loads(original_lock), old_pins)
-    after = lock_inventory(workspace / "Cargo.lock", dict.fromkeys(SDK_CRATES, sdk_revision))
+    after = normalize_sdk_sources(
+        tomllib.loads(backend_blob(backend, candidate, "Cargo.lock").decode("utf-8")),
+        dict.fromkeys(SDK_CRATES, sdk_revision),
+    )
     verify_serde_json_lock_transition(before, after)
     print("Verified the exact Backend SDK and serde_json dependency transition.", flush=True)
 
 
-def verify_resolution(metadata, revision):
+def verify_resolution(metadata, revision, *, workspace_intent=False):
     packages = metadata["packages"]
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-    ids = set()
+    ids = {}
     for name in SDK_CRATES:
         matches = [p for p in packages if p["name"] == name]
         require(len(matches) == 1, f"Expected exactly one resolved {name}")
@@ -159,8 +169,11 @@ def verify_resolution(metadata, revision):
             f"{name} did not resolve from the exact SDK Git revision",
         )
         require(package["id"] not in metadata["workspace_members"], f"{name} remains local")
-        ids.add(package["id"])
-    for name in OWNERS:
+        ids[name] = package["id"]
+    consumers = {name: SDK_CRATES for name in OWNERS}
+    if workspace_intent:
+        consumers.update({"registry": ("erp4us-identity",), "master-data": SDK_CRATES})
+    for name, crates in consumers.items():
         owners = [
             p for p in packages
             if p["name"] == name and p["id"] in metadata["workspace_members"]
@@ -171,8 +184,9 @@ def verify_resolution(metadata, revision):
             for dep in nodes[owners[0]["id"]]["deps"]
             if {"kind": None, "target": None} in dep["dep_kinds"]
         }
-        require(ids <= dependencies, f"{name} does not consume both pinned SDK crates")
-        print(f"{name}: both technical dependencies resolve from {revision}", flush=True)
+        require({ids[crate] for crate in crates} <= dependencies,
+                f"{name} does not consume the expected pinned SDK crates")
+        print(f"{name}: {', '.join(crates)} resolve from {revision}", flush=True)
 
 
 def verify_originals(backend, backend_revision, sdk):
@@ -248,7 +262,7 @@ def verify_adopted_envelope(workspace, sdk):
     subprocess.run(gate, cwd=workspace, env=env, check=True)
 
 
-def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None):
+def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None, reviewed_main=None):
     # Only the disposable archive is edited. The original workspace remains untouched.
     with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
         root = Path(directory)
@@ -265,13 +279,21 @@ def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None):
         lock = workspace / "Cargo.lock"
         if transition:
             baseline, dependency_revision = transition
-            verify_dependency_transition(backend, baseline, backend_revision, workspace, dependency_revision)
+            transition_candidate = backend_revision
+            if reviewed_main:
+                transition_candidate, lock_digest = reviewed_main
+                require(sha256(lock.read_bytes()).hexdigest() == lock_digest,
+                        "Archived Cargo.lock does not match the reviewed Backend main lock")
+                for path in ("Cargo.toml", INVENTORY_MANIFEST):
+                    require((workspace / path).read_bytes() == backend_blob(backend, transition_candidate, path),
+                            f"Backend main changed the reviewed dependency declaration: {path}")
+            verify_dependency_transition(backend, baseline, transition_candidate, dependency_revision)
             original_lock = lock.read_bytes()
             metadata = json.loads(command(
                 "cargo", "metadata", "--locked", "--format-version", "1",
                 cwd=workspace, capture=True,
             ))
-            verify_resolution(metadata, dependency_revision)
+            verify_resolution(metadata, dependency_revision, workspace_intent=bool(reviewed_main))
             require(original_lock == lock.read_bytes(), "Reviewed Backend lock changed during resolution")
         before = lock_inventory(lock, prepare_manifest(workspace / "Cargo.toml", sdk_revision))
         candidate_pins = dict.fromkeys(SDK_CRATES, sdk_revision)
@@ -283,7 +305,7 @@ def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None):
             "cargo", "metadata", "--locked", "--format-version", "1",
             cwd=workspace, capture=True,
         ))
-        verify_resolution(metadata, sdk_revision)
+        verify_resolution(metadata, sdk_revision, workspace_intent=bool(reviewed_main))
         verify_adopted_envelope(workspace, sdk)
         require(reconciled == lock.read_bytes(), "Disposable lock changed after envelope gate")
         command(
@@ -297,12 +319,16 @@ def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None):
         # Reuse the pinned backend's existing isolated Mongo/JetStream proof.
         # It checks the three exact ignored tests, scope and broker restart.
         command(sys.executable, "tests/integration/joined_dispatch.py", cwd=workspace)
+        if reviewed_main:
+            command("cargo", "build", "--locked", "-p", "registry", "-p", "master-data", cwd=workspace)
+            command(sys.executable, "-B", str(sdk / "tests/integration/novamotion_workspace.py"),
+                    cwd=workspace)
         metadata = json.loads(command(
             "cargo", "metadata", "--locked", "--format-version", "1",
             cwd=workspace, capture=True,
         ))
         require(reconciled == lock.read_bytes(), "Disposable lock changed after live proof")
-        verify_resolution(metadata, sdk_revision)
+        verify_resolution(metadata, sdk_revision, workspace_intent=bool(reviewed_main))
 
 
 def main():
@@ -315,12 +341,18 @@ def main():
         help="verify the coordinated serde_json lock and manifest delta before the exact-head rehearsal",
     )
     parser.add_argument(
+        "--reviewed-main", nargs=2, metavar=("TRANSITION_CANDIDATE", "BACKEND_LOCK_SHA256"),
+        help="retain the historical transition check, verify the reviewed main lock and run the workspace probe",
+    )
+    parser.add_argument(
         "--fixtures-only", action="store_true",
         help="compare SDK files with pinned local backend Git blobs without network or runtime tests",
     )
     args = parser.parse_args()
     backend = args.backend.resolve()
     sdk = Path(__file__).resolve().parents[2]
+    if args.reviewed_main and not args.dependency_transition:
+        parser.error("--reviewed-main requires --dependency-transition")
     if args.fixtures_only:
         if args.sdk_revision is not None or args.dependency_transition:
             parser.error("--fixtures-only does not take an SDK revision or dependency transition")
@@ -330,10 +362,17 @@ def main():
         parser.error("sdk_revision is required for the full rehearsal")
     for revision in (args.backend_revision, args.sdk_revision, *(args.dependency_transition or ())):
         require(FULL_SHA.fullmatch(revision), "Expected a full Git SHA")
+    if args.reviewed_main:
+        candidate, digest = args.reviewed_main
+        require(FULL_SHA.fullmatch(candidate) and re.fullmatch(r"[0-9a-f]{64}", digest),
+                "Expected a full transition candidate SHA and Backend lock SHA-256")
+    require(command("git", "rev-parse", "HEAD", cwd=sdk, capture=True).strip() == args.sdk_revision,
+            "SDK checkout is not the exact candidate revision")
     verify_originals(backend, args.backend_revision, sdk)
     verify_fixtures(backend, args.backend_revision, sdk)
     try:
-        rehearse(backend, args.backend_revision, sdk, args.sdk_revision, args.dependency_transition)
+        rehearse(backend, args.backend_revision, sdk, args.sdk_revision,
+                 args.dependency_transition, args.reviewed_main)
     finally:
         verify_originals(backend, args.backend_revision, sdk)
     print("Pinned consumer joined dispatch rehearsal passed; original checkouts verified.", flush=True)
