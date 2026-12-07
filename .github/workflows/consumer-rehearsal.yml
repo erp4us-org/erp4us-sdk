@@ -10,7 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BACKEND_REVISION: 66cff3b72df118dedb616662b14f30a237db1ac6
+      # Coordinated dependency-only Backend candidate from erp4us#313.
+      BACKEND_REVISION: bb8e90643911452d1c74ace1b196b0431d0b77d6
+      BACKEND_TRANSITION_BASE: 5d5e6da6b279a0f1139c7a63ed7f67a5575ab375
+      SDK_DEPENDENCY_REVISION: c50adda337a677e90b5cada1507b8fad12b88895
       # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
       SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
@@ -44,8 +47,17 @@ jobs:
           persist-credentials: false
       - name: Verify Rust and Python retry identity against Procurement v1
         run: python -B tests/integration/procurement_retry.py backend-command
+      - name: Verify the original pinned consumer fixtures
+        env:
+          BACKEND_FIXTURE_REVISION: 66cff3b72df118dedb616662b14f30a237db1ac6
+        run: |
+          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_FIXTURE_REVISION"
+          python -B tests/integration/consumer.py backend-candidate "$BACKEND_FIXTURE_REVISION" --fixtures-only
       - name: Verify exact SDK resolution, owner decoders and locked joined dispatch
-        run: python tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION"
+        run: |
+          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_TRANSITION_BASE"
+          python -B tests/integration/consumer.py backend-candidate "$BACKEND_REVISION" "$SDK_REVISION" \
+            --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION"
       - name: Verify durable observer discovery and runtime refusal against the reviewed Registry
         env:
           # Exact green #285 head; its tree is identical to the accepted merge.
