@@ -85,6 +85,11 @@ jobs:
           # Backend pin from the reviewed Platform #11 source rehearsal.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 1c05ca999d63525412cbae7235f829e21c14c5ac
           python -B tests/contracts/test_platform_observation.py --owner-root backend-preview-owner -v
+      - name: Verify the independent Diagnostics restart preview fixture
+        run: |
+          # Backend main merge of #321; this is a fixture pin, not a deployment pin.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 49e501b426ec3da8ec6fb10c2880eee34583045d
+          python -B tests/contracts/test_service_restart_preview.py --owner-root backend-preview-owner -v
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5

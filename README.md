@@ -433,16 +433,53 @@ cargo test --locked -p erp4us-identity platform_observation
 python -B tests/contracts/test_platform_observation.py --owner-root /path/to/public/backend -v
 ```
 
-**Operator contract gap.** The pinned
+### Scoped administration restart preview compatibility fixture
+
+The [synthetic exchanges](contracts/examples/service-restart-preview.json) use
+the [Diagnostics OpenAPI](https://github.com/erp4us-org/erp4us/blob/49e501b426ec3da8ec6fb10c2880eee34583045d/contracts/openapi/diagnostics-restart-preview-v1.yaml)
+from Backend [#321](https://github.com/erp4us-org/erp4us/pull/321). This internal
+contract requires the explicit `platform.service.restart` grant and targets one
+configured deployment and `manufacturing`. It accepts no tenant, organization,
+or query selectors. Clients return only the original preview ID, exact target
+and `confirm_restart: true`; the owner binds the verified actor and the original
+revision and state. The [owner runbook](https://github.com/erp4us-org/erp4us/blob/49e501b426ec3da8ec6fb10c2880eee34583045d/docs/development/diagnostics-restart-preview.md)
+specifies 60 seconds to confirm and same-confirmation receipt replay for up to
+five minutes from issuance within the same Diagnostics process.
+
+Rust round-trips the bodies as test-only types; Python checks the same bodies
+against the raw, SHA-256-verified OpenAPI blob. The fixtures distinguish a
+bodyless grant denial from target denial, `preview_gone` for unknown, other-actor
+or expired previews, `state_changed` for stale snapshots, and `host_unavailable`
+before dispatch versus `recovery_required` when host state needs reconciliation.
+A `null` fixture body represents an empty HTTP body. The replay examples
+preserve the original terminal outcome, including `recovery_required`.
+They exercise representation, not authorization, timing, dispatch counts or
+persistence. After uncertainty, keep the original preview ID for reconciliation;
+a fresh preview is not a retry.
+
+```sh
+cargo test --locked -p erp4us-messaging --test service_restart_preview
+python -B tests/contracts/test_service_restart_preview.py --owner-root /path/to/public/backend -v
+```
+
+The [typed Platform adapter](https://github.com/erp4us-org/erp4us-platform/blob/4c07e9d44a9a5426033329b92a3ba1653fa13172/crates/erpctl/src/compose/restart_agent.rs)
+and [local protocol](https://github.com/erp4us-org/erp4us-platform/blob/4c07e9d44a9a5426033329b92a3ba1653fa13172/docs/development/diagnostics-restart-agent.md)
+at [Platform #93](https://github.com/erp4us-org/erp4us-platform/pull/93) use the
+same target, snapshot and preview shapes. The private socket receives the
+verified actor and original preview from Diagnostics. Platform owns durable
+host receipts and operator reconciliation; the HTTP contract has no progress
+stream or recovery command. Joint runtime evidence remains with
+[Backend #324](https://github.com/erp4us-org/erp4us/pull/324).
+
+**Remaining operator contract gaps.** The pinned
 [Platform erpctl guide](https://github.com/erp4us-org/erp4us-platform/blob/b76f30ef7e0c3471f6bf3d18d3347df9ba03fec7/docs/development/erpctl.md)
 documents local development-project restart and a typed, offline
 `update plan-component` result. The plan hash is not an authorization; the
-owner already tests plan generation and stale-plan rejection. Neither CLI
-operation defines an authenticated per-service operator API. The reviewed
-observation contracts contain no executable per-service restart, selective
-download/install with exact-plan confirmation and durable progress/recovery,
-or demo reset with deployment ownership and admission checks. Those typed
-requests, outcomes and dedicated grants remain with the owners in
+owner already tests plan generation and stale-plan rejection. The reviewed
+contracts still do not cover selective download/install with exact-plan
+confirmation and durable progress/recovery, or demo reset with deployment
+ownership and admission checks. Those typed requests, outcomes and dedicated
+grants remain with the owners in
 [erp4us#154](https://github.com/erp4us-org/erp4us/issues/154),
 [Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68) and
 [erp4us#153](https://github.com/erp4us-org/erp4us/issues/153).
