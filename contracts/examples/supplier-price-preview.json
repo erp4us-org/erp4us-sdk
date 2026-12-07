@@ -1,0 +1,74 @@
+{
+  "method": "POST",
+  "path": "/v1/supplier-catalog:preview-prices",
+  "headers": {
+    "Content-Type": "application/json",
+    "X-Erp4us-Tenant": "10000000-0000-4000-8000-000000000001",
+    "X-Erp4us-Organization": "20000000-0000-4000-8000-000000000001"
+  },
+  "cases": {
+    "catalogueAvailable": {
+      "request": {
+        "supplierId": "30000000-0000-4000-8000-000000000001",
+        "csv": "supplier_item_id,price,currency,unit,effective_date\nM-48,12.50,EUR,EA,2027-03-17\nM-48,12.50,EUR,EA,2027-03-17\nM-49,0.10,EUR,EA,2027-03-17\nM-49,0.20,EUR,EA,2027-03-17\nM-50,12.5,EUR,EA,2027-03-17\nM-51,9999999.99,EUR,EA,2027-03-17\n"
+      },
+      "response": {
+        "supplierId": "30000000-0000-4000-8000-000000000001",
+        "rows": [
+          {
+            "sourceLine": 2,
+            "source": "M-48,12.50,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-48", "price": "12.50", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "currentPriceUnknown", "articleId": "40000000-0000-4000-8000-000000000001", "mappingSource": "master-data.supplier-catalog" }
+          },
+          {
+            "sourceLine": 3,
+            "source": "M-48,12.50,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-48", "price": "12.50", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "duplicateRow" }
+          },
+          {
+            "sourceLine": 4,
+            "source": "M-49,0.10,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-49", "price": "0.10", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "conflictingRows" }
+          },
+          {
+            "sourceLine": 5,
+            "source": "M-49,0.20,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-49", "price": "0.20", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "conflictingRows" }
+          },
+          {
+            "sourceLine": 6,
+            "source": "M-50,12.5,EUR,EA,2027-03-17",
+            "outcome": { "status": "invalidRow", "reason": "price" }
+          },
+          {
+            "sourceLine": 7,
+            "source": "M-51,9999999.99,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-51", "price": "9999999.99", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "mappingNotFound" }
+          }
+        ]
+      }
+    },
+    "catalogueUnavailable": {
+      "request": {
+        "supplierId": "30000000-0000-4000-8000-000000000001",
+        "csv": "supplier_item_id,price,currency,unit,effective_date\nM-48,12.50,EUR,EA,2027-03-17\n"
+      },
+      "response": {
+        "supplierId": "30000000-0000-4000-8000-000000000001",
+        "rows": [
+          {
+            "sourceLine": 2,
+            "source": "M-48,12.50,EUR,EA,2027-03-17",
+            "proposed": { "supplierItemId": "M-48", "price": "12.50", "currency": "EUR", "unit": "EA", "effectiveDate": "2027-03-17" },
+            "outcome": { "status": "mappingUnavailable" }
+          }
+        ]
+      }
+    }
+  }
+}

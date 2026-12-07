@@ -63,6 +63,16 @@ jobs:
           export ARTICLE_OBSERVER_TEST_PASSWORD="observer-$(python -c 'import secrets; print(secrets.token_hex(24))')"
           export ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD="admin-$(python -c 'import secrets; print(secrets.token_hex(24))')"
           sh tests/integration/messaging.sh python -B tests/integration/article_observer.py -v
+      - name: Check out pinned Master Data contract
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          # Backend main merge of #308, independent of the downstream rehearsal baseline.
+          ref: 5d5e6da6b279a0f1139c7a63ed7f67a5575ab375
+          path: backend-preview-owner
+          persist-credentials: false
+      - name: Verify the independent supplier-price preview fixture
+        run: python -B tests/contracts/test_supplier_price_preview.py --owner-root backend-preview-owner -v
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
