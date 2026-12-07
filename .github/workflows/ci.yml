@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup show
       - name: Verify standalone dependency resolution
@@ -30,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -73,6 +75,11 @@ jobs:
           persist-credentials: false
       - name: Verify the independent supplier-price preview fixture
         run: python -B tests/contracts/test_supplier_price_preview.py --owner-root backend-preview-owner -v
+      - name: Verify the independent scoped Article catalog fixture
+        run: |
+          # Backend main merge of #299, independent of the preview and rehearsal pins.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 26ceefa8b4737e98f85460d075726a2fb4912149
+          python -B tests/contracts/test_article_catalog.py --owner-root backend-preview-owner -v
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5

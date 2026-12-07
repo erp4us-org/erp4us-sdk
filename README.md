@@ -345,6 +345,37 @@ smoke test checks the scoped read grant, foreign-scope denial, unchanged Article
 and catalogue lookups and unchanged collection counts (including the outbox).
 The SDK fixture does not start the owner or prove those runtime properties.
 
+### Scoped NovaMotion Article catalog compatibility fixture
+
+The [shared HTTP fixture](contracts/examples/article-catalog.json) covers the
+read-only `GET /v1/articles` from [Backend #299](https://github.com/erp4us-org/erp4us/pull/299),
+merged at `26ceefa8b4737e98f85460d075726a2fb4912149`. Both scope headers select
+the same tenant and organization for the list and the existing UUID detail
+route. The examples combine a case-sensitive `sku_prefix` with exact `name`
+matching, walk ascending binary SKU order using `next_after` as the exclusive
+`after` position, and distinguish an empty `200` with a null position from a
+`503` problem. Pages are live reads and provide no total count.
+
+Rust decodes the exchanges into test-only types. Python independently checks
+the parameters and bodies against the Master Data OpenAPI and referenced
+schemas, and checks Article identities against the NovaMotion seed. It verifies
+raw SHA-256 digests of the schema, OpenAPI and seed Git blobs before parsing.
+With the Python contract requirements installed and a local Backend Git
+repository containing the pinned commit and blobs, run:
+
+```sh
+cargo test --locked -p erp4us-messaging --test article_catalog
+python -B tests/contracts/test_article_catalog.py --owner-root /path/to/public/backend -v
+```
+
+Separately, the [green Backend Compose job](https://github.com/erp4us-org/erp4us/actions/runs/47752119434/job/146408108493)
+ran [`preview_catalog.py`](https://github.com/erp4us-org/erp4us/blob/26ceefa8b4737e98f85460d075726a2fb4912149/tests/integration/preview_catalog.py)
+on head `5e7791a0f8d0ac0dcd3aa30987e41eb7f6e9bf3f`, whose Git tree equals the
+pinned merge. It exercised the real read grant, foreign-scope isolation,
+filtered pages, stable detail IDs on seed replay, and the persistence failure
+and recovery path. The SDK fixture uses synthetic exchanges and makes no live
+owner call.
+
 ## ERP4US ecosystem
 
 - [ERP4US](https://github.com/erp4us-org/erp4us): business services, architecture and requirements.
