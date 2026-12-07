@@ -1,11 +1,15 @@
 """Synthetic, offline checks for the pinned consumer rehearsal guards."""
 
+import copy
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from consumer import lock_inventory, prepare_manifest, verify_fixtures, verify_resolution
+from consumer import (
+    lock_inventory, prepare_manifest, verify_fixtures, verify_resolution,
+    verify_serde_json_lock_transition,
+)
 
 
 OLD = "a" * 40
@@ -136,6 +140,16 @@ class ConsumerTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "exact SDK Git pin|exactly one"):
                     lock_inventory(self.lock, pins)
 
+    def test_lock_inventory_preserves_sdk_dependency_edges(self):
+        self.lock.write_text(lockfile(OLD), encoding="utf-8")
+        before = lock_inventory(self.lock, dict.fromkeys(SDK_NAMES, OLD))
+        changed = lockfile(CANDIDATE).replace(
+            f'source = "{source(CANDIDATE)}"\n',
+            f'source = "{source(CANDIDATE)}"\ndependencies = ["unrelated"]\n', 1,
+        )
+        self.lock.write_text(changed, encoding="utf-8")
+        self.assertNotEqual(before, lock_inventory(self.lock, dict.fromkeys(SDK_NAMES, CANDIDATE)))
+
     def test_all_owners_resolve_both_sdk_crates(self):
         verify_resolution(metadata(), CANDIDATE)
 
@@ -151,6 +165,41 @@ class ConsumerTest(unittest.TestCase):
         procurement["deps"][0]["dep_kinds"][0]["kind"] = "dev"
         with self.assertRaisesRegex(SystemExit, "procurement does not consume both"):
             verify_resolution(resolved, CANDIDATE)
+
+
+class SerdeJsonTransitionTest(unittest.TestCase):
+    def setUp(self):
+        registry = "registry+https://github.com/rust-lang/crates.io-index"
+        self.before = {"version": 4, "package": [
+            {"name": "serde_json", "version": "1.0.150", "source": registry,
+             "checksum": "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+             "dependencies": ["indexmap", "itoa"]},
+            {"name": "unrelated", "version": "1.0.0"},
+        ]}
+        self.after = {"version": 4, "package": [
+            {"name": "foldhash", "version": "0.2.0", "source": registry,
+             "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"},
+            {"name": "serde_json", "version": "1.0.157", "source": registry,
+             "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+             "dependencies": ["foldhash", "indexmap", "itoa"]},
+            {"name": "unrelated", "version": "1.0.0"},
+        ]}
+
+    def test_accepts_the_exact_serde_json_lock_delta(self):
+        verify_serde_json_lock_transition(self.before, self.after)
+
+    def test_rejects_unexpected_lock_drift(self):
+        for index, field, value in (
+            (0, "checksum", "wrong"),
+            (1, "version", "1.0.158"),
+            (1, "dependencies", ["indexmap", "itoa"]),
+            (2, "version", "2.0.0"),
+        ):
+            with self.subTest(package=index, field=field):
+                changed = copy.deepcopy(self.after)
+                changed["package"][index][field] = value
+                with self.assertRaisesRegex(SystemExit, "foldhash dependency|lock drift"):
+                    verify_serde_json_lock_transition(copy.deepcopy(self.before), changed)
 
 
 class FixtureDriftTest(unittest.TestCase):

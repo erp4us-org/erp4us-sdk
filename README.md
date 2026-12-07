@@ -231,7 +231,9 @@ schema and does not use or activate Registry grant plans.
 
 ## Pinned downstream rehearsal (candidate)
 
-The independent `Pinned SDK consumer rehearsal` workflow uses the public backend merge [`66cff3b72df118dedb616662b14f30a237db1ac6`](https://github.com/erp4us-org/erp4us/commit/66cff3b72df118dedb616662b14f30a237db1ac6) from [erp4us#273](https://github.com/erp4us-org/erp4us/pull/273) and the exact SDK PR head SHA (or pushed main SHA). It archives that backend commit into a temporary directory and replaces only the two existing workspace SDK `rev` values. It retains the consuming root's nkeys patch, checks the original Git pins against the committed backend lock, and rejects unrelated lock drift during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from the exact candidate Git source before their locked default tests run. The rehearsal verifies that the original backend checkout and SDK lock are unchanged.
+The independent `Pinned SDK consumer rehearsal` workflow uses the exact Backend candidate from [erp4us#313](https://github.com/erp4us-org/erp4us/pull/313). Its immutable pins are in [the workflow](.github/workflows/consumer-rehearsal.yml). Before testing the SDK head, it checks that the Backend candidate differs from the pinned Backend `main` baseline only in the two SDK revisions, the two exact `serde_json` pins, and the matching lock entries (`serde_json` 1.0.157 and `foldhash` 0.2.0 for the existing `preserve_order` feature). Locked metadata must resolve both crates from the stable SDK dependency commit declared by the Backend candidate.
+
+The rehearsal then replaces only the two workspace SDK `rev` values in a disposable archive with the exact SDK PR head SHA (or pushed main SHA). It retains the consuming root's nkeys patch and permits only the two SDK source IDs to change in the lock during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from that exact Git source before their locked default tests run. The original Backend checkout and SDK lock are verified unchanged.
 
 Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The [bundle manifest](contracts/nats-envelope-bundle-v1.json) still records `e1fb71341c6a00cd9951e82f03364633de3108c0` as the Article fixture source. The runtime baseline and the recorded fixture provenance are independent pins.
 
@@ -256,9 +258,11 @@ The workflow runs the locked owner tests and the pinned backend's `tests/integra
 
 ```sh
 python -m pip install -r tests/contracts/requirements.txt
-# Set SDK_REVISION to the full 40-character SHA of the public SDK candidate.
+# Use the immutable Backend pins and stable SDK dependency SHA from the workflow,
+# and set SDK_REVISION to the full SHA of the exact public SDK head to test.
 python tests/integration/consumer.py /path/to/clean/public/backend \
-  66cff3b72df118dedb616662b14f30a237db1ac6 "$SDK_REVISION"
+  "$BACKEND_REVISION" "$SDK_REVISION" \
+  --dependency-transition "$BACKEND_TRANSITION_BASE" "$SDK_DEPENDENCY_REVISION"
 ```
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).

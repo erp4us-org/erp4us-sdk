@@ -15,6 +15,8 @@ import tomllib
 SDK_URL = "https://github.com/erp4us-org/erp4us-sdk"
 SDK_VERSION = "0.1.0"
 SDK_CRATES = ("erp4us-identity", "erp4us-messaging")
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+INVENTORY_MANIFEST = "services/inventory/Cargo.toml"
 OWNERS = ("sales", "inventory", "procurement")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 ENVELOPE = "contracts/schemas/nats-envelope-v1.json"
@@ -40,9 +42,8 @@ def sdk_source(revision):
     return f"git+{SDK_URL}?rev={revision}#{revision}"
 
 
-def prepare_manifest(path, revision):
+def rewrite_sdk_pins(original, revision):
     require(FULL_SHA.fullmatch(revision), "Expected a full SDK Git SHA")
-    original = path.read_bytes().decode("utf-8")
     manifest = tomllib.loads(original)
     dependencies = manifest.get("workspace", {}).get("dependencies", {})
     expected = copy.deepcopy(manifest)
@@ -66,12 +67,16 @@ def prepare_manifest(path, revision):
         expected["workspace"]["dependencies"][name]["rev"] = revision
         pins[name] = pin
     require(tomllib.loads(updated) == expected, "Unexpected workspace manifest change")
+    return updated, pins
+
+
+def prepare_manifest(path, revision):
+    updated, pins = rewrite_sdk_pins(path.read_bytes().decode("utf-8"), revision)
     path.write_bytes(updated.encode("utf-8"))
     return pins
 
 
-def lock_inventory(path, pins):
-    lock = tomllib.loads(path.read_text(encoding="utf-8"))
+def normalize_sdk_sources(lock, pins):
     packages = lock["package"]
     for name in SDK_CRATES:
         matches = [p for p in packages if p["name"] == name]
@@ -83,8 +88,61 @@ def lock_inventory(path, pins):
             and "checksum" not in package,
             f"Unexpected lock entry for {name}: expected the exact SDK Git pin",
         )
-    lock["package"] = [p for p in packages if p["name"] not in SDK_CRATES]
+        del package["source"]
     return lock
+
+
+def lock_inventory(path, pins):
+    return normalize_sdk_sources(tomllib.loads(path.read_text(encoding="utf-8")), pins)
+
+
+def verify_serde_json_lock_transition(before, after):
+    old_json = [p for p in before["package"] if p["name"] == "serde_json"]
+    require(len(old_json) == 1, "Expected one baseline serde_json lock entry")
+    package = old_json[0]
+    require(
+        package["version"] == "1.0.150"
+        and package["source"] == REGISTRY
+        and package["checksum"] == "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+        and "indexmap" in package["dependencies"]
+        and not any(p["name"] == "foldhash" for p in before["package"]),
+        "Unexpected baseline serde_json lock or preserve_order dependencies",
+    )
+    foldhash = [p for p in after["package"] if p["name"] == "foldhash"]
+    require(foldhash == [{
+        "name": "foldhash", "version": "0.2.0", "source": REGISTRY,
+        "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb",
+    }], "Expected exactly the foldhash dependency required by preserve_order")
+    package["version"] = "1.0.157"
+    package["checksum"] = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+    package["dependencies"].insert(0, "foldhash")
+    after["package"].remove(foldhash[0])
+    require(before == after, "Unexpected lock drift in the serde_json dependency transition")
+
+
+def verify_dependency_transition(backend, baseline, candidate, workspace, sdk_revision):
+    paths = ("Cargo.toml", INVENTORY_MANIFEST, "Cargo.lock")
+    changed = command("git", "diff", "--name-only", baseline, candidate, cwd=backend, capture=True)
+    require(sorted(changed.splitlines()) == sorted(paths),
+            "Unexpected files in the Backend dependency transition")
+    require(not command("git", "diff", "--summary", baseline, candidate, cwd=backend, capture=True),
+            "Unexpected file mode or type changes in the Backend dependency transition")
+    original_manifest = command("git", "show", f"{baseline}:Cargo.toml", cwd=backend, capture=True)
+    root_manifest, old_pins = rewrite_sdk_pins(original_manifest, sdk_revision)
+    inventory_manifest = command(
+        "git", "show", f"{baseline}:{INVENTORY_MANIFEST}", cwd=backend, capture=True,
+    )
+    for path, manifest in (("Cargo.toml", root_manifest), (INVENTORY_MANIFEST, inventory_manifest)):
+        updated, count = re.subn(
+            r'^serde_json = "=1\.0\.150"$', 'serde_json = "=1.0.157"', manifest, flags=re.MULTILINE,
+        )
+        require(count == 1 and (workspace / path).read_bytes() == updated.encode("utf-8"),
+                f"Unexpected serde_json pin or manifest drift: {path}")
+    original_lock = command("git", "show", f"{baseline}:Cargo.lock", cwd=backend, capture=True)
+    before = normalize_sdk_sources(tomllib.loads(original_lock), old_pins)
+    after = lock_inventory(workspace / "Cargo.lock", dict.fromkeys(SDK_CRATES, sdk_revision))
+    verify_serde_json_lock_transition(before, after)
+    print("Verified the exact Backend SDK and serde_json dependency transition.", flush=True)
 
 
 def verify_resolution(metadata, revision):
@@ -190,7 +248,7 @@ def verify_adopted_envelope(workspace, sdk):
     subprocess.run(gate, cwd=workspace, env=env, check=True)
 
 
-def rehearse(backend, backend_revision, sdk, sdk_revision):
+def rehearse(backend, backend_revision, sdk, sdk_revision, transition=None):
     # Only the disposable archive is edited. The original workspace remains untouched.
     with tempfile.TemporaryDirectory(prefix="erp4us-sdk-consumer-") as directory:
         root = Path(directory)
@@ -205,6 +263,16 @@ def rehearse(backend, backend_revision, sdk, sdk_revision):
             source.extractall(workspace, filter="data")
         archive.unlink()
         lock = workspace / "Cargo.lock"
+        if transition:
+            baseline, dependency_revision = transition
+            verify_dependency_transition(backend, baseline, backend_revision, workspace, dependency_revision)
+            original_lock = lock.read_bytes()
+            metadata = json.loads(command(
+                "cargo", "metadata", "--locked", "--format-version", "1",
+                cwd=workspace, capture=True,
+            ))
+            verify_resolution(metadata, dependency_revision)
+            require(original_lock == lock.read_bytes(), "Reviewed Backend lock changed during resolution")
         before = lock_inventory(lock, prepare_manifest(workspace / "Cargo.toml", sdk_revision))
         candidate_pins = dict.fromkeys(SDK_CRATES, sdk_revision)
         # Reconcile the changed source IDs only in the disposable lock.
@@ -243,6 +311,10 @@ def main():
     parser.add_argument("backend_revision")
     parser.add_argument("sdk_revision", nargs="?")
     parser.add_argument(
+        "--dependency-transition", nargs=2, metavar=("BACKEND_BASE", "SDK_DEPENDENCY_SHA"),
+        help="verify the coordinated serde_json lock and manifest delta before the exact-head rehearsal",
+    )
+    parser.add_argument(
         "--fixtures-only", action="store_true",
         help="compare SDK files with pinned local backend Git blobs without network or runtime tests",
     )
@@ -250,18 +322,18 @@ def main():
     backend = args.backend.resolve()
     sdk = Path(__file__).resolve().parents[2]
     if args.fixtures_only:
-        if args.sdk_revision is not None:
-            parser.error("--fixtures-only compares the current SDK files; omit sdk_revision")
+        if args.sdk_revision is not None or args.dependency_transition:
+            parser.error("--fixtures-only does not take an SDK revision or dependency transition")
         verify_fixtures(backend, args.backend_revision, sdk)
         return
     if args.sdk_revision is None:
         parser.error("sdk_revision is required for the full rehearsal")
-    for revision in (args.backend_revision, args.sdk_revision):
+    for revision in (args.backend_revision, args.sdk_revision, *(args.dependency_transition or ())):
         require(FULL_SHA.fullmatch(revision), "Expected a full Git SHA")
     verify_originals(backend, args.backend_revision, sdk)
     verify_fixtures(backend, args.backend_revision, sdk)
     try:
-        rehearse(backend, args.backend_revision, sdk, args.sdk_revision)
+        rehearse(backend, args.backend_revision, sdk, args.sdk_revision, args.dependency_transition)
     finally:
         verify_originals(backend, args.backend_revision, sdk)
     print("Pinned consumer joined dispatch rehearsal passed; original checkouts verified.", flush=True)
