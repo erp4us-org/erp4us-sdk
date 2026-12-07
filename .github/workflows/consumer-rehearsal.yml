@@ -71,3 +71,12 @@ jobs:
         run: |
           git -C backend-candidate fetch --no-tags --depth=1 origin "$HISTORICAL_REGISTRY_REVISION"
           python -B tests/integration/observer_admission.py backend-candidate --historical-fixture
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          # Registry health evidence only; keep the adoption and alpha pins separate.
+          ref: c6b990b2f03584eb44768d5e02ba85544cda3a9c
+          path: backend-model-health
+          persist-credentials: false
+      - name: Verify Registry model capability status without model requests
+        run: python -B tests/integration/workspace_model_health.py backend-model-health

@@ -289,6 +289,40 @@ and [#248](https://github.com/erp4us-org/erp4us/issues/248). No remote model is 
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
+### Registry model capability status compatibility
+
+The [health-only probe](tests/integration/workspace_model_health.py) exercises
+`GET /v1/admin/workspace-model-health` against Registry built with its unchanged
+lock from [Backend #326](https://github.com/erp4us-org/erp4us/pull/326),
+merge `c6b990b2f03584eb44768d5e02ba85544cda3a9c`. Python checks the actual
+responses and feeds the same bytes to Rust readers for the legacy and additive
+shapes. The four legacy fields retain their meanings, including
+`embedding: "disabled"` even when the new embedding capability is configured.
+The cases distinguish AI off, unrouted capabilities, usable chat with a null
+reason, and a valid embedding declaration with `adapter_unavailable`. An
+invalid chat secret path yields the redacted `invalid_secret` category. The
+owner's synthetic reader without `platform.health.read` receives an empty `403`.
+A passive loopback socket detects any connection to the configured model or
+business owners during the health check; no model or business owner is started.
+`last_observation` is null before an attempt; the earlier NovaMotion rehearsal
+separately checks the legacy runtime observation after a chat failure.
+
+Registry's [draft HTTP description](https://github.com/erp4us-org/erp4us/blob/c6b990b2f03584eb44768d5e02ba85544cda3a9c/docs/development/workspace-intent-pilot.md#draft-internal-http-interface)
+and [owner integration evidence](https://github.com/erp4us-org/erp4us/actions/runs/47894806234/job/146894539820)
+remain the source. There is no owner-published portable OpenAPI or response
+schema for this operation at that revision. A portable contract would need
+Registry to publish the authorization and denial response, the additive
+fields' requiredness and nullability, and the reason vocabulary and evolution
+rules. This is compatibility evidence for the pinned pilot. It does not change
+the adoption or alpha pins.
+
+With the locked Rust toolchain, OpenSSL and the hash-checked JetStream Python
+requirements installed, run against a clean Backend checkout at the merge:
+
+```sh
+python -B tests/integration/workspace_model_health.py /path/to/public/backend
+```
+
 ### Procurement v1 command retry fixture
 
 The same rehearsal workflow independently tests Procurement's
