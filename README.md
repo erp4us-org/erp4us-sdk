@@ -316,6 +316,35 @@ The runner only instruments a temporary archive, uses the pinned Backend
 lockfile and starts a dedicated loopback MongoDB container, which the owner
 harness removes on exit.
 
+### Supplier-price preview compatibility fixture
+
+The [shared HTTP fixture](contracts/examples/supplier-price-preview.json) models
+the read-only Master Data preview merged in [Backend #308](https://github.com/erp4us-org/erp4us/pull/308)
+at `5d5e6da6b279a0f1139c7a63ed7f67a5575ab375`. Its synthetic exchanges cover
+both scope headers, supplier selection, source rows, typed outcomes and
+verbatim decimal strings. A matched Article has mapping provenance and reports
+`currentPriceUnknown`.
+
+Rust decodes the responses into test-only types. Python independently checks
+the request, scope headers and response against the pinned owner OpenAPI and
+its referenced schemas. It verifies the SHA-256 of each raw Git blob before
+parsing. Run from the SDK root with the Python contract requirements installed
+and a local Backend checkout (Git 2.45 or newer) containing the pinned commit
+and blobs:
+
+```sh
+cargo test --locked -p erp4us-messaging --test supplier_price_preview
+python -B tests/contracts/test_supplier_price_preview.py --owner-root /path/to/public/backend -v
+```
+
+The fixture establishes compatibility with this schema and contains no apply
+path. Runtime evidence comes separately from the green
+[Backend Compose job](https://github.com/erp4us-org/erp4us/actions/runs/47784662389/job/146513233744)
+on the PR head, whose Git tree is identical to the pinned merge. The owner's
+smoke test checks the scoped read grant, foreign-scope denial, unchanged Article
+and catalogue lookups and unchanged collection counts (including the outbox).
+The SDK fixture does not start the owner or prove those runtime properties.
+
 ## ERP4US ecosystem
 
 - [ERP4US](https://github.com/erp4us-org/erp4us): business services, architecture and requirements.
