@@ -1,0 +1,43 @@
+{
+  "target": {
+    "deployment_id": "495ae5ad-0b1c-4bdc-87fa-e59565a97690",
+    "service_id": "manufacturing"
+  },
+  "preview": {
+    "preview_id": "7755a42b-cd49-40f3-be49-a2db2806be94",
+    "target": {
+      "deployment_id": "495ae5ad-0b1c-4bdc-87fa-e59565a97690",
+      "service_id": "manufacturing"
+    },
+    "snapshot": {
+      "revision": "c0f9f23e-b551-488a-a234-7b6ab765dfed",
+      "state": "running"
+    },
+    "expires_at_unix_ms": 1800000060000
+  },
+  "confirmation": {
+    "preview_id": "7755a42b-cd49-40f3-be49-a2db2806be94",
+    "target": {
+      "deployment_id": "495ae5ad-0b1c-4bdc-87fa-e59565a97690",
+      "service_id": "manufacturing"
+    },
+    "confirm_restart": true
+  },
+  "outcomes": {
+    "invalid_request": { "status": 400, "body": { "state": "not_started", "reason": "invalid_request" } },
+    "confirmation_required": { "status": 400, "body": { "state": "not_started", "reason": "confirmation_required" } },
+    "unauthenticated": { "status": 401, "body": null },
+    "permission_denied": { "status": 403, "body": null },
+    "target_denied": { "status": 403, "body": { "state": "not_started", "reason": "target_denied" } },
+    "unknown_preview": { "status": 410, "body": { "state": "not_started", "reason": "preview_gone" } },
+    "other_actor": { "status": 410, "body": { "state": "not_started", "reason": "preview_gone" } },
+    "expired_preview": { "status": 410, "body": { "state": "not_started", "reason": "preview_gone" } },
+    "stale_snapshot": { "status": 409, "body": { "state": "not_started", "reason": "state_changed" } },
+    "host_unavailable": { "status": 503, "body": { "state": "not_started", "reason": "host_unavailable" } },
+    "owner_unavailable": { "status": 503, "body": { "state": "not_started", "reason": "owner_unavailable" } },
+    "verified": { "status": 200, "body": { "state": "restarted", "reason": "restart_verified" } },
+    "verified_replay": { "status": 200, "body": { "state": "restarted", "reason": "restart_verified" } },
+    "uncertain": { "status": 503, "body": { "state": "recovery_required", "reason": "recovery_required" } },
+    "uncertain_replay": { "status": 503, "body": { "state": "recovery_required", "reason": "recovery_required" } }
+  }
+}
