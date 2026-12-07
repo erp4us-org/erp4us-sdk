@@ -80,6 +80,11 @@ jobs:
           # Backend main merge of #299, independent of the preview and rehearsal pins.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 26ceefa8b4737e98f85460d075726a2fb4912149
           python -B tests/contracts/test_article_catalog.py --owner-root backend-preview-owner -v
+      - name: Verify the independent platform observation fixture
+        run: |
+          # Backend pin from the reviewed Platform #11 source rehearsal.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 1c05ca999d63525412cbae7235f829e21c14c5ac
+          python -B tests/contracts/test_platform_observation.py --owner-root backend-preview-owner -v
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
