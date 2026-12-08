@@ -33,10 +33,35 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Standalone development and checks
 
+Push the first meaningful DCO-signed-off commit and open a draft PR before
+costly local integration, following the [canonical Development PR workflow](https://github.com/erp4us-org/erp4us/blob/ebc07d9095b8dfde573f9ab65d3f741ec10cb0a3/docs/engineering/agent-workflow.md#development-prs).
+Select focused local checks for the change from the commands below: formatting,
+locked resolution, build and lint (Clippy), unit and changed-function tests,
+and affected offline contract cases as applicable. Keep `Cargo.lock` unchanged
+unless the change explicitly includes a reviewed dependency update.
+
+Use the existing hosted workflows for expensive integration they cover. Both
+run on PRs, including drafts:
+
+- [SDK CI](.github/workflows/ci.yml) runs locked Rust checks and real isolated
+  NATS tests, plus offline contract checks and the live Python JetStream,
+  account isolation and observer tests. Keep negative wire cases, including
+  scope mismatches and unsupported protocol and schema versions.
+- The [pinned consumer rehearsal](.github/workflows/consumer-rehearsal.yml)
+  checks the exact SDK PR head against an immutable Backend baseline with
+  locked owner tests and real integration fixtures. Preserve the exact Git
+  revisions and consumer lockfile checks described in the [rehearsal below](#pinned-downstream-rehearsal-candidate).
+
+Keep all required CI and branch protection in place. For relevant checks the
+PR workflows do not cover, run a focused disposable local proof where feasible.
+Record local results and failures, pending CI checks, and any checks neither
+path covered, with reasons, in the PR. Development merge readiness is separate
+from approval to publish or release.
+
 ### Verified development image
 
-Prefer the Linux amd64 SDK image for agent checks that do not need a Docker
-daemon. The [Platform runbook](https://github.com/erp4us-org/erp4us-platform/blob/46ec6438e3fb8923c23819daf91456eb89803b00/docs/development/sortie-images.md)
+For focused local checks that do not need a Docker daemon inside the container,
+prefer the Linux amd64 SDK image. The [Platform runbook](https://github.com/erp4us-org/erp4us-platform/blob/46ec6438e3fb8923c23819daf91456eb89803b00/docs/development/sortie-images.md)
 describes the verification and isolation model. The successful
 [safe-four publication](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634)
 from Platform `main` at `46ec6438e3fb8923c23819daf91456eb89803b00`
@@ -113,10 +138,10 @@ revision, image digest, commands and results in the PR.
 
 ### Native checks and live broker
 
-If Docker or the registry is unavailable, run the available checks natively
+If Docker or the registry is unavailable, run the applicable local checks natively
 on a disposable runner with the pinned Rust toolchain (including rustfmt and
 Clippy) and Python 3.13 as in CI. Record the limitation in the PR.
-For the real JetStream suites, run the commands directly on a disposable
+When running a real JetStream suite locally, run it directly on a disposable
 runner with its own Docker daemon: the harness publishes a random loopback
 port and removes its broker on exit. The socket-free image run above does
 not cover those checks. If no isolated daemon is available, you can set
