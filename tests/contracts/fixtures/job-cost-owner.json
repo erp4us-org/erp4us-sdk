@@ -1,0 +1,45 @@
+{
+  "fixture_version": 1,
+  "backend_revision": "7271b9d46e9e857fdbc84293a20a8932782f0750",
+  "assembly": {
+    "cutoff": {
+      "as_of": "2026-03-20T09:46:40+00:00",
+      "known_at": "2026-03-20T09:46:41+00:00"
+    },
+    "issued_line_status": "available",
+    "issued_line": {
+      "pin": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002",
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "proposal_id": "00000000-0000-0000-0000-000000000004",
+        "sales_order_id": "00000000-0000-0000-0000-000000000005",
+        "sales_line_id": "00000000-0000-0000-0000-000000000006",
+        "batch_id": "00000000-0000-0000-0000-000000000007",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000008",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000009",
+        "terms_revision": 2,
+        "policy_id": "00000000-0000-0000-0000-00000000000a",
+        "policy_revision": 3,
+        "sku": "NM-ENDPLATE",
+        "item_revision": "A"
+      },
+      "currency": "EUR",
+      "issued_at": "2026-03-20T09:46:40+00:00",
+      "ordered_pieces": 12,
+      "gross_cents": 36120
+    },
+    "unresolved": [
+      "approved_baseline",
+      "comparable_plan",
+      "recognized_actuals",
+      "open_commitments",
+      "rates_and_quotes",
+      "uncommitted_remaining_estimate",
+      "remaining_cost",
+      "estimate_at_completion",
+      "completion_variance",
+      "actual_variance"
+    ]
+  }
+}

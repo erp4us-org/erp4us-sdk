@@ -520,6 +520,33 @@ and absence of totals when evidence is incomplete. See the
 [test-only format and compatibility handoff](docs/compatibility/job-forecast-fixture.md)
 for the pinned source, local command and owner decisions still open.
 
+### Issued purchase commitment and unknown job cost inputs
+
+The [owner assembly replay](tests/contracts/job_cost_owner_interchange.py) uses
+the deterministic test from [Backend #340](https://github.com/erp4us-org/erp4us/pull/340)
+at `7271b9d46e9e857fdbc84293a20a8932782f0750`, the same source as
+[UI #112](https://github.com/erp4us-org/erp4us-ui/pull/112). It verifies the
+source blobs before replaying the assembly in isolation. An independent Rust
+reader checks the exact tenant, organization, Sales and Procurement line
+references, revisions, issuance time, inclusive `as_of` and fixture observation
+`known_at`. It accepts one issued line of 12 EA at EUR 361.20 gross. The
+assembly explicitly lists baseline, comparable plan, recognized actuals,
+open commitments, rates and quotes, and uncommitted remaining estimates as
+unresolved, along with remaining cost, completion cost and both variances.
+
+The reader rejects altered evidence, missing unknowns, duplicate JSON members
+and added cost totals. This is separate from the synthetic forecast calculation
+above. It replays test data without live owner calls or authorization; the
+[Backend proof](https://github.com/erp4us-org/erp4us/blob/7271b9d46e9e857fdbc84293a20a8932782f0750/docs/development/job-cost-owner-evidence.md)
+covers the authorized read separately. Local issuance alone establishes no
+financial open balance, and the fixture's observation time is no proof of
+historical availability.
+
+```sh
+# Supply a local Backend Git repository containing the pinned commit and blobs.
+python3 -B tests/contracts/job_cost_owner_interchange.py --backend-root /path/to/public/backend
+```
+
 ### Synthetic shared-capacity explanation interchange
 
 The [capacity fixture rehearsal](docs/compatibility/shared-capacity-fixture.md)

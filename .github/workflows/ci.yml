@@ -38,6 +38,12 @@ jobs:
         run: |
           python3 -B tests/contracts/capacity_interchange.py \
             --backend-root backend-capacity-owner --ui-root ui-capacity-consumer
+      - name: Replay pinned Procurement issuance with an independent reader
+        run: |
+          # Backend #340 is a fixture pin, independent of capacity and runtime pins.
+          git -C backend-capacity-owner fetch --no-tags --depth=1 origin 7271b9d46e9e857fdbc84293a20a8932782f0750
+          python3 -B tests/contracts/job_cost_owner_interchange.py \
+            --backend-root backend-capacity-owner
       - name: Real isolated NATS broker
         run: sh tests/integration/messaging.sh
       - name: Require committed standalone lock (no implicit lock changes)
