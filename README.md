@@ -314,6 +314,13 @@ and [#248](https://github.com/erp4us-org/erp4us/issues/248). No remote model is 
 
 Passing establishes compatibility with this backend baseline. The [Platform source proof](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof) verifies the adopted SDK pin separately. Linked contract evolution and artifact-qualified Platform installation remain acceptance criteria of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
 
+### NovaMotion v1 owner readback fixture
+
+The [consumer guide](docs/compatibility/novamotion-readback.md) shows how to
+reuse scoped Sales, Procurement and Manufacturing readbacks. The offline checks
+preserve exact references and quantity and money strings, including explicit
+unknowns. This fixture complements the live owner proofs above.
+
 ### Registry model capability status compatibility
 
 The [health-only probe](tests/integration/workspace_model_health.py) exercises
