@@ -20,6 +20,24 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: Check out the exact Backend #332 evaluator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: e01778a103747bcaffecb071f732da994fb0a990
+          path: backend-capacity-owner
+          persist-credentials: false
+      - name: Check out the exact UI #108 projection
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us-ui
+          ref: 39b607472301c2fac8b882ea18ece41b9dae0f92
+          path: ui-capacity-consumer
+          persist-credentials: false
+      - name: Verify the synthetic capacity projection with independent readers
+        run: |
+          python3 -B tests/contracts/capacity_interchange.py \
+            --backend-root backend-capacity-owner --ui-root ui-capacity-consumer
       - name: Real isolated NATS broker
         run: sh tests/integration/messaging.sh
       - name: Require committed standalone lock (no implicit lock changes)
