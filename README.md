@@ -18,7 +18,8 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 ## Contract ownership
 
 - **Shared protocol:** The SDK owns the [NATS envelope schema](contracts/schemas/nats-envelope-v1.json) and records its authority and raw-byte digest in the [versioned bundle manifest](contracts/nats-envelope-bundle-v1.json). The backend [NATS wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md) references an immutable SDK revision. The backend verifies its [vendored mirror](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-envelope-v1.json) against that pin so relative references resolve offline. See the [exact Platform proof and rollback](docs/migration/sdk-reconciliation.md#envelope-authority-and-platform-proof).
-- **Business payloads:** The producing service owns its schema. The [Master Data manifest](https://github.com/erp4us-org/erp4us/blob/main/contracts/manifests/master-data-v1.json) identifies the [Article Registered v1 contract](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-article-registered-v1.json); the [SDK schema](contracts/schemas/nats-article-registered-v1.json) and [example](contracts/examples/nats/article-registered-v1.json) are pinned compatibility fixtures. Sales owns [Order Confirmed v1](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-sales-order-confirmed-v1.json), which Inventory consumes; Inventory owns its [dispatch stock-posted event](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-inventory-dispatch-stock-posted-v1.json), which Sales consumes. Review shared envelope changes with both providers and consumers; keep business schemas in their owner repository.
+- **Shared value vocabulary:** The SDK owns the [v1 business value definitions](contracts/schemas/business-values-v1.json) and the [pinned bundle inventory](contracts/business-values-bundle-v1.json). See [local references and conformance fixtures](contracts/examples/wp1-business-values/README.md) for owner adoption.
+- **Business payloads:** The producing service owns its schema, contextual rules and snapshots. The [Master Data manifest](https://github.com/erp4us-org/erp4us/blob/main/contracts/manifests/master-data-v1.json) identifies the [Article Registered v1 contract](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-article-registered-v1.json); the [SDK schema](contracts/schemas/nats-article-registered-v1.json) and [example](contracts/examples/nats/article-registered-v1.json) are pinned compatibility fixtures. Sales owns [Order Confirmed v1](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-sales-order-confirmed-v1.json), which Inventory consumes; Inventory owns its [dispatch stock-posted event](https://github.com/erp4us-org/erp4us/blob/main/contracts/schemas/nats-inventory-dispatch-stock-posted-v1.json), which Sales consumes. Review shared envelope changes with both providers and consumers.
 
 ## Versioning and consumer migration
 
@@ -119,6 +120,7 @@ uv pip install --python "$HOME/venv/bin/python" -r tests/contracts/requirements.
 "$HOME/venv/bin/python" -B contracts/verify_observer_bundle.py
 "$HOME/venv/bin/python" -B tests/contracts/test_observer_bundle.py -v
 "$HOME/venv/bin/python" -B tests/contracts/test_observer_grant_plan.py -v
+"$HOME/venv/bin/python" -B contracts/verify_business_values_bundle.py
 "$HOME/venv/bin/python" -B tests/contracts/check.py
 "$HOME/venv/bin/python" -B tests/contracts/test_article_reader.py -v
 "$HOME/venv/bin/python" -B tests/contracts/test_config_authorization.py -v
@@ -168,7 +170,9 @@ python -B tests/contracts/test_nats_bundle.py -v
 python -B contracts/verify_observer_bundle.py
 python -B tests/contracts/test_observer_bundle.py -v
 python -B tests/contracts/test_observer_grant_plan.py -v
+python -B contracts/verify_business_values_bundle.py
 python tests/contracts/check.py
+node tests/contracts/wp1_business_values_reader.cjs
 python -B tests/contracts/test_article_reader.py -v
 python -B tests/contracts/test_config_authorization.py -v
 python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt

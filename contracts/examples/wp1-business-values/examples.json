@@ -1,6 +1,6 @@
 {
   "context": {
-    "unitMaxScale": { "EA": 0, "CASE": 0, "KG": 3, "M3": 3, "H": 2 },
+    "unitMaxScale": { "EA": 0, "CASE": 0, "KG": 3, "M3": 3, "H": 2, "SYN_FINE": 6 },
     "operationalCurrencyMinorDigits": { "EUR": 2, "USD": 2, "CHF": 2, "GBP": 2, "CNY": 2 },
     "conformanceCurrencyMinorDigits": { "JPY": 0, "KWD": 3 }
   },
@@ -9,9 +9,10 @@
     { "name": "service hours", "type": "Quantity", "value": { "value": "1.25", "unit": "H" } },
     { "name": "signed stock adjustment", "type": "Quantity", "value": { "value": "-2", "unit": "EA" } },
     { "name": "empty balance", "type": "Quantity", "value": { "value": "0", "unit": "EA" } },
+    { "name": "quantity at both digit ceilings", "type": "Quantity", "value": { "value": "999999999999999999.999999", "unit": "SYN_FINE" } },
     { "name": "zero minor digits", "type": "Money", "conformanceOnly": true, "value": { "amount": "123", "currency": "JPY" } },
     { "name": "three minor digits", "type": "Money", "conformanceOnly": true, "value": { "amount": "1.234", "currency": "KWD" } },
-    { "name": "USD with fixed minor digits", "type": "Money", "value": { "amount": "1.00", "currency": "USD" } },
+    { "name": "USD with fixed minor digits", "type": "Money", "documentCurrency": "USD", "value": { "amount": "1.00", "currency": "USD" } },
     { "name": "CHF with fixed minor digits", "type": "Money", "value": { "amount": "1.00", "currency": "CHF" } },
     { "name": "GBP with fixed minor digits", "type": "Money", "value": { "amount": "1.00", "currency": "GBP" } },
     { "name": "CNY with fixed minor digits", "type": "Money", "value": { "amount": "1.00", "currency": "CNY" } },
@@ -20,6 +21,7 @@
     { "name": "beyond JavaScript safe integer range", "type": "Money", "value": { "amount": "999999999999999999.99", "currency": "EUR" } },
     { "name": "zero price", "type": "UnitPrice", "value": { "amount": "0", "currency": "EUR", "per": { "value": "1", "unit": "EA" } } },
     { "name": "fractional price basis", "type": "UnitPrice", "value": { "amount": "1.234567", "currency": "EUR", "per": { "value": "0.5", "unit": "KG" } } },
+    { "name": "price at both digit ceilings", "type": "UnitPrice", "value": { "amount": "999999999999999999.999999", "currency": "EUR", "per": { "value": "0.000001", "unit": "SYN_FINE" } } },
     { "name": "leap day", "type": "BusinessDate", "value": { "date": "2028-02-29", "timeZone": "UTC" } }
   ],
   "rejections": [
@@ -28,13 +30,19 @@
     { "type": "Quantity", "error": "schema", "value": { "value": "2,375", "unit": "M3" } },
     { "type": "Quantity", "error": "schema", "value": { "value": "-0", "unit": "EA" } },
     { "type": "Quantity", "error": "schema", "value": { "value": "2.370", "unit": "M3" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "01", "unit": "EA" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "+1", "unit": "EA" } },
     { "type": "Quantity", "error": "schema", "value": { "value": "2.375\n", "unit": "M3" } },
     { "type": "Quantity", "error": "schema", "value": { "value": "1000000000000000000", "unit": "EA" } },
     { "type": "Quantity", "error": "schema", "value": { "value": "0.0000001", "unit": "KG" } },
     { "type": "Quantity", "error": "unit-scale", "value": { "value": "1.5", "unit": "EA" } },
     { "type": "Quantity", "error": "unit-scale", "value": { "value": "0.0001", "unit": "M3" } },
     { "type": "Quantity", "error": "unknown-unit", "value": { "value": "1", "unit": "BOX" } },
+    { "type": "Quantity", "error": "nonpositive-quantity", "requirePositive": true, "value": { "value": "0", "unit": "EA" } },
+    { "type": "Quantity", "error": "nonpositive-quantity", "requirePositive": true, "value": { "value": "-2", "unit": "EA" } },
     { "type": "Money", "error": "schema", "value": { "amount": "-0.00", "currency": "EUR" } },
+    { "type": "Money", "error": "schema", "value": { "amount": "1000000000000000000.00", "currency": "EUR" } },
+    { "type": "Money", "error": "schema", "value": { "amount": 1.25, "currency": "EUR" } },
     { "type": "Money", "error": "schema", "value": { "amount": "1.00", "currency": null } },
     { "type": "Money", "error": "currency-scale", "conformanceOnly": true, "value": { "amount": "123.00", "currency": "JPY" } },
     { "type": "Money", "error": "currency-scale", "conformanceOnly": true, "value": { "amount": "1.23", "currency": "KWD" } },
@@ -42,11 +50,13 @@
     { "type": "Money", "error": "unsupported-currency", "value": { "amount": "123", "currency": "JPY" } },
     { "type": "Money", "error": "unsupported-currency", "value": { "amount": "1.234", "currency": "KWD" } },
     { "type": "Money", "error": "unsupported-currency", "value": { "amount": "1.00", "currency": "ZZZ" } },
+    { "type": "Money", "error": "mixed-currency", "documentCurrency": "EUR", "value": { "amount": "1.00", "currency": "USD" } },
     { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR", "per": { "value": "0", "unit": "EA" } } },
     { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR", "per": { "value": "-1", "unit": "EA" } } },
     { "type": "UnitPrice", "error": "unit-scale", "value": { "amount": "1", "currency": "EUR", "per": { "value": "0.5", "unit": "EA" } } },
     { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR" } },
     { "type": "UnitPrice", "error": "schema", "value": { "amount": "1.0000001", "currency": "EUR", "per": { "value": "1", "unit": "EA" } } },
+    { "type": "UnitPrice", "error": "schema", "value": { "amount": "1000000000000000000", "currency": "EUR", "per": { "value": "1", "unit": "EA" } } },
     { "type": "UnitPrice", "error": "unsupported-currency", "value": { "amount": "1", "currency": "KWD", "per": { "value": "1", "unit": "EA" } } },
     { "type": "BusinessDate", "error": "schema", "value": { "date": "2026-02-29", "timeZone": "UTC" } },
     { "type": "BusinessDate", "error": "schema", "value": { "date": "2026-03-01T00:30:00Z", "timeZone": "UTC" } },
@@ -113,6 +123,13 @@
       "posted": { "amount": "-0.02", "currency": "EUR" }
     },
     {
+      "name": "charge at a midpoint",
+      "quantity": { "value": "1", "unit": "EA" },
+      "prices": [{ "amount": "0.025", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
+      "exactRatio": "1/40",
+      "posted": { "amount": "0.02", "currency": "EUR" }
+    },
+    {
       "name": "service hours with no stock conversion",
       "quantity": { "value": "2.5", "unit": "H" },
       "prices": [{ "amount": "120", "currency": "EUR", "per": { "value": "1", "unit": "H" } }],
@@ -146,6 +163,12 @@
       "name": "valid inputs; result exceeds the 18 integer digit ceiling",
       "quantity": { "value": "999999999999999999", "unit": "EA" },
       "prices": [{ "amount": "2", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
+      "error": "posted-overflow"
+    },
+    {
+      "name": "rounding carries into a nineteenth integer digit",
+      "quantity": { "value": "1", "unit": "EA" },
+      "prices": [{ "amount": "999999999999999999.995", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
       "error": "posted-overflow"
     },
     {

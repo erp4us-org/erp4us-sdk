@@ -66,6 +66,7 @@ jobs:
       - run: python -B contracts/verify_observer_bundle.py
       - run: python -B tests/contracts/test_observer_bundle.py -v
       - run: python -B tests/contracts/test_observer_grant_plan.py -v
+      - run: python -B contracts/verify_business_values_bundle.py
       - run: python tests/contracts/check.py
       - run: node tests/contracts/wp1_business_values_reader.cjs
       - run: python -B tests/contracts/test_article_reader.py -v

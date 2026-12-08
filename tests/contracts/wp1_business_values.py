@@ -40,7 +40,9 @@ def check_values(validator):
     operational_currencies = fixtures["context"]["operationalCurrencyMinorDigits"]
     conformance_currencies = fixtures["context"]["conformanceCurrencyMinorDigits"]
 
-    def round_trip(kind, value, *, conformance_only=False):
+    def round_trip(
+        kind, value, *, conformance_only=False, require_positive=False, document_currency=None
+    ):
         validators[kind].validate(value)
         if kind == "Quantity":
             unit = value["unit"]
@@ -48,6 +50,8 @@ def check_values(validator):
                 raise ValueError("unknown-unit")
             if scale(value["value"]) > unit_scales[unit]:
                 raise ValueError("unit-scale")
+            if require_positive and Fraction(value["value"]) <= 0:
+                raise ValueError("nonpositive-quantity")
             return {**value, "value": exact_round_trip(value["value"])}
         if kind == "BusinessDate":
             try:
@@ -59,6 +63,8 @@ def check_values(validator):
         minor_digits = conformance_currencies if conformance_only else operational_currencies
         if currency not in minor_digits:
             raise ValueError("unsupported-currency")
+        if document_currency is not None and currency != document_currency:
+            raise ValueError("mixed-currency")
         restored = {**value, "amount": exact_round_trip(value["amount"])}
         if kind == "UnitPrice":
             restored["per"] = round_trip("Quantity", value["per"])
@@ -66,22 +72,25 @@ def check_values(validator):
             raise ValueError("currency-scale")
         return restored
 
-    def check_round_trip(kind, value, *, conformance_only=False):
+    def check_round_trip(kind, value, **context):
         # Compare stable JSON after typed decode/re-encode, not file whitespace or member order.
         original = json.dumps(value, sort_keys=True, separators=(",", ":"))
-        restored = round_trip(kind, json.loads(original), conformance_only=conformance_only)
+        restored = round_trip(kind, json.loads(original), **context)
         assert json.dumps(restored, sort_keys=True, separators=(",", ":")) == original, value
 
     for example in fixtures["values"]:
         check_round_trip(
             example["type"], example["value"],
             conformance_only=example.get("conformanceOnly", False),
+            document_currency=example.get("documentCurrency"),
         )
     for example in fixtures["rejections"]:
         try:
             round_trip(
                 example["type"], example["value"],
                 conformance_only=example.get("conformanceOnly", False),
+                require_positive=example.get("requirePositive", False),
+                document_currency=example.get("documentCurrency"),
             )
         except ValidationError:
             assert example["error"] == "schema", example
@@ -98,10 +107,13 @@ def check_values(validator):
         ):
             raise ValueError("missing-compatible-pack-rule")
         for quantity in (purchased, rule["from"], rule["to"]):
-            check_round_trip("Quantity", quantity)
-            assert Fraction(quantity["value"]) > 0, quantity
+            round_trip("Quantity", quantity, require_positive=True)
         ratio = Fraction(rule["to"]["value"]) / Fraction(rule["from"]["value"])
-        return Fraction(purchased["value"]) * ratio, rule["to"]["unit"]
+        stock = Fraction(purchased["value"]) * ratio
+        unit = rule["to"]["unit"]
+        if (stock * 10**unit_scales[unit]).denominator != 1:
+            raise ValueError("nonrepresentable-stock")
+        return stock, unit
 
     pack = fixtures["fixedPack"]
     assert pack["issuedRule"]["id"] == pack["currentRule"]["id"]
@@ -115,16 +127,22 @@ def check_values(validator):
         assert fixed_stock(pack["article"], pack["purchased"], pack[rule_key]) == (
             Fraction(expected["value"]), expected["unit"]
         )
-    for article, rule in (
-        (pack["article"], None),
-        ("SYN-OTHER-ARTICLE", pack["issuedRule"]),
+    thirds_rule = {
+        **pack["issuedRule"],
+        "from": {"value": "3", "unit": "CASE"},
+        "to": {"value": "1", "unit": "EA"},
+    }
+    for article, rule, expected_error in (
+        (pack["article"], None, "missing-compatible-pack-rule"),
+        ("SYN-OTHER-ARTICLE", pack["issuedRule"], "missing-compatible-pack-rule"),
+        (pack["article"], thirds_rule, "nonrepresentable-stock"),
     ):
         try:
             fixed_stock(article, pack["purchased"], rule)
         except ValueError as error:
-            assert str(error) == "missing-compatible-pack-rule", error
+            assert str(error) == expected_error, error
         else:
-            raise AssertionError("Fixed pack replay accepted an absent or unrelated rule")
+            raise AssertionError(f"Fixed pack unexpectedly accepted {rule}")
 
     receipts = fixtures["measuredReceipts"]
     for receipt in receipts:
