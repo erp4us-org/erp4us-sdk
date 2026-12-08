@@ -503,6 +503,13 @@ in a local Git repository, and a disposable runner with its own Docker daemon:
 python -B tests/integration/joined_receipt_timing.py /path/to/public/backend
 ```
 
+### Synthetic line delivery assessment interchange
+
+The [assessment fixture rehearsal](docs/compatibility/delivery-assessment-fixture.md)
+regenerates the scoped explanations from the exact Backend #342 evaluator.
+Independent Rust and Python readers check the original promise, physical
+receipt and posting evidence, and explicit unknowns against reviewed test data.
+
 ### Synthetic job forecast interchange
 
 The [forecast fixture check](tests/contracts/job_forecast_fixture.py) projects
