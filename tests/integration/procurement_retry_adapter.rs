@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::purchase_store::{BATCHES, tests::receipt_fixture};
-use mongodb::{Client, bson::Document};
+use mongodb::{
+    Client,
+    bson::{Document, doc},
+};
 use serde_json::json;
 use std::{
     io::Write,
@@ -29,26 +32,64 @@ async fn pinned_supplier_confirmation_retry() {
     let store = Store::new(db.clone());
     let terms = store.open_terms().await.unwrap();
     let (scope, plan, issued) = receipt_fixture();
-    db.collection::<Document>(BATCHES)
-        .insert_one(issued)
-        .await
-        .unwrap();
+    let batches = db.collection::<Document>(BATCHES);
+    let key = doc! { "_id": issued.get_document("_id").unwrap().clone() };
+    batches.insert_one(&issued).await.unwrap();
     let batch = terms.purchases().get(scope, plan).await.unwrap();
-    let source = batch.receipt_source().unwrap();
-    let entry = &source.lines[0];
-    let line = batch
-        .issued_line(entry.purchase_order_id, entry.purchase_line_id)
-        .unwrap()
-        .unwrap();
+    let source = serde_json::to_value(batch.receipt_source().unwrap()).unwrap();
+    let issuance = serde_json::to_value(&issued).unwrap();
+    let saved = &issuance["approvedTerms"];
+    let expected_request = json!({
+        "date": "2027-03-14",
+        "terms_revision": 1,
+        "actor_id": "00000000-0000-0000-0000-000000000005",
+    });
+    let target = |revision, expected_request: Option<&serde_json::Value>| {
+        let entry = source["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["sku"] == "NM-ENDPLATE" && row["revision"] == revision)
+            .expect("exact issued SKU/material revision");
+        let order_id = serde_json::from_value(entry["purchase_order_id"].clone()).unwrap();
+        let line_id = serde_json::from_value(entry["purchase_line_id"].clone()).unwrap();
+        let line = batch.issued_line(order_id, line_id).unwrap().unwrap();
+        let stored_line = |lines: &serde_json::Value| {
+            lines
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["sku"] == "NM-ENDPLATE" && row["revision"] == revision)
+                .unwrap()
+                .clone()
+        };
+        let order = issuance["batch"]["orders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|order| order["order_id"] == entry["purchase_order_id"])
+            .unwrap();
+        let issued_line = stored_line(&order["lines"]);
+        assert_eq!(issued_line["line_id"], entry["purchase_line_id"]);
+        assert_eq!(issued_line.get("requested_delivery"), expected_request);
+        assert_eq!(
+            stored_line(&saved["terms"]["lines"]).get("requested_delivery"),
+            expected_request
+        );
+        json!({
+            "tenant_id": scope.tenant_id,
+            "organization_id": scope.organization_id,
+            "plan_id": plan,
+            "purchase_order_id": order_id,
+            "purchase_line_id": line_id,
+            "supplier_id": line.supplier.id,
+            "supplier_code": line.supplier.code,
+            "confirmed_pieces": line.ordered_pieces,
+        })
+    };
     let seed = json!({
-        "tenant_id": scope.tenant_id,
-        "organization_id": scope.organization_id,
-        "plan_id": plan,
-        "purchase_order_id": line.purchase_order_id,
-        "purchase_line_id": line.purchase_line_id,
-        "supplier_id": line.supplier.id,
-        "supplier_code": line.supplier.code,
-        "confirmed_pieces": line.ordered_pieces,
+        "dated": target("A", Some(&expected_request)),
+        "legacy": target("B", None),
     });
 
     let router = supplier_confirmation_http::routes().with_state(Api {
@@ -84,4 +125,7 @@ async fn pinned_supplier_confirmation_retry() {
     .unwrap();
     server.abort();
     assert!(passed, "standalone retry fixture failed");
+    // The full approved and issued snapshots (including provenance) survive
+    // both lines' confirmation writes and all rejected or replayed commands.
+    assert_eq!(batches.find_one(key).await.unwrap(), Some(issued));
 }

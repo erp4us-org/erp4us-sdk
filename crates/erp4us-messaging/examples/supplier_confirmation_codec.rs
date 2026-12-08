@@ -25,6 +25,14 @@ struct Recorded {
     recorded_at: String,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    revision: i32,
+    requested_delivery_date: (),
+    confirmed_delivery_date: Option<String>,
+}
+
 fn round_trip<T: serde::de::DeserializeOwned + Serialize>() -> serde_json::Result<()> {
     let value: T = serde_json::from_reader(io::stdin().lock())?;
     serde_json::to_writer(io::stdout().lock(), &value)
@@ -34,7 +42,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     match env::args().nth(1).as_deref() {
         Some("request") => round_trip::<Command>()?,
         Some("response") => round_trip::<Recorded>()?,
-        _ => return Err(io::Error::other("expected request or response").into()),
+        Some("state") => round_trip::<State>()?,
+        _ => return Err(io::Error::other("expected request, response or state").into()),
     }
     Ok(())
 }
