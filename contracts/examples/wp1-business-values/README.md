@@ -81,6 +81,35 @@ calculations after a reviewed ADR 0009 amendment and owner/consumer rollout.
   This example illustrates the future rounding point; it adds no tax
   calculation or tax fields to the net-only quote policy.
 
+### Schema and consumer compatibility
+
+The canonical v1 `Quantity` and `UnitPrice` already represent the pack
+operands, price basis and six-place input decimals. `Money` already
+represents the signed, currency-rounded results. Unit increments, matching
+currencies across a document and the rounding policy are contextual
+owner constraints. The exact ratio belongs to calculation evidence, not a
+`Money` value. Neither the canonical schema nor the historical prototype
+needs a change; the new review corpus is outside the pinned v1 bundle.
+
+[Procurement v1 `SupplierQuoteCalculation`](https://github.com/erp4us-org/erp4us/blob/264df5ef48f44c10aaa55ea39cbbca7f7b27d7f4/contracts/openapi/procurement-v1.yaml#L711-L749)
+already carries a reduced exact ratio and `decimal: null` for a nonterminating
+result. Its response fixes `supplier-quote-net-line`, revision `1`, `half-even`
+and scale `2`, and the decoder merged in
+[UI #130](https://github.com/erp4us-org/erp4us-ui/pull/130) checks all four
+([decoder](https://github.com/erp4us-org/erp4us-ui/blob/d5592754fa7807bc4829639e7dd3a1497c01348a/src/supplier-quote-api.ts#L207-L223)).
+It rejects a new revision or mode even when the amount happens to match.
+
+After review, use an explicitly versioned owner path (a separate opt-in
+operation or a new major for an incompatible replacement). Keep v1
+responses on revision 1. Update readers before serving the new policy:
+recognize the reviewed policy/revision/mode/scale combinations explicitly,
+reject unknown combinations and show the owner's stored result. Preview and
+save must bind the policy revision the buyer reviewed; a change before a new
+save requires fresh review. On retry or historical read, preserve the
+original policy, conversion revision, operands and result, including
+half-even `±0.025` → `±0.02`. The fixture cannot establish API, persistence
+or UI compatibility for a future owner implementation.
+
 ## Running the examples
 
 From the SDK root with `tests/contracts/requirements.txt` installed:
@@ -96,10 +125,11 @@ to the bundle verifier to check the owner's local copy against the pinned bytes.
 
 The Python check validates the definitions and examples, decodes decimal
 strings exactly, re-serializes them deterministically and checks rejection
-reasons and synthetic scenario results. The Node reader independently
-round-trips the standalone positive examples, including amounts beyond
-JavaScript's safe integer range, using `BigInt` coefficients. It does not
-reimplement the context or rounding checks.
+reasons and synthetic scenario results, including the separate non-normative
+half-up cases. The Node reader independently round-trips the standalone
+positive examples from the v1 corpus, including amounts beyond JavaScript's
+safe integer range, using `BigInt` coefficients. It does not reimplement the
+context or rounding checks.
 
 Existing EA/EUR contracts remain in their current majors. Replacing a
 legacy scalar requires a reviewed new major; an additive operation can
