@@ -1,7 +1,8 @@
-"""Run the standalone client fixture against the exact reviewed Procurement owner."""
+"""Run independent Procurement HTTP fixtures against their reviewed owner revisions."""
 
 import argparse
 from contextlib import chdir
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,8 @@ from urllib.parse import urlsplit
 
 OWNER_REVISION = "66cff3b72df118dedb616662b14f30a237db1ac6"
 LEGACY_REVISION = "9ffac06ca50790e3a2464873dfccc564ce50099b"
+RELIABILITY_REVISION = "7c48232ff91c481938a4bb060e7405a3a1769ad5"
+RELIABILITY_LOCK_SHA256 = "a4584664dc2c6c56b110f3e5f487c0d551b4bfff94e1f184b9bbedcb2251ba6b"
 SDK = Path(__file__).resolve().parents[2]
 OWNER_TEST = "query::sdk_retry_adapter::pinned_supplier_confirmation_retry"
 
@@ -52,42 +55,61 @@ def instrument_issuance_seed(owner):
     path.write_text(source)
 
 
-def run(backend):
+def attach_http_fixture(owner):
+    query = owner / "services/procurement/src/query.rs"
+    # Use the actual owner's response headers on the fixture router as on serve().
+    start = ".layer(middleware::from_fn("
+    end = "\n            .with_state(Api {"
+    source = query.read_text()
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise RuntimeError("Missing unique Procurement response middleware")
+    layer = start + source.split(start, 1)[1].split(end, 1)[0].rstrip()
+    adapter = Path(__file__).with_name("procurement_retry_adapter.rs").read_text()
+    anchor = "supplier_confirmation_http::routes().with_state("
+    if adapter.count(anchor) != 1:
+        raise RuntimeError("Missing unique fixture router")
+    adapter_path = query.parent / "query/sdk_retry_adapter.rs"
+    adapter_path.write_text(adapter.replace(anchor, f"supplier_confirmation_http::routes(){layer}.with_state("))
+    with query.open("a") as output:
+        output.write('\n#[cfg(test)]\n#[path = "query/sdk_retry_adapter.rs"]\nmod sdk_retry_adapter;\n')
+
+
+def run(backend, delivery_reliability=False):
+    revision = RELIABILITY_REVISION if delivery_reliability else OWNER_REVISION
+    codec = "delivery_reliability_codec" if delivery_reliability else "supplier_confirmation_codec"
+    client = "delivery_reliability_client.py" if delivery_reliability else "supplier_confirmation_client.py"
     with TemporaryDirectory(prefix="erp4us-sdk-procurement-") as directory:
         scratch = Path(directory)
         archive = scratch / "owner.tar"
         owner = scratch / "owner"
         owner.mkdir()
-        subprocess.run(["git", "archive", "--format=tar", "-o", str(archive), OWNER_REVISION],
+        subprocess.run(["git", "archive", "--format=tar", "-o", str(archive), revision],
                        cwd=backend, check=True, timeout=30)
         with tarfile.open(archive) as source:
             source.extractall(owner, filter="data")
         archive.unlink()
         lock = (owner / "Cargo.lock").read_bytes()
+        if delivery_reliability and hashlib.sha256(lock).hexdigest() != RELIABILITY_LOCK_SHA256:
+            raise RuntimeError("Reviewed Procurement v2 owner lock byte drift")
         legacy_schema = scratch / "legacy-procurement-v1.yaml"
-        with legacy_schema.open("wb") as output:
-            subprocess.run(
-                ["git", "show", f"{LEGACY_REVISION}:contracts/openapi/procurement-v1.yaml"],
-                cwd=backend, stdout=output, check=True, timeout=30,
-            )
+        if not delivery_reliability:
+            with legacy_schema.open("wb") as output:
+                subprocess.run(
+                    ["git", "show", f"{LEGACY_REVISION}:contracts/openapi/procurement-v1.yaml"],
+                    cwd=backend, stdout=output, check=True, timeout=30,
+                )
         instrument_issuance_seed(owner)
-
-        query = owner / "services/procurement/src/query.rs"
-        with query.open("a") as source:
-            source.write('\n#[cfg(test)]\n#[path = "query/sdk_retry_adapter.rs"]\nmod sdk_retry_adapter;\n')
-        (query.parent / "query/sdk_retry_adapter.rs").write_bytes(
-            Path(__file__).with_name("procurement_retry_adapter.rs").read_bytes(),
-        )
+        attach_http_fixture(owner)
 
         target = Path(os.environ.get("CARGO_TARGET_DIR", scratch / "target")).resolve()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target),
                    ERP4US_TEST_IDENTITY_DIR=str(scratch / "identity"),
                    SDK_RETRY_PYTHON=sys.executable,
-                   SDK_RETRY_CLIENT=str(SDK / "tests/contracts/supplier_confirmation_client.py"),
+                   SDK_RETRY_CLIENT=str(SDK / "tests/contracts" / client),
                    SDK_RETRY_LEGACY_OPENAPI=str(legacy_schema),
-                   SDK_RETRY_CODEC=str(target / "debug/examples/supplier_confirmation_codec"))
+                   SDK_RETRY_CODEC=str(target / "debug/examples" / codec))
         subprocess.run(["cargo", "build", "--locked", "-p", "erp4us-messaging",
-                        "--example", "supplier_confirmation_codec"], cwd=SDK, env=env, check=True)
+                        "--example", codec], cwd=SDK, env=env, check=True)
         cargo = ["cargo", "test", "--locked", "-p", "procurement", "--bin", "procurement"]
         ignored = subprocess.check_output(
             [*cargo, "--", "--ignored", "--list"], cwd=owner, env=env, text=True,
@@ -114,6 +136,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "backend", type=Path,
-        help=f"Backend Git checkout containing {OWNER_REVISION} and {LEGACY_REVISION}",
+        help="Local Backend Git repo with the exact pins for the selected fixture",
     )
-    run(parser.parse_args().backend.resolve())
+    parser.add_argument("--delivery-reliability", action="store_true",
+                        help=f"Test v2 delivery reliability at {RELIABILITY_REVISION} instead of v1 retry")
+    args = parser.parse_args()
+    run(args.backend.resolve(), args.delivery_reliability)

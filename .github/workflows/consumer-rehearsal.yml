@@ -53,6 +53,11 @@ jobs:
           # #273 is already fetched; #306 supplies the historical confirmation OpenAPI.
           git -C backend-candidate fetch --no-tags --depth=1 origin 9ffac06ca50790e3a2464873dfccc564ce50099b
           python -B tests/integration/procurement_retry.py backend-candidate
+      - name: Verify Procurement v2 delivery reliability with independent readers
+        run: |
+          # Backend #334 is an evidence pin only; keep the adoption baseline unchanged.
+          git -C backend-candidate fetch --no-tags --depth=1 origin 7c48232ff91c481938a4bb060e7405a3a1769ad5
+          python -B tests/integration/procurement_retry.py backend-candidate --delivery-reliability
       - name: Verify independent purchase-line evidence readers
         run: |
           # Backend #268 merge includes both reviewed, opt-in proof reads.
