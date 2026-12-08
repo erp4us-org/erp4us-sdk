@@ -53,11 +53,14 @@ run on PRs, including drafts:
   locked owner tests and real integration fixtures. Preserve the exact Git
   revisions and consumer lockfile checks described in the [rehearsal below](#pinned-downstream-rehearsal-candidate).
 
-Keep all required CI and branch protection in place. For relevant checks the
-PR workflows do not cover, run a focused disposable local proof where feasible.
+Keep all required CI and branch protection in place. Reuse matching hosted
+broker and pinned consumer results when the candidate revision, inputs
+(including consumer pins and lockfiles), tested scope, trust context and
+freshness match the decision. For relevant gaps, run a focused disposable
+local proof where feasible, following the [stage policy](AGENTS.md).
 Record local results and failures, pending CI checks, and any checks neither
 path covered, with reasons, in the PR. Development merge readiness is separate
-from approval to publish or release.
+from explicit approvals for publication, release and public exposure.
 
 ### Verified development image
 
