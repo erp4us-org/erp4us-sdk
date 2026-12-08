@@ -1,4 +1,4 @@
-"""Offline evidence for the proposed WP1 fixtures; no owner/runtime policy."""
+"""Offline evidence for the non-normative WP1 fixtures; no owner/runtime policy."""
 
 import json
 from datetime import date, datetime
@@ -40,9 +40,10 @@ def check_values():
         for name in ("Quantity", "Money", "UnitPrice", "BusinessDate")
     }
     unit_scales = fixtures["context"]["unitMaxScale"]
-    minor_digits = fixtures["context"]["currencyMinorDigits"]
+    operational_currencies = fixtures["context"]["operationalCurrencyMinorDigits"]
+    conformance_currencies = fixtures["context"]["conformanceCurrencyMinorDigits"]
 
-    def round_trip(kind, value):
+    def round_trip(kind, value, *, conformance_only=False):
         validators[kind].validate(value)
         if kind == "Quantity":
             unit = value["unit"]
@@ -58,8 +59,9 @@ def check_values():
                 raise ValueError("unknown-zone") from error
             return {"date": date.fromisoformat(value["date"]).isoformat(), "timeZone": zone.key}
         currency = value["currency"]
+        minor_digits = conformance_currencies if conformance_only else operational_currencies
         if currency not in minor_digits:
-            raise ValueError("unknown-currency")
+            raise ValueError("unsupported-currency")
         restored = {**value, "amount": exact_round_trip(value["amount"])}
         if kind == "UnitPrice":
             restored["per"] = round_trip("Quantity", value["per"])
@@ -67,17 +69,23 @@ def check_values():
             raise ValueError("currency-scale")
         return restored
 
-    def check_round_trip(kind, value):
+    def check_round_trip(kind, value, *, conformance_only=False):
         # Compare stable JSON after typed decode/re-encode, not file whitespace or member order.
         original = json.dumps(value, sort_keys=True, separators=(",", ":"))
-        restored = round_trip(kind, json.loads(original))
+        restored = round_trip(kind, json.loads(original), conformance_only=conformance_only)
         assert json.dumps(restored, sort_keys=True, separators=(",", ":")) == original, value
 
     for example in fixtures["values"]:
-        check_round_trip(example["type"], example["value"])
+        check_round_trip(
+            example["type"], example["value"],
+            conformance_only=example.get("conformanceOnly", False),
+        )
     for example in fixtures["rejections"]:
         try:
-            round_trip(example["type"], example["value"])
+            round_trip(
+                example["type"], example["value"],
+                conformance_only=example.get("conformanceOnly", False),
+            )
         except ValidationError:
             assert example["error"] == "schema", example
         except ValueError as error:
@@ -99,6 +107,7 @@ def check_values():
         return Fraction(purchased["value"]) * ratio, rule["to"]["unit"]
 
     pack = fixtures["fixedPack"]
+    assert pack["issuedRule"]["id"] == pack["currentRule"]["id"]
     assert pack["issuedRule"]["revision"] != pack["currentRule"]["revision"]
     for rule_key, expected_key in (
         ("issuedRule", "expectedHistoricalStock"),
@@ -128,16 +137,18 @@ def check_values():
         assert receipt["ordered"]["unit"] == receipt["observed"]["unit"] == "KG", receipt
         assert receipt["ordered"] != receipt["observed"], receipt
         assert receipt["acceptedStock"]["unit"] == "M3", receipt
-        assert receipt["observation"]["source"], receipt
-        assert datetime.fromisoformat(receipt["observation"]["at"]).tzinfo is not None, receipt
+        observation = receipt["observation"]
+        assert observation["source"] and observation["methodRevision"], receipt
+        assert datetime.fromisoformat(observation["at"]).tzinfo is not None, receipt
+        assert Fraction(observation["rawMassKg"]) == Fraction(receipt["observed"]["value"]), receipt
+        assert scale(observation["rawMassKg"]) > scale(receipt["observed"]["value"]), receipt
     first, second = receipts
     assert first["lot"] != second["lot"]
     assert first["observed"] == second["observed"]
     assert first["acceptedStock"] != second["acceptedStock"]
     assert sum(Fraction("0.1") for _ in range(3)) == Fraction("0.3")
 
-    def trial_posted_amount(exact, currency):
-        digits = minor_digits[currency]
+    def half_even_posted_amount(exact, currency, digits):
         coefficient = round(exact * 10**digits)  # Fraction uses exact half-even.
         amount = decimal_text(coefficient, digits)
         if len(amount.lstrip("-").partition(".")[0]) > 18:
@@ -145,28 +156,36 @@ def check_values():
         return {"amount": amount, "currency": currency}
 
     for example in fixtures["pricing"]:
+        conformance_only = example.get("conformanceOnly", False)
+        minor_digits = conformance_currencies if conformance_only else operational_currencies
         quantity = example["quantity"]
         check_round_trip("Quantity", quantity)
         for price in example["prices"]:
-            check_round_trip("UnitPrice", price)
+            check_round_trip("UnitPrice", price, conformance_only=conformance_only)
             currency = price["currency"]
+            digits = minor_digits[currency]
             try:
                 if quantity["unit"] != price["per"]["unit"]:
                     raise ValueError("incompatible-price-unit")
                 rate = Fraction(price["amount"]) / Fraction(price["per"]["value"])
                 exact = Fraction(quantity["value"]) * rate
-                posted = trial_posted_amount(exact, currency)
+                posted = half_even_posted_amount(exact, currency, digits)
             except ValueError as error:
                 assert str(error) == example.get("error"), (example, error)
                 continue
             assert "error" not in example, example
             assert str(exact) == example["exactRatio"], example
             assert posted == example["posted"], example
-            check_round_trip("Money", posted)
+            check_round_trip("Money", posted, conformance_only=conformance_only)
             if "twoLines" in example:
+                sum_posted = 2 * Fraction(posted["amount"]) * 10**digits
+                assert sum_posted.denominator == 1, example
                 outcomes = {
-                    "roundEachThenSum": trial_posted_amount(2 * Fraction(posted["amount"]), currency),
-                    "sumExactThenRound": trial_posted_amount(2 * exact, currency),
+                    "roundEachThenSum": {
+                        "amount": decimal_text(sum_posted.numerator, digits),
+                        "currency": currency,
+                    },
+                    "sumExactThenRound": half_even_posted_amount(2 * exact, currency, digits),
                 }
                 assert outcomes == example["twoLines"], example
 
