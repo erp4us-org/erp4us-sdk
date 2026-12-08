@@ -444,6 +444,35 @@ daemon, run:
 python -B tests/integration/purchase_line_evidence.py /path/to/public/backend
 ```
 
+### Inventory receipt timing interoperability
+
+The [receipt timing rehearsal](tests/integration/receipt_timing.py) uses the
+[Backend #336 merge](https://github.com/erp4us-org/erp4us/commit/54223a353b719fd0934a66a3c5c0572265c4d7b4)
+as an evidence pin. It verifies the owner OpenAPI, fixture source and original
+`Cargo.lock` bytes, then instruments only test code in a disposable archive.
+The owner's HTTP routes and MongoDB store run against isolated replica sets
+and a loopback Procurement receipt-source fixture using the existing grants.
+Independent Rust and Python readers consume the same unmodified HTTP response
+bodies; Python also validates them against the pinned OpenAPI.
+
+The rehearsal verifies 6 EA accepted Friday and 4 EA accepted Monday,
+ERP posting later than physical acceptance, unchanged posting on normalized retry,
+unknown effective times for legacy and omitted attestations, and invisible
+prepared and uncommitted lots. At 50 lots the list reconciles to the checkpoint;
+at 51 the owner returns the checkpoint with no partial list. A missing record
+returns `503`; wrong tenant or organization returns `403`; a wrong issued line
+returns `404`; an `as_of` query returns `400`. A complete observation describes
+the committed records visible to that read. It does not establish historical
+completeness, and the readers derive neither physical acceptance from posting
+time nor an OTIF assessment.
+
+With the native Rust and Python contract prerequisites, the pinned Backend
+commit in a local Git repository and a disposable Docker daemon, run:
+
+```sh
+python -B tests/integration/receipt_timing.py /path/to/public/backend
+```
+
 ### Synthetic job forecast interchange
 
 The [forecast fixture check](tests/contracts/job_forecast_fixture.py) projects
