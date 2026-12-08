@@ -326,17 +326,18 @@ python -B tests/integration/workspace_model_health.py /path/to/public/backend
 ### Procurement v1 command retry fixture
 
 The same rehearsal workflow independently tests Procurement's
-[`applySupplierConfirmation` HTTP command](https://github.com/erp4us-org/erp4us/blob/9ffac06ca50790e3a2464873dfccc564ce50099b/contracts/openapi/procurement-v1.yaml#L356-L419)
-at Backend `main` merge `9ffac06ca50790e3a2464873dfccc564ce50099b`
-([erp4us#306](https://github.com/erp4us-org/erp4us/pull/306)).
+[`applySupplierConfirmation` HTTP command and state read](https://github.com/erp4us-org/erp4us/blob/66cff3b72df118dedb616662b14f30a237db1ac6/contracts/openapi/procurement-v1.yaml#L356-L419)
+against [Backend #273](https://github.com/erp4us-org/erp4us/pull/273),
+merged at `66cff3b72df118dedb616662b14f30a237db1ac6`.
 The [standalone fixture](tests/contracts/supplier_confirmation_client.py)
-uses the owner OpenAPI bytes from that commit (verified by SHA-256), without
-copying the schema into the SDK. It validates the request and both success
-responses using the operation's schema references. The
+validates the POST request, `201`/`200` results and GET state against the
+SHA-256-verified OpenAPI from both that revision and the original SDK fixture
+pin, `9ffac06ca50790e3a2464873dfccc564ce50099b`
+([Backend #306](https://github.com/erp4us-org/erp4us/pull/306)). The
 [Rust codec](crates/erp4us-messaging/examples/supplier_confirmation_codec.rs)
-and Python produce identical compact request bytes and independently
-round-trip the same owner response bytes. Byte parity is evidence for these
-fixtures; JSON member order is not a requirement for callers.
+preserves the same bytes in UTC−10 and UTC+14 as the Python reader, which
+parses calendar dates without a timezone, including a leap day. Byte parity is
+evidence for these fixtures; JSON member order is not a requirement for callers.
 
 The runner reuses the owner's issued-batch seed, synthetic identity policy,
 HTTP routes and real MongoDB replica-set fixture. A loopback relay observes
@@ -354,6 +355,14 @@ body, including its timestamp and revision. The test also checks:
 - Neither failures nor retries advance the stored revision. After a later
   confirmation, retry still returns the earlier result with its original
   revision and leaves the current confirmation intact.
+- The seed approves and issues two revisions of the same SKU. Only one has
+  the buyer's request, and the complete issued and approved snapshots retain
+  the original date, actor and source terms revision through both lines'
+  confirmation writes. Reusing the same command ID across lines conflicts.
+  The v1 state read returns `requested_delivery_date: null` for both lines,
+  even after confirmation; a reader cannot infer the request or derive a
+  delay from v1. The buyer request and its provenance are checked in storage
+  because this reviewed v1 API does not expose them.
 
 Procurement binds the ID to the verified tenant/organization and plan for
 this operation, and checks actor, target and input on replay. The source does
@@ -368,7 +377,7 @@ Run with the native prerequisites above, on the disposable Docker runner:
 
 ```sh
 # Install tests/contracts/requirements.txt first.
-# Supply a local Backend Git checkout containing the exact merge above.
+# Supply a local Backend Git checkout containing both exact merges above.
 python -B tests/integration/procurement_retry.py /path/to/public/backend
 ```
 
