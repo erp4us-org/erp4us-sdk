@@ -1,0 +1,82 @@
+{
+  "scenario_version": 1,
+  "headers": {
+    "X-Erp4us-Tenant": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+    "X-Erp4us-Organization": "3e793fb5-75a7-45f6-8f66-45a58fcec674"
+  },
+  "sales_order": {
+    "id": "2bb2d64f-6558-5ff0-89e7-0f3897ef3ffb",
+    "status": "confirmed",
+    "revision": 2,
+    "created_at": "2027-03-01T09:00:00Z",
+    "confirmed_at": "2027-03-01T09:10:00Z",
+    "confirmation_event_id": "171bcb0d-be28-4efb-890d-1192b9d1e338",
+    "customer": {
+      "id": "19e0bd79-c8f4-4c0a-942b-5952af6aac3d",
+      "revision": 1,
+      "code": "CUS-ATLAS",
+      "name": "Atlas Handling Technologies GmbH",
+      "profile": {
+        "contact": "Henri Albrecht",
+        "address": {"street": "Fictional Site 1", "postal_code": "45100", "city": "Beispielhafen", "country": "DE"},
+        "delivery_address": {"street": "Fictional Receiving Dock 1", "postal_code": "45100", "city": "Beispielhafen", "country": "DE"},
+        "payment_days": 30,
+        "currency": "EUR",
+        "language": "de"
+      }
+    },
+    "line": {
+      "id": "5b83b773-f8b2-42e0-b995-64d565c0ae2d",
+      "sku": "NM-1000",
+      "product_revision": "A",
+      "name": "NovaMotion Linear Module 1000",
+      "unit": "EA",
+      "pieces": "10",
+      "unit_price": "2490.00"
+    },
+    "currency": "EUR",
+    "total": "24900.00"
+  },
+  "expected_supply": {
+    "plan_id": "bcccc5c5-f640-4142-a722-f730f1fdc9b0",
+    "batch_id": "dad1861c-b473-4a05-aa68-0cca94929fb2",
+    "sku": "NM-ENDPLATE",
+    "issued_at": "2027-03-02T09:00:00Z",
+    "observed_at": "2027-03-03T09:00:00Z",
+    "balance_status": "unavailable",
+    "outstanding_pieces": null,
+    "lines": [
+      {
+        "purchase_order_id": "c0f1f746-b26a-4f4b-9cc1-10b470780954",
+        "purchase_line_id": "1906fc5c-1d7b-4b6a-9c60-fa56ecc40316",
+        "sku": "NM-ENDPLATE",
+        "revision": null,
+        "unit": "EA",
+        "ordered_pieces": "12",
+        "delivery": {
+          "status": "confirmed",
+          "confirmed_delivery_date": "2027-03-17",
+          "confirmation_revision": 1,
+          "recorded_at": "2027-03-02T10:00:00Z"
+        }
+      }
+    ]
+  },
+  "run_release": {
+    "state": "released",
+    "run_id": "58de14b8-1192-4c7d-abc9-90a930ef0efe",
+    "order_id": "2bb2d64f-6558-5ff0-89e7-0f3897ef3ffb",
+    "line_id": "5b83b773-f8b2-42e0-b995-64d565c0ae2d",
+    "plan_id": "bcccc5c5-f640-4142-a722-f730f1fdc9b0",
+    "sku": "NM-1100",
+    "revision": "A",
+    "output_pieces": "10",
+    "unit": "EA",
+    "inputs": [
+      {"sku": "NM-ENDPLATE", "revision": null, "pieces": "20"},
+      {"sku": "NM-PROFILE", "revision": null, "pieces": "20"},
+      {"sku": "NM-SCREW", "revision": null, "pieces": "120"}
+    ],
+    "released_at": "2027-03-18T09:10:00Z"
+  }
+}
