@@ -91,3 +91,33 @@ jobs:
           persist-credentials: false
       - name: Verify Registry model capability status without model requests
         run: python -B tests/integration/workspace_model_health.py backend-model-health
+  joined-receipt-timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: sdk-joined-timing
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          # Backend #338 is an evidence pin only.
+          ref: 6b364046920b13f52d7942573598829b6bd9b4dc
+          path: backend-joined-timing
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tests/contracts/requirements.txt
+      - name: Verify joined Procurement receipt timing with the Inventory owner
+        run: |
+          git -C backend-joined-timing fetch --no-tags --depth=1 origin 7c48232ff91c481938a4bb060e7405a3a1769ad5
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/joined-timing-target"
+          python -B tests/integration/joined_receipt_timing.py backend-joined-timing

@@ -473,6 +473,36 @@ commit in a local Git repository and a disposable Docker daemon, run:
 python -B tests/integration/receipt_timing.py /path/to/public/backend
 ```
 
+### Joined Procurement v2.2 receipt timing interoperability
+
+The [joined rehearsal](tests/integration/joined_receipt_timing.py) starts both
+live owners, scoped MongoDB databases and JetStream using the locked
+[Backend #338 merge](https://github.com/erp4us-org/erp4us/commit/6b364046920b13f52d7942573598829b6bd9b4dc).
+It reuses the owner's synthetic NovaMotion fixture and grants. Python validates
+the raw HTTP bodies against the SHA-256-verified Procurement v2.2, Procurement
+v1 and Inventory OpenAPI documents. The Rust codecs decode those same bytes.
+The historic Backend #334 v2.1 OpenAPI and reads before and after posting
+verify that the commitment response retains its original shape.
+
+The original Friday promise remains distinct from the latest Monday promise.
+The first ERP posting is for four pieces physically accepted Monday; the
+second is for six accepted Friday. Both are posted after Monday. Prepared lots
+remain invisible, and a legacy lot exposes its ERP posting with null physical
+acceptance. The disposable fixture expands the spindle order to check 50/51
+genuine postings and simulates an invalid Inventory line head. Procurement
+keeps commitments and returns null timing when Inventory evidence is denied,
+invalid or over the limit. The historical assessment stays `unknown` even
+when the observed posting snapshot is complete. These are evidence pins for
+the opt-in route; there is no production cutoff or rollout decision.
+
+With the native Rust and Python contract prerequisites, both Backend commits
+in a local Git repository, and a disposable runner with its own Docker daemon:
+
+```sh
+# Keep the assigned disposable COMPOSE_PROJECT_NAME set.
+python -B tests/integration/joined_receipt_timing.py /path/to/public/backend
+```
+
 ### Synthetic job forecast interchange
 
 The [forecast fixture check](tests/contracts/job_forecast_fixture.py) projects
