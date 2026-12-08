@@ -35,8 +35,8 @@ the tree shows `"6"` trays and the materials show `"24"` clips. Kit/B directly
 uses four clips per kit and shows `"12"`. Keep Kit/A's exact readback after
 creating B; authoring appends definitions. The same key yields `409`, including
 on a duplicate create. After an uncertain response (including a create `503`),
-read the exact pin in the same scope and compare the saved definition before
-reporting a write outcome.
+read the exact pin in the same scope and compare the saved definition. If the
+read cannot confirm the intended definition, keep the write outcome unconfirmed.
 
 Unknown Articles or pins and invalid structures (including duplicate direct
 SKUs or a repeated SKU along a path) are authoring errors. A preview for an
@@ -50,9 +50,23 @@ posting and Sales pricing require separate owner evidence.
 
 ## Evidence boundary
 
-These are synthetic payloads for existing HTTP operations, with no change to
-runtime dependencies or compatibility promises. The
-[green Backend Compose job](https://github.com/erp4us-org/erp4us/actions/runs/48025301029/job/147338796797)
+The test-only Rust codec preserves the fixture's JSON values, including omitted
+versus explicit null authoring pins and required nullable readback fields. It
+rejects fabricated stock evidence in this exact fixture shape. Python validates
+the same exchanges against the SHA-256-verified OpenAPI and referenced Article
+schema and checks exact selectors, Article identities and quantity bounds. A
+syntactically valid unknown pin stays verbatim for the owner to resolve.
+
+Run from the SDK root with the pinned Rust toolchain, the Python contract
+requirements installed, and a local Backend Git repository containing the
+exact merge and contract blobs. The two commands make no live owner calls.
+
+```sh
+cargo test --locked -p erp4us-messaging --test manufacturing_bom_revision
+python -B tests/contracts/test_manufacturing_bom_revision.py --owner-root /path/to/public/backend -v
+```
+
+The [green Backend Compose job](https://github.com/erp4us-org/erp4us/actions/runs/48025301029/job/147338796797)
 ran the owner test on `c5dd04e0527781febb5fa175ecaa7e0771dc9110`, whose Git tree
 equals the pinned merge. It exercised authoring without a Manufacturing seed
 in a second company, scope and grant denials, invalid references, cycles,
