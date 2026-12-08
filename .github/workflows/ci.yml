@@ -67,6 +67,7 @@ jobs:
       - run: python -B tests/contracts/test_observer_bundle.py -v
       - run: python -B tests/contracts/test_observer_grant_plan.py -v
       - run: python tests/contracts/check.py
+      - run: node tests/contracts/wp1_business_values_reader.cjs
       - run: python -B tests/contracts/test_article_reader.py -v
       - run: python -B tests/contracts/test_config_authorization.py -v
       - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
