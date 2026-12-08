@@ -1,6 +1,6 @@
-# WP1 business value prototypes — non-normative
+# WP1 business values v1: conformance and owner adoption
 
-These JSON Schema definitions are non-normative review fixtures aligned with
+The SDK vocabulary implements
 [accepted Backend ADR 0009](https://github.com/erp4us-org/erp4us/blob/d3ae33ff12f96b22bfe00320ee537cfd510a23a6/docs/adr/0009-business-value-vocabulary.md)
 ([WP1 decision](https://github.com/erp4us-org/erp4us/issues/354),
 [erp4us#345](https://github.com/erp4us-org/erp4us/issues/345)). They build on
@@ -9,12 +9,29 @@ SDK [#100](https://github.com/erp4us-org/erp4us-sdk/pull/100)'s
 and the practitioner questions in [erp4us#42](https://github.com/erp4us-org/erp4us/issues/42)
 and [erp4us#56](https://github.com/erp4us-org/erp4us/issues/56).
 
-The shapes in [`values.schema.json`](values.schema.json) are standalone
-Draft 2020-12 definitions (`#/$defs/Quantity`, `Money`, `UnitPrice`, and
-`BusinessDate`). Validate against a specific definition, with `date` format
-assertion enabled. Fields are required and non-null; extra properties are
-rejected in this prototype to make typos visible. There is no public schema ID,
-bundle entry, protocol/payload version or runtime reader using these shapes.
+## Stable local references
+
+Vendor [`contracts/schemas/business-values-v1.json`](../../schemas/business-values-v1.json)
+byte-for-byte from a reviewed immutable SDK Git revision. The
+[bundle manifest](../../business-values-bundle-v1.json) records the schema
+and corpus digests and vocabulary version `1.0.0`, independent of any owner
+payload, NATS protocol or crate version. Resolve references from the including
+document inside the owner's bundle, with remote retrieval disabled. For
+example, from an OpenAPI 3.1 file in `contracts/openapi/`:
+
+```yaml
+$ref: '../schemas/business-values-v1.json#/$defs/Quantity'
+```
+
+In an owner JSON Schema in `contracts/schemas/`, use
+`business-values-v1.json#/$defs/Quantity`. The four public fragments are
+`#/$defs/Quantity`, `#/$defs/Money`, `#/$defs/UnitPrice`, and
+`#/$defs/BusinessDate`. Reference a fragment rather than the file root.
+Each value's fields are required and non-null; extra fields are rejected.
+Enable `date` format assertion. Use an owner wrapper for policy constraints
+and for additional fields such as `recordedAt`. The historical
+[`values.schema.json`](values.schema.json) is the non-normative prototype
+from [SDK #108](https://github.com/erp4us-org/erp4us-sdk/pull/108).
 
 ## Examples and ADR choices
 
@@ -30,7 +47,7 @@ separate test context; both currencies are rejected in the operating context.
 | Quantity | Canonical base-10 `value` has at most 18 integer and six fractional digits. Reject numeric JSON, exponents, locale separators, insignificant trailing zeros and negative zero. Orders, receipts and price bases are positive; an empty balance can be zero and signed deltas need an explicit owner contract. | Resolve configurable units in verified owner scope. The sample limits (`EA`/`CASE`: 0, `KG`/`M3`: 3, service `H`: 2) illustrate contextual limits. One global scale would admit fractional pieces or lose measurement precision. |
 | Fixed pack | Master Data owns the revisioned Article stock unit and allowed trade units, which default to the stock unit. An issued line snapshots the rule ID, revision and directional operands: `2 CASE × 12 EA/CASE = 24 EA`. A later rule yields `20 EA` on a new line; replay uses the issued snapshot. | Owners decide contextual scales. Missing, incompatible or nonrepresentable conversions block posting. Quantization would first require a rule for recording the applied policy and residual. |
 | Measured receipt | Inventory freezes ordered `825 KG`, observed `820.5 KG` and accepted `1.375 M3` on one lot or `1.26 M3` on another. Raw mass `820.500`, source, time, method revision and moisture context are separate evidence; the receipt does not change commercial terms. | Minimum provenance depends on the measurement method. Equal observed masses do not imply equal accepted volumes; a global factor would lose lot-specific evidence. |
-| Money and UnitPrice | The initial operating set is EUR, USD, CHF, GBP and CNY (two minor digits each). `123` JPY and `1.234` KWD test zero and three digits only. Money keeps exactly the currency's minor digits. UnitPrice allows up to six fractional digits and any representable positive basis in a compatible unit, including `0.5 KG`; the quote example compares 1, 100 and 1000 EA. Both monetary types allow at most 18 integer digits. Documents use one currency; mixed currencies are rejected. | Owners can impose tighter bounds and operation-specific sign and unit constraints. The prototype uses canonical decimal spelling for prices; it does not prescribe quoted display precision. An implicit per-one basis or minor-unit-only price would lose supplier terms. FX is outside scope. |
+| Money and UnitPrice | The initial operating set is EUR, USD, CHF, GBP and CNY (two minor digits each). `123` JPY and `1.234` KWD test zero and three digits only. Money keeps exactly the currency's minor digits. UnitPrice uses canonical decimal spelling with up to six fractional digits and any representable positive basis in a compatible unit, including `0.5 KG`; the quote example compares 1, 100 and 1000 EA. Both monetary types allow at most 18 integer digits. Documents use one currency; mixed currencies are rejected contextually. | Owners can impose tighter bounds and operation-specific sign and unit constraints. Price spelling does not prescribe quoted display precision. An implicit per-one basis or minor-unit-only price would lose supplier terms. FX is outside scope. |
 | Rounding and bounds | Convert to the price unit using frozen terms, compute the line exactly (`exactRatio` is a test oracle), and round once at currency scale. The default half-even policy rounds `-0.025` to `-0.02` EUR. Sum posted amounts without a second rounding: two exact `0.0135` EUR lines post `0.02` versus `0.03` if rounded at document level. Checked arithmetic rejects a Money result beyond 18 integer digits even when the inputs fit. | Owners freeze the operands, applied policy/version and result, and decide which other rounding modes to expose. Document-level rounding would need a rule for allocating the difference across lines. |
 | BusinessDate | The owner defaults the date from the posting instant in its applicable IANA business zone and freezes the pair alongside separate UTC `recordedAt`. The sample instant is February 28 in New York and March 1 in Berlin. Physical acceptance and requested delivery date remain separate. The runner resolves zones after schema validation. | Owners decide zone configuration, eligible roles and open-period policy. Backdating requires explicit policy, authorization and a known open period; unknown permission or period status denies it. Legacy unknowns remain unknown. |
 | Tax extension | Future owner documents can retain an opaque tax category reference and optional rate and amount. Where offered, undetermined tax/gross totals are explicitly null; determined zero is Money. Freeze determined results with their inputs at issue. | Required tax evidence is an owner choice. A category or rate alone does not determine tax, and these primitive fixtures add no tax fields or tax engine. |
@@ -40,9 +57,13 @@ separate test context; both currencies are rejected in the operating context.
 From the SDK root with `tests/contracts/requirements.txt` installed:
 
 ```sh
+python -B contracts/verify_business_values_bundle.py
 python -B tests/contracts/check.py
 node tests/contracts/wp1_business_values_reader.cjs
 ```
+
+From the pinned SDK checkout, pass `--vendored-schema /path/to/owner/contracts/schemas/business-values-v1.json`
+to the bundle verifier to check the owner's local copy against the pinned bytes.
 
 The Python check validates the definitions and examples, decodes decimal
 strings exactly, re-serializes them deterministically and checks rejection
@@ -51,8 +72,13 @@ round-trips the standalone positive examples, including amounts beyond
 JavaScript's safe integer range, using `BigInt` coefficients. It does not
 reimplement the context or rounding checks.
 
-Existing EA/EUR contracts remain in their current majors. Canonical
-versioned schemas with local references and conformance tests are a separate
-SDK change; owner adoption requires its own compatibility and migration
-plan. The proposed first adoption in ADR 0009 pairs a scoped Master Data
-pack rule with a non-binding Procurement draft.
+Existing EA/EUR contracts remain in their current majors. Replacing a
+legacy scalar requires a reviewed new major; an additive operation can
+adopt the values separately. Move readers before writers, retain old
+documents and event bytes, and project back only when unit, precision and
+meaning fit. Roll back to a compatible path without discarding new evidence.
+The proposed first adoption in ADR 0009 pairs a scoped Master Data pack rule
+with a non-binding Procurement draft. The owner must prove scoped access,
+the outcome when the rule is missing, and that an authorized retry reuses
+the saved calculation after a rule change. The corpus is synthetic and
+does not establish live authorization, persistence or replay.

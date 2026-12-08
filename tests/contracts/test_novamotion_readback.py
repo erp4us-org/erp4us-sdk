@@ -1,7 +1,6 @@
 """Verify offline NovaMotion readbacks against the exact owner GET responses."""
 
 import argparse
-from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -69,9 +68,17 @@ class NovaMotionReadbackTest(unittest.TestCase):
             with self.subTest(read=member):
                 self.response_validator(member).validate(self.fixture[member])
 
-        invalid_order = deepcopy(self.fixture["sales_order"])
-        invalid_order["line"]["pieces"] = 10
-        self.assertFalse(self.response_validator("sales_order").is_valid(invalid_order))
+        order = self.fixture["sales_order"]
+        sales = self.response_validator("sales_order")
+        for replacement in (
+            {"pieces": 10},
+            {"pieces": {"value": "10", "unit": "EA"}},
+            {"unit_price": {"amount": "2490", "currency": "EUR",
+                            "per": {"value": "1", "unit": "EA"}}},
+        ):
+            with self.subTest(replacement=replacement):
+                line = {**order["line"], **replacement}
+                self.assertFalse(sales.is_valid({**order, "line": line}))
         supply = self.fixture["expected_supply"]
         self.assertFalse(self.response_validator("expected_supply").is_valid(dict(supply, outstanding_pieces="0")))
 

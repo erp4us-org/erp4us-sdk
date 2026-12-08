@@ -18,10 +18,16 @@ registry = Registry().with_resources(
 )
 
 
-def validator(name):
+def validator(reference):
+    # Resolve from a sibling directory as an owner contract would in its vendored bundle.
+    consumer = (root / "openapi/contract-probe.json").as_uri()
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": f"../schemas/{reference}",
+    }
     return Draft202012Validator(
-        {"$ref": (root / "schemas" / name).as_uri()},
-        registry=registry,
+        {"$ref": consumer},
+        registry=registry.with_resource(consumer, Resource.from_contents(schema)),
         format_checker=FormatChecker(),
     )
 
@@ -93,4 +99,4 @@ for case in compatibility["cases"]:
         check_version_metadata(subject, candidate_headers, candidate, case["name"])
 
 print("SDK envelope and Article compatibility fixture checks passed")
-check_values()
+check_values(validator)
