@@ -1,0 +1,142 @@
+{
+  "context": {
+    "unitMaxScale": { "EA": 0, "CASE": 0, "KG": 3, "M3": 3, "H": 2 },
+    "currencyMinorDigits": { "JPY": 0, "EUR": 2, "KWD": 3 }
+  },
+  "values": [
+    { "name": "measured volume", "type": "Quantity", "value": { "value": "2.375", "unit": "M3" } },
+    { "name": "service hours", "type": "Quantity", "value": { "value": "1.25", "unit": "H" } },
+    { "name": "signed stock adjustment", "type": "Quantity", "value": { "value": "-2", "unit": "EA" } },
+    { "name": "empty balance", "type": "Quantity", "value": { "value": "0", "unit": "EA" } },
+    { "name": "zero minor digits", "type": "Money", "value": { "amount": "123", "currency": "JPY" } },
+    { "name": "three minor digits", "type": "Money", "value": { "amount": "1.230", "currency": "KWD" } },
+    { "name": "credit below one whole currency unit", "type": "Money", "value": { "amount": "-0.02", "currency": "EUR" } },
+    { "name": "determined zero", "type": "Money", "value": { "amount": "0.00", "currency": "EUR" } },
+    { "name": "beyond JavaScript safe integer range", "type": "Money", "value": { "amount": "999999999999999999.99", "currency": "EUR" } },
+    { "name": "zero price", "type": "UnitPrice", "value": { "amount": "0", "currency": "EUR", "per": { "value": "1", "unit": "EA" } } },
+    { "name": "fractional price basis", "type": "UnitPrice", "value": { "amount": "1.234567", "currency": "KWD", "per": { "value": "0.5", "unit": "KG" } } },
+    { "name": "leap day", "type": "BusinessDate", "value": { "date": "2028-02-29", "timeZone": "UTC" } }
+  ],
+  "rejections": [
+    { "type": "Quantity", "error": "schema", "value": { "value": 2.375, "unit": "M3" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "1e3", "unit": "EA" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "2,375", "unit": "M3" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "-0", "unit": "EA" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "2.370", "unit": "M3" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "2.375\n", "unit": "M3" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "1000000000000000000", "unit": "EA" } },
+    { "type": "Quantity", "error": "schema", "value": { "value": "0.0000001", "unit": "KG" } },
+    { "type": "Quantity", "error": "unit-scale", "value": { "value": "1.5", "unit": "EA" } },
+    { "type": "Quantity", "error": "unit-scale", "value": { "value": "0.0001", "unit": "M3" } },
+    { "type": "Quantity", "error": "unknown-unit", "value": { "value": "1", "unit": "BOX" } },
+    { "type": "Money", "error": "schema", "value": { "amount": "-0.00", "currency": "EUR" } },
+    { "type": "Money", "error": "schema", "value": { "amount": "1.00", "currency": null } },
+    { "type": "Money", "error": "currency-scale", "value": { "amount": "123.00", "currency": "JPY" } },
+    { "type": "Money", "error": "currency-scale", "value": { "amount": "1.23", "currency": "KWD" } },
+    { "type": "Money", "error": "unknown-currency", "value": { "amount": "1.00", "currency": "ZZZ" } },
+    { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR", "per": { "value": "0", "unit": "EA" } } },
+    { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR", "per": { "value": "-1", "unit": "EA" } } },
+    { "type": "UnitPrice", "error": "unit-scale", "value": { "amount": "1", "currency": "EUR", "per": { "value": "0.5", "unit": "EA" } } },
+    { "type": "UnitPrice", "error": "schema", "value": { "amount": "1", "currency": "EUR" } },
+    { "type": "BusinessDate", "error": "schema", "value": { "date": "2026-02-29", "timeZone": "UTC" } },
+    { "type": "BusinessDate", "error": "schema", "value": { "date": "2026-03-01T00:30:00Z", "timeZone": "UTC" } },
+    { "type": "BusinessDate", "error": "schema", "value": { "date": "2026-03-01", "timeZone": "+01:00" } },
+    { "type": "BusinessDate", "error": "unknown-zone", "value": { "date": "2026-03-01", "timeZone": "Example/Missing" } }
+  ],
+  "fixedPack": {
+    "article": "SYN-FASTENER",
+    "purchased": { "value": "2", "unit": "CASE" },
+    "issuedRule": {
+      "article": "SYN-FASTENER",
+      "revision": "pack-1",
+      "from": { "value": "1", "unit": "CASE" },
+      "to": { "value": "12", "unit": "EA" }
+    },
+    "currentRule": {
+      "article": "SYN-FASTENER",
+      "revision": "pack-2",
+      "from": { "value": "1", "unit": "CASE" },
+      "to": { "value": "10", "unit": "EA" }
+    },
+    "expectedHistoricalStock": { "value": "24", "unit": "EA" },
+    "expectedNewStock": { "value": "20", "unit": "EA" }
+  },
+  "measuredReceipts": [
+    {
+      "lot": "SYN-TIMBER-A",
+      "ordered": { "value": "825", "unit": "KG" },
+      "observed": { "value": "820.5", "unit": "KG" },
+      "acceptedStock": { "value": "1.375", "unit": "M3" },
+      "observation": { "source": "synthetic receiving worksheet A", "at": "2026-03-01T08:30:00Z", "moisturePercent": "18" }
+    },
+    {
+      "lot": "SYN-TIMBER-B",
+      "ordered": { "value": "825", "unit": "KG" },
+      "observed": { "value": "820.5", "unit": "KG" },
+      "acceptedStock": { "value": "1.26", "unit": "M3" },
+      "observation": { "source": "synthetic receiving worksheet B", "at": "2026-03-02T08:30:00Z", "moisturePercent": "24" }
+    }
+  ],
+  "pricing": [
+    {
+      "name": "same supplier quote per 1, 100 and 1000",
+      "quantity": { "value": "3", "unit": "EA" },
+      "prices": [
+        { "amount": "0.0045", "currency": "EUR", "per": { "value": "1", "unit": "EA" } },
+        { "amount": "0.45", "currency": "EUR", "per": { "value": "100", "unit": "EA" } },
+        { "amount": "4.5", "currency": "EUR", "per": { "value": "1000", "unit": "EA" } }
+      ],
+      "exactRatio": "27/2000",
+      "posted": { "amount": "0.01", "currency": "EUR" },
+      "twoLines": {
+        "roundEachThenSum": { "amount": "0.02", "currency": "EUR" },
+        "sumExactThenRound": { "amount": "0.03", "currency": "EUR" }
+      }
+    },
+    {
+      "name": "signed credit at a midpoint",
+      "quantity": { "value": "-1", "unit": "EA" },
+      "prices": [{ "amount": "0.025", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
+      "exactRatio": "-1/40",
+      "posted": { "amount": "-0.02", "currency": "EUR" }
+    },
+    {
+      "name": "service hours with no stock conversion",
+      "quantity": { "value": "2.5", "unit": "H" },
+      "prices": [{ "amount": "120", "currency": "EUR", "per": { "value": "1", "unit": "H" } }],
+      "exactRatio": "300",
+      "posted": { "amount": "300.00", "currency": "EUR" }
+    },
+    {
+      "name": "small credit rounds to unsigned zero",
+      "quantity": { "value": "-1", "unit": "EA" },
+      "prices": [{ "amount": "0.5", "currency": "JPY", "per": { "value": "1", "unit": "EA" } }],
+      "exactRatio": "-1/2",
+      "posted": { "amount": "0", "currency": "JPY" }
+    },
+    {
+      "name": "non-terminating division",
+      "quantity": { "value": "1", "unit": "EA" },
+      "prices": [{ "amount": "1", "currency": "KWD", "per": { "value": "3", "unit": "EA" } }],
+      "exactRatio": "1/3",
+      "posted": { "amount": "0.333", "currency": "KWD" }
+    },
+    {
+      "name": "valid inputs; result exceeds the trial amount width",
+      "quantity": { "value": "999999999999999999", "unit": "EA" },
+      "prices": [{ "amount": "2", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
+      "error": "posted-overflow"
+    },
+    {
+      "name": "price unit needs owner conversion evidence",
+      "quantity": { "value": "3", "unit": "CASE" },
+      "prices": [{ "amount": "1", "currency": "EUR", "per": { "value": "1", "unit": "EA" } }],
+      "error": "incompatible-price-unit"
+    }
+  ],
+  "businessDate": {
+    "recordedAt": "2026-03-01T00:30:00Z",
+    "historical": { "date": "2026-02-28", "timeZone": "America/New_York" },
+    "newDefault": { "date": "2026-03-01", "timeZone": "Europe/Berlin" }
+  }
+}

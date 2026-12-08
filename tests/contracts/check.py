@@ -5,6 +5,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
+from wp1_business_values import check_values
 
 root = Path(__file__).resolve().parents[2] / "contracts"
 schemas = {}
@@ -92,3 +93,4 @@ for case in compatibility["cases"]:
         check_version_metadata(subject, candidate_headers, candidate, case["name"])
 
 print("SDK envelope and Article compatibility fixture checks passed")
+check_values()
