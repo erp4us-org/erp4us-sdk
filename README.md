@@ -513,6 +513,13 @@ and absence of totals when evidence is incomplete. See the
 [test-only format and compatibility handoff](docs/compatibility/job-forecast-fixture.md)
 for the pinned source, local command and owner decisions still open.
 
+### Synthetic shared-capacity explanation interchange
+
+The [capacity fixture rehearsal](docs/compatibility/shared-capacity-fixture.md)
+regenerates UI #108's test projection from the exact Backend #332 evaluator.
+Independent Rust and Python readers check the same bytes and reject malformed
+or inconsistent evidence. This proof covers the pinned fixture only.
+
 ### Supplier-price preview compatibility fixture
 
 The [shared HTTP fixture](contracts/examples/supplier-price-preview.json) models
