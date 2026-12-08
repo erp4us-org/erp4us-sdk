@@ -1,0 +1,769 @@
+{
+  "fixture_version": 1,
+  "backend_revision": "a186462c22efda771afada6111d5eadf9ca1d950",
+  "cases": {
+    "full": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": "2026-03-24",
+      "promise_window": "deadline_passed",
+      "posting_fulfillment": "full",
+      "posted": {
+        "numerator_ea": 10,
+        "denominator_ea": 10
+      },
+      "on_time": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "late": 4,
+      "timing": "complete",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 2,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "4",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-23T09:00:00Z",
+            "effective_time_source": "receiver_attested"
+          },
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000066",
+            "sequence": 2,
+            "pieces": "6",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T22:59:59.999Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "exclusive_boundary": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": "2026-03-24",
+      "promise_window": "deadline_passed",
+      "posting_fulfillment": "full",
+      "posted": {
+        "numerator_ea": 10,
+        "denominator_ea": 10
+      },
+      "on_time": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "late": 4,
+      "timing": "complete",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 2,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "4",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T23:00:00Z",
+            "effective_time_source": "receiver_attested"
+          },
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000066",
+            "sequence": 2,
+            "pieces": "6",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T22:59:59.999Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "partial_not_due": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-20T22:50:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-20T22:50:00Z",
+      "observation_date": "2026-03-20",
+      "promise_window": "not_yet_due",
+      "posting_fulfillment": "partial",
+      "posted": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "on_time": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "late": 0,
+      "timing": "complete",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-20T22:50:00Z",
+        "through_sequence": 1,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "6",
+            "posted_at": "2026-03-20T22:50:00Z",
+            "effective_accepted_at": "2026-03-20T20:00:00Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "partial_at_deadline": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-20T23:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-20T23:00:00Z",
+      "observation_date": "2026-03-21",
+      "promise_window": "deadline_passed",
+      "posting_fulfillment": "partial",
+      "posted": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "on_time": {
+        "numerator_ea": 6,
+        "denominator_ea": 10
+      },
+      "late": 0,
+      "timing": "complete",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-20T23:00:00Z",
+        "through_sequence": 1,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "6",
+            "posted_at": "2026-03-20T22:50:00Z",
+            "effective_accepted_at": "2026-03-20T20:00:00Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "past_cutoff": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-20T23:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": null,
+      "observed_at": null,
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "unknown",
+      "posted": null,
+      "on_time": null,
+      "late": null,
+      "timing": "incompatible_snapshot_or_cutoff",
+      "receipt": null,
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "legacy_lot": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": "2026-03-24",
+      "promise_window": "deadline_passed",
+      "posting_fulfillment": "full",
+      "posted": {
+        "numerator_ea": 10,
+        "denominator_ea": 10
+      },
+      "on_time": null,
+      "late": null,
+      "timing": "incomplete",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 2,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "6",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T22:59:59.999Z",
+            "effective_time_source": "receiver_attested"
+          },
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000066",
+            "sequence": 2,
+            "pieces": "4",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": null,
+            "effective_time_source": "unknown"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "empty": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": "2026-03-20T23:00:00+00:00",
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": "2026-03-24",
+      "promise_window": "deadline_passed",
+      "posting_fulfillment": "no_postings",
+      "posted": {
+        "numerator_ea": 0,
+        "denominator_ea": 10
+      },
+      "on_time": null,
+      "late": null,
+      "timing": "no_receipts",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 0,
+        "lots": []
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "denied": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+      },
+      "commitments": null,
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": null,
+      "observed_at": null,
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "unknown",
+      "posted": null,
+      "on_time": null,
+      "late": null,
+      "timing": "denied",
+      "receipt": null,
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "joined_null": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2026-03-20",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": null,
+      "zone": "Europe/Berlin",
+      "deadline": null,
+      "observed_at": null,
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "unknown",
+      "posted": null,
+      "on_time": null,
+      "late": null,
+      "timing": "receipt_source_unavailable",
+      "receipt": null,
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "unsupported_closure": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+      },
+      "commitments": null,
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": null,
+      "observed_at": null,
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "unknown",
+      "posted": null,
+      "on_time": null,
+      "late": null,
+      "timing": "invalid_commitment_evidence",
+      "receipt": null,
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "skipped_midnight": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": {
+          "confirmed_delivery_date": "2011-12-29",
+          "revision": 1,
+          "command_id": "00000000-0000-0000-0000-00000000000a",
+          "recorded_at": "2026-03-18T10:00:00Z"
+        },
+        "latest": {
+          "confirmed_delivery_date": "2026-03-23",
+          "revision": 2,
+          "command_id": "00000000-0000-0000-0000-00000000000b",
+          "recorded_at": "2026-03-19T10:00:00Z"
+        }
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Pacific/Apia",
+      "deadline": null,
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "partial",
+      "posted": {
+        "numerator_ea": 4,
+        "denominator_ea": 10
+      },
+      "on_time": null,
+      "late": null,
+      "timing": "business_boundary_unavailable",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 1,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "4",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T23:00:00Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    },
+    "unrecorded_promise": {
+      "definition": "observed-purchase-line-delivery/1-proposal",
+      "operation": "getPurchaseLineDeliveryReliabilityReceiptTimingV2",
+      "scope": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "organization_id": "00000000-0000-0000-0000-000000000002"
+      },
+      "line": {
+        "plan_id": "00000000-0000-0000-0000-000000000003",
+        "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+        "purchase_line_id": "00000000-0000-0000-0000-000000000005",
+        "batch_id": "00000000-0000-0000-0000-000000000006",
+        "ordered_ea": 10,
+        "unit": "EA",
+        "sku": "NM-SENSOR",
+        "revision": "A"
+      },
+      "commitments": {
+        "basis": "original_recorded_supplier_confirmation",
+        "original": null,
+        "latest": null
+      },
+      "cutoff": "2026-03-24T11:00:00Z",
+      "zone": "Europe/Berlin",
+      "deadline": null,
+      "observed_at": "2026-03-24T11:00:00Z",
+      "observation_date": null,
+      "promise_window": "unknown",
+      "posting_fulfillment": "partial",
+      "posted": {
+        "numerator_ea": 4,
+        "denominator_ea": 10
+      },
+      "on_time": null,
+      "late": null,
+      "timing": "original_promise_unrecorded",
+      "receipt": {
+        "scope": {
+          "tenant_id": "00000000-0000-0000-0000-000000000001",
+          "organization_id": "00000000-0000-0000-0000-000000000002"
+        },
+        "line": {
+          "plan_id": "00000000-0000-0000-0000-000000000003",
+          "purchase_order_id": "00000000-0000-0000-0000-000000000004",
+          "purchase_line_id": "00000000-0000-0000-0000-000000000005"
+        },
+        "source": "inventory_confirmed_purchase_receipts",
+        "observed_at": "2026-03-24T11:00:00Z",
+        "through_sequence": 1,
+        "lots": [
+          {
+            "receipt_id": "00000000-0000-0000-0000-000000000065",
+            "sequence": 1,
+            "pieces": "4",
+            "posted_at": "2026-03-24T10:00:00Z",
+            "effective_accepted_at": "2026-03-20T23:00:00Z",
+            "effective_time_source": "receiver_attested"
+          }
+        ]
+      },
+      "closure": "unknown",
+      "overdue_open": "unknown",
+      "historical_otif": "unsupported"
+    }
+  }
+}
