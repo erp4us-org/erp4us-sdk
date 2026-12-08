@@ -1,0 +1,53 @@
+{
+  "status": "non-normative",
+  "proposedQuotePolicy": { "policy": "supplier-quote-net-line", "revision": 2, "mode": "half-up", "scale": 2 },
+  "midpoints": [
+    { "exact": "1.005", "posted": { "amount": "1.01", "currency": "EUR" } },
+    { "exact": "-1.005", "posted": { "amount": "-1.01", "currency": "EUR" } },
+    { "exact": "0.025", "posted": { "amount": "0.03", "currency": "EUR" } },
+    { "exact": "-0.025", "posted": { "amount": "-0.03", "currency": "EUR" } }
+  ],
+  "packQuote": {
+    "packSource": "examples.json#fixedPack",
+    "price": { "amount": "0.45", "currency": "EUR", "per": { "value": "100", "unit": "EA" } },
+    "exactRatio": "27/250",
+    "posted": { "amount": "0.11", "currency": "EUR" }
+  },
+  "nonterminatingQuote": {
+    "quantity": { "value": "1", "unit": "EA" },
+    "price": { "amount": "0.044999", "currency": "EUR", "per": { "value": "3", "unit": "EA" } },
+    "exactRatio": "44999/3000000",
+    "posted": { "amount": "0.01", "currency": "EUR" }
+  },
+  "unitIncrementCases": [
+    { "quantity": { "value": "2", "unit": "EA" }, "increment": "1", "accepted": true },
+    { "quantity": { "value": "0.5", "unit": "EA" }, "increment": "1", "accepted": false },
+    { "quantity": { "value": "1.234", "unit": "KG" }, "increment": "0.001", "accepted": true },
+    { "quantity": { "value": "1.234", "unit": "M" }, "increment": "0.001", "accepted": true },
+    { "quantity": { "value": "1.234", "unit": "M3" }, "increment": "0.001", "accepted": true },
+    { "quantity": { "value": "1.26", "unit": "H" }, "increment": "0.01", "accepted": true },
+    { "quantity": { "value": "1.26", "unit": "H" }, "increment": "0.25", "accepted": false },
+    { "quantity": { "value": "1.25", "unit": "H" }, "increment": "0.25", "accepted": true }
+  ],
+  "documentCurrencyCases": [
+    {
+      "documentCurrency": "EUR",
+      "lineNets": [{ "amount": "1.01", "currency": "EUR" }, { "amount": "0.11", "currency": "EUR" }],
+      "accepted": true
+    },
+    {
+      "documentCurrency": "EUR",
+      "lineNets": [{ "amount": "1.01", "currency": "EUR" }, { "amount": "0.11", "currency": "USD" }],
+      "accepted": false
+    }
+  ],
+  "futureInvoiceVat": {
+    "category": "S",
+    "ratePercent": "19",
+    "lineNets": [{ "amount": "0.03", "currency": "EUR" }, { "amount": "0.03", "currency": "EUR" }],
+    "taxableBase": { "amount": "0.06", "currency": "EUR" },
+    "exactTaxRatio": "57/5000",
+    "categoryVat": { "amount": "0.01", "currency": "EUR" },
+    "incorrectSumOfRoundedLineVat": { "amount": "0.02", "currency": "EUR" }
+  }
+}
