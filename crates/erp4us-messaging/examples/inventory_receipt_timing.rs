@@ -5,51 +5,12 @@ use std::{fs, path::Path};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
+#[path = "support/receipt_timing.rs"]
+mod receipt_timing;
+use receipt_timing::{Lot, Timing};
+
 const FRIDAY: &str = "2026-11-27T15:00:00Z";
 const MONDAY: &str = "2026-11-30T09:00:00Z";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Timing {
-    checkpoint: Checkpoint,
-    source: String,
-    corrections: String,
-    record_completeness: String,
-    effective_time_completeness: String,
-    receipts: Vec<Lot>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Checkpoint {
-    tenant_id: Uuid,
-    organization_id: Uuid,
-    order_id: Uuid,
-    line_id: Uuid,
-    plan_id: Uuid,
-    purchase_order_id: Uuid,
-    purchase_line_id: Uuid,
-    sku: String,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    revision: Option<String>,
-    unit: String,
-    accepted_pieces: String,
-    through_receipt_sequence: usize,
-    observed_at: String,
-    completeness: String,
-}
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Lot {
-    receipt_id: Uuid,
-    sequence: usize,
-    pieces: String,
-    posted_at: String,
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    effective_accepted_at: Option<String>,
-    effective_time_source: String,
-}
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
