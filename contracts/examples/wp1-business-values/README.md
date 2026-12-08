@@ -52,6 +52,35 @@ separate test context; both currencies are rejected in the operating context.
 | BusinessDate | The owner defaults the date from the posting instant in its applicable IANA business zone and freezes the pair alongside separate UTC `recordedAt`. The sample instant is February 28 in New York and March 1 in Berlin. Physical acceptance and requested delivery date remain separate. The runner resolves zones after schema validation. | Owners decide zone configuration, eligible roles and open-period policy. Backdating requires explicit policy, authorization and a known open period; unknown permission or period status denies it. Legacy unknowns remain unknown. |
 | Tax extension | Future owner documents can retain an opaque tax category reference and optional rate and amount. Where offered, undetermined tax/gross totals are explicitly null; determined zero is Money. Freeze determined results with their inputs at issue. | Required tax evidence is an owner choice. A category or rate alone does not determine tax, and these primitive fixtures add no tax fields or tax engine. |
 
+## Proposed half-up owner policy (non-normative)
+
+[`proposed-half-up.json`](proposed-half-up.json) is a separate synthetic corpus
+for review under [Backend #56](https://github.com/erp4us-org/erp4us/issues/56),
+following the [practitioner input](https://github.com/erp4us-org/erp4us/issues/345#issuecomment-7528050248).
+Revision `2` is illustrative. The accepted half-even policy, historical corpus
+and pinned v1 bundle still apply. The proposed default would apply only to new
+calculations after a reviewed ADR 0009 amendment and owner/consumer rollout.
+
+- Round the exact net once per simple quote line at currency precision; ties
+  go away from zero (`±1.005` → `±1.01`, `±0.025` → `±0.03`). Sum the
+  resulting line nets without further rounding. The signed examples illustrate
+  rounding symmetry; they do not enable credits on the current quote API.
+- Use the frozen `2 CASE × 12 EA/CASE` conversion and the original
+  `EUR 0.45 / 100 EA` price basis: `24 × 0.45 / 100 = 0.108` exactly,
+  yielding `EUR 0.11`. The nonterminating quote keeps `44999/3000000` exact
+  until currency rounding (`EUR 0.01`); rounding to six places first would
+  incorrectly yield `EUR 0.02`. The six-place limit applies to input values.
+- Unit increments are scoped owner configuration. For example, `1.26 H`
+  fits `0.01 H` but fails `0.25 H` at the same decimal scale. All monetary
+  values in a document must use its transaction currency. EUR is the proposed
+  default; this does not remove other supported currencies or introduce FX.
+- **Future invoice only:** Group posted line nets by VAT category **and**
+  rate. For category `S` at `19%`, `EUR 0.03 + 0.03` yields a taxable base of
+  `EUR 0.06`; exact tax is `EUR 0.0114`, rounded to `EUR 0.01` for the
+  group. Rounding each line's VAT would incorrectly sum to `EUR 0.02`.
+  This example illustrates the future rounding point; it adds no tax
+  calculation or tax fields to the net-only quote policy.
+
 ## Running the examples
 
 From the SDK root with `tests/contracts/requirements.txt` installed:
