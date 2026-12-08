@@ -18,9 +18,9 @@ registry = Registry().with_resources(
 )
 
 
-def validator(name):
+def validator(reference):
     return Draft202012Validator(
-        {"$ref": (root / "schemas" / name).as_uri()},
+        {"$ref": (root / "schemas").as_uri() + "/" + reference},
         registry=registry,
         format_checker=FormatChecker(),
     )
@@ -93,4 +93,4 @@ for case in compatibility["cases"]:
         check_version_metadata(subject, candidate_headers, candidate, case["name"])
 
 print("SDK envelope and Article compatibility fixture checks passed")
-check_values()
+check_values(validator)

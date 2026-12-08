@@ -1,4 +1,4 @@
-"""Offline evidence for the non-normative WP1 fixtures; no owner/runtime policy."""
+"""Offline conformance evidence for v1 values with synthetic owner context."""
 
 import json
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+from jsonschema import ValidationError
 
 FIXTURES = Path(__file__).resolve().parents[2] / "contracts/examples/wp1-business-values"
 
@@ -30,13 +30,10 @@ def exact_round_trip(text):
     return decimal_text(scaled.numerator, places)
 
 
-def check_values():
-    schema = json.loads((FIXTURES / "values.schema.json").read_text())
+def check_values(validator):
     fixtures = json.loads((FIXTURES / "examples.json").read_text())
-    Draft202012Validator.check_schema(schema)
-    base = Draft202012Validator(schema, format_checker=FormatChecker())
     validators = {
-        name: base.evolve(schema={**schema, "$ref": f"#/$defs/{name}"})
+        name: validator(f"business-values-v1.json#/$defs/{name}")
         for name in ("Quantity", "Money", "UnitPrice", "BusinessDate")
     }
     unit_scales = fixtures["context"]["unitMaxScale"]
@@ -197,4 +194,4 @@ def check_values():
         derived = instant.astimezone(ZoneInfo(business_date["timeZone"])).date()
         assert derived.isoformat() == business_date["date"], business_date
     assert posting["historical"]["date"] != posting["newDefault"]["date"]
-    print("Non-normative WP1 value shapes, exact round trips and contextual examples passed")
+    print("Business values v1: exact round trips and contextual examples passed")
