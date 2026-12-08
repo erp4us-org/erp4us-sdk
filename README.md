@@ -321,6 +321,14 @@ reuse scoped Sales, Procurement and Manufacturing readbacks. The offline checks
 preserve exact references and quantity and money strings, including explicit
 unknowns. This fixture complements the live owner proofs above.
 
+### Immutable Manufacturing BOM and gross requirements fixture
+
+The [consumer guide](docs/compatibility/manufacturing-bom-revision.md) uses the
+exact Backend #349 contract to verify scoped creation, immutable revision
+readback and gross preview. The offline tests distinguish whole-EA integer
+authoring quantities from preview strings and retain nested pins, explicit
+leaves and owner Article IDs.
+
 ### Registry model capability status compatibility
 
 The [health-only probe](tests/integration/workspace_model_health.py) exercises

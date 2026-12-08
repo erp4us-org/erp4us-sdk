@@ -120,6 +120,11 @@ jobs:
           # Backend main merge of #315, also used by the downstream rehearsal.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 9f5b2d998fab0195d781b595b658fe0c8d885f8e
           python -B tests/contracts/test_novamotion_readback.py --owner-root backend-preview-owner -v
+      - name: Verify immutable Manufacturing BOM and gross requirements exchanges
+        run: |
+          # Backend #349 is an offline contract pin, independent of the runtime rehearsal.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 8a0b421a786b5fbae61402ad72ebb86bb2874b57
+          python -B tests/contracts/test_manufacturing_bom_revision.py --owner-root backend-preview-owner -v
       - name: Verify versioned synthetic job forecast interchange
         shell: bash
         run: |
