@@ -63,6 +63,11 @@ jobs:
           # Backend #268 merge includes both reviewed, opt-in proof reads.
           git -C backend-candidate fetch --no-tags --depth=1 origin b39879fa43811dc67276e3491752617191713e6d
           python -B tests/integration/purchase_line_evidence.py backend-candidate
+      - name: Verify Inventory receipt timing with independent HTTP readers
+        run: |
+          # Backend #336 is an evidence pin only; keep adoption and alpha pins intact.
+          git -C backend-candidate fetch --no-tags --depth=1 origin 54223a353b719fd0934a66a3c5c0572265c4d7b4
+          python -B tests/integration/receipt_timing.py backend-candidate
       - name: Verify exact SDK resolution, owner decoders, joined dispatch and NovaMotion fallback
         run: |
           git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_TRANSITION_BASE" "$BACKEND_TRANSITION_CANDIDATE"
