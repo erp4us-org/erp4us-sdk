@@ -85,6 +85,10 @@ async fn pinned_supplier_confirmation_retry() {
             "supplier_id": line.supplier.id,
             "supplier_code": line.supplier.code,
             "confirmed_pieces": line.ordered_pieces,
+            "line": line,
+            "batch_id": batch.batch_id(),
+            "issued_at": batch.issued_at().try_to_rfc3339_string().unwrap(),
+            "requested_delivery": expected_request,
         })
     };
     let seed = json!({
@@ -124,7 +128,7 @@ async fn pinned_supplier_confirmation_retry() {
     .await
     .unwrap();
     server.abort();
-    assert!(passed, "standalone retry fixture failed");
+    assert!(passed, "standalone Procurement fixture failed");
     // The full approved and issued snapshots (including provenance) survive
     // both lines' confirmation writes and all rejected or replayed commands.
     assert_eq!(batches.find_one(key).await.unwrap(), Some(issued));

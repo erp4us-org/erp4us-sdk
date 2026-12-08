@@ -385,6 +385,36 @@ The runner only instruments a temporary archive, uses the pinned Backend
 lockfile and starts a dedicated loopback MongoDB container, which the owner
 harness removes on exit.
 
+### Procurement v2 delivery reliability evidence
+
+The same runner tests the read-only `getPurchaseLineDeliveryReliabilityV2`
+operation at the [Backend #334 merge](https://github.com/erp4us-org/erp4us/commit/7c48232ff91c481938a4bb060e7405a3a1769ad5).
+It reuses the issued-batch and identity fixtures in a disposable archive, builds
+with the owner's unchanged, SHA-256-verified lock, and calls the real routes
+against MongoDB. Python validates the actual JSON responses against the exact
+Procurement v2 OpenAPI and its v1 references after verifying both raw digests.
+A separate Rust reader decodes the same bytes and preserves the evidence,
+including explicit nulls. This is separate from the historical v1 retry check.
+
+The dated line retains the approved buyer request, including the actor and
+source terms revision, through all confirmation writes. Revision 1 remains the
+original commitment; a later confirmation can move the date earlier, and a
+third revision can restate it with its own command ID, recording buyer and UTC
+recording time. The legacy line has a null request and no confirmations.
+The read rejects caller-supplied cutoffs and POSTs; ungranted scope selections
+get `403`, and separately granted foreign tenants and organizations get `404`
+for the original tuple.
+
+Assessment version 1 stays `unknown`: the receipt timeline at cutoff and the
+business-date cutoff are unavailable. The issued quantity is the ordered
+quantity. Neither reader derives actual accepted quantity or OTIF. This fixture
+pin is independent of SDK adoption and Platform deployment.
+
+```sh
+# Use the same native and disposable Docker prerequisites as the v1 fixture.
+python -B tests/integration/procurement_retry.py /path/to/public/backend --delivery-reliability
+```
+
 ### Scoped purchase-line receipt and lifecycle evidence
 
 The [pinned consumer check](tests/integration/purchase_line_evidence.py) uses
