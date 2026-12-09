@@ -1,6 +1,6 @@
 use axum::http::{HeaderMap, header};
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
+    Algorithm, DecodingKey, Header, Validation, decode, decode_header,
     jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, PublicKeyUse},
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,19 @@ pub struct Principal {
     platform_permissions: Vec<String>,
 }
 
+impl Principal {
+    fn has_grant(&self, tenant: Uuid, organization: Uuid, permission: &str) -> bool {
+        self.grants.iter().any(|grant| {
+            grant.tenant_id == tenant
+                && grant.organization_id == organization
+                && grant
+                    .permissions
+                    .iter()
+                    .any(|allowed| allowed == permission)
+        })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Grant {
@@ -54,6 +67,20 @@ struct Claims {
     sub: String,
     #[serde(rename = "typ")]
     kind: Option<String>,
+}
+
+impl Claims {
+    fn access_subject(&self, header: &Header) -> Result<&str, Denial> {
+        let access_token = match header.typ.as_deref() {
+            Some("at+jwt" | "application/at+jwt") => true,
+            Some("JWT") => self.kind.as_deref() == Some("Bearer"),
+            _ => false,
+        };
+        if !access_token || self.sub.is_empty() {
+            return Err(Denial::Unauthenticated);
+        }
+        Ok(&self.sub)
+    }
 }
 
 pub enum Denial {
@@ -126,7 +153,19 @@ impl Auth {
         let (scheme, token) = one_header(headers, header::AUTHORIZATION.as_str())
             .and_then(|value| value.split_once(' '))
             .ok_or(Denial::Unauthenticated)?;
-        if !scheme.eq_ignore_ascii_case("bearer") || token.len() > 8192 {
+        if !scheme.eq_ignore_ascii_case("bearer") {
+            return Err(Denial::Unauthenticated);
+        }
+        let (header, claims) = self.verified_claims::<Claims>(token)?;
+        let subject = claims.access_subject(&header)?;
+        self.0.principals.get(subject).ok_or(Denial::Forbidden)
+    }
+
+    fn verified_claims<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+    ) -> Result<(Header, T), Denial> {
+        if token.len() > 8192 {
             return Err(Denial::Unauthenticated);
         }
         let header = decode_header(token).map_err(|_| Denial::Unauthenticated)?;
@@ -135,32 +174,17 @@ impl Auth {
             .as_ref()
             .and_then(|id| self.0.keys.get(id))
             .ok_or(Denial::Unauthenticated)?;
-        let claims = decode::<Claims>(token, key, &self.0.validation)
+        let claims = decode::<T>(token, key, &self.0.validation)
             .map_err(|_| Denial::Unauthenticated)?
             .claims;
-        let access_token = match header.typ.as_deref() {
-            Some("at+jwt" | "application/at+jwt") => true,
-            Some("JWT") => claims.kind.as_deref() == Some("Bearer"),
-            _ => false,
-        };
-        if !access_token || claims.sub.is_empty() {
-            return Err(Denial::Unauthenticated);
-        }
-        self.0.principals.get(&claims.sub).ok_or(Denial::Forbidden)
+        Ok((header, claims))
     }
 
     pub fn authorize(&self, headers: &HeaderMap, permission: &str) -> Result<Scope, Denial> {
         let principal = self.authenticate(headers)?;
         let tenant = scope_header(headers, TENANT_HEADER)?;
         let organization = scope_header(headers, ORGANIZATION_HEADER)?;
-        if !principal.grants.iter().any(|grant| {
-            grant.tenant_id == tenant
-                && grant.organization_id == organization
-                && grant
-                    .permissions
-                    .iter()
-                    .any(|allowed| allowed == permission)
-        }) {
+        if !principal.has_grant(tenant, organization, permission) {
             return Err(Denial::Forbidden);
         }
         Ok(Scope {
@@ -213,6 +237,7 @@ mod tests {
 
     const TEST_KEY: &[u8] = b"synthetic-unit-test-only-not-a-production-key";
     mod platform_observation;
+    mod scoped_owner_read;
 
     const PERMISSION: &str = "platform.runtime.read";
     const ACTOR: Uuid = Uuid::from_u128(42);

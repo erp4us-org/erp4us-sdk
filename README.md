@@ -692,6 +692,10 @@ cargo test --locked -p erp4us-identity platform_observation
 python -B tests/contracts/test_platform_observation.py --owner-root /path/to/public/backend -v
 ```
 
+The [Stage 01 scoped owner-read experiment](docs/compatibility/scoped-owner-read-delegation.md)
+uses synthetic proofs to evaluate caller-to-Procurement delegation for a
+single Inventory allocation read.
+
 ### Scoped administration restart preview compatibility fixture
 
 The [synthetic exchanges](contracts/examples/service-restart-preview.json) use

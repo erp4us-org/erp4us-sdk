@@ -47,9 +47,9 @@ claims; their local identifiers and field shape are provisional.
 | Proof input | Owner check |
 |---|---|
 | Signed access token with `iss`, `aud`, `iat`, `exp` | Pinned issuer/key policy; `aud` contains exactly one dedicated Inventory owner-read audience (JWT string or singleton array); `iat <= now < exp` and lifetime at most 60 seconds. Honor `nbf` when present. |
-| `sub` and `act.sub` | Same-issuer caller and current Procurement service account, resolved separately through operator policy. Require the exact configured Procurement subject and distinct, non-nil actor IDs. No actor chains in this slice. |
+| `sub` and `act.sub` | Same-issuer caller and current Procurement service account, resolved separately through operator policy. Require the exact configured Procurement subject and distinct, non-nil actor IDs. If given, `act.client_id` must match Procurement. No cross-issuer actor or actor chain in this slice. |
 | `cnf["x5t#S256"]` | Must match the certificate thumbprint from the authenticated Procurement channel, never a request-supplied identity header. |
-| One `authorization_details` entry ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396) shape) | Type identifies the immutable buy-allocation read. Tenant, organization, Sales order/line and allocation UUIDs match the exact request. No wildcard, optional selector, or other action. These details are signed by the issuer; the HTTP selectors alone carry no authority. |
+| One `authorization_details` entry ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396) shape) | `type` is `inventory.buy-allocation.read`; `target` contains the required, non-nil UUIDs `tenant`, `organization`, `order`, `line` and `allocation`. They match the exact owner request. These details are signed by the issuer; the HTTP selectors alone carry no authority. |
 | Owner grant policy | Caller requires `inventory.material-plan.read`; Procurement independently requires `inventory.material-plan.buy-allocation.peer-read` in the exact same tenant and organization. No hierarchy-derived grant. |
 
 Inventory rejects absent, invalid or expired proof before any lookup and
@@ -66,7 +66,7 @@ business data. Denials can carry a fixed reason category without proof contents.
 | Approach | Tradeoff |
 |---|---|
 | Existing Keycloak-compatible access tokens and two scoped grants | Reuses the existing verifier and the joined #420 owner evidence. Independent bearers do not establish delegated intent or block reuse of the caller credential. Keep this in the fixture. |
-| Keycloak token exchange with explicit delegation and narrow audience | Reuses OAuth, the trusted issuer and JWT verification. [Standard exchange](https://www.keycloak.org/securing-apps/token-exchange#_standard-token-exchange) supports audience downscoping; audience alone is insufficient. Current [Keycloak documentation](https://www.keycloak.org/securing-apps/token-exchange#_token-exchange-delegation) describes `may_act`/`act` and service-account delegation as a preview. Neither that documentation nor #420 establishes support in the deployed revision for the required signed request details and certificate binding together. |
+| Keycloak token exchange with explicit delegation and narrow audience | Reuses OAuth, the trusted issuer and JWT verification. [Standard exchange](https://www.keycloak.org/securing-apps/token-exchange#_standard-token-exchange) supports audience downscoping; audience alone is insufficient. Current [Keycloak documentation](https://www.keycloak.org/securing-apps/token-exchange#_token-exchange-delegation) describes `may_act`/`act` and service-account delegation as a preview. The [Backend rehearsal pins Keycloak 26.8.2 with a Guava patch](https://github.com/erp4us-org/erp4us/blob/8dc4d743fcf29251cc959edebd7b1e4d8f70f897/compose.preview-identity.yaml). Neither that documentation nor #420 establishes support on that pin for delegation, the required signed details and certificate binding together. |
 | Procurement client credentials or direct caller read | Client credentials authenticate Procurement but give Inventory no verified caller or delegated intent. A direct caller read removes delegation entirely if owners can redesign the flow, but cannot prove Procurement's peer authority for this internal handoff. |
 | Application-signed assertion or opaque handle | Could bind the exact target, but adds a trust relationship and issuance lifecycle or shared online state. Defer while the standard exchange route is viable; do not make Procurement its own delegation authority. |
 
@@ -81,3 +81,16 @@ channels and Inventory/Procurement owners. If it cannot issue this bound proof
 without an unsupported or disproportionate extension, bring that evidence
 back to #39 for a decision. Removing the prototype needs no migration; the
 current bearer APIs, grants, backend pin and payload contracts are unchanged.
+
+## Executable evidence
+
+```sh
+cargo test --locked -p erp4us-identity scoped_owner_read
+```
+
+The test module uses the SDK's JWT verification and scoped grant matcher, with
+a synthetic issuer/key and a supplied stand-in for verified TLS state. It
+exercises a bound read, retry, audience isolation and fail-closed authorization
+before lookup. It does not issue through Keycloak, terminate TLS, or read an
+allocation from Inventory. The owner audience is reserved for exchanged proofs
+and must stay disjoint from every ordinary API audience.
