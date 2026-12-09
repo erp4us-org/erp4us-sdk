@@ -188,7 +188,8 @@ fn sign(claims: &Value, kind: &str, key: &[u8]) -> String {
     let mut header = Header::new(Algorithm::HS256);
     header.kid = Some("test".into());
     header.typ = Some(kind.into());
-    encode(&header, claims, &EncodingKey::from_secret(key)).expect("encode synthetic proof")
+    let key = EncodingKey::from_secret(key).expect("valid synthetic encoding key");
+    encode(&header, claims, &key).expect("encode synthetic proof")
 }
 
 fn check(auth: &Auth, claims: &Value, target: Target) -> Result<(Scope, Uuid), Denial> {

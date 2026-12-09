@@ -46,7 +46,7 @@ claims; their local identifiers and field shape are provisional.
 
 | Proof input | Owner check |
 |---|---|
-| Signed access token with `iss`, `aud`, `iat`, `exp` | Pinned issuer/key policy; `aud` contains exactly one dedicated Inventory owner-read audience (JWT string or singleton array); `iat <= now < exp` and lifetime at most 60 seconds. Honor `nbf` when present. |
+| Signed access token with `iss`, `aud`, `iat`, `exp` | Pinned issuer/key policy; `aud` contains only `inventory-buy-allocation-owner` (JWT string or singleton array); `iat <= now < exp` and lifetime at most 60 seconds. Honor `nbf` when present. |
 | `sub` and `act.sub` | Same-issuer caller and current Procurement service account, resolved separately through operator policy. Require the exact configured Procurement subject and distinct, non-nil actor IDs. If given, `act.client_id` must match Procurement. No cross-issuer actor or actor chain in this slice. |
 | `cnf["x5t#S256"]` | Must match the certificate thumbprint from the authenticated Procurement channel, never a request-supplied identity header. |
 | One `authorization_details` entry ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396) shape) | `type` is `inventory.buy-allocation.read`; `target` contains the required, non-nil UUIDs `tenant`, `organization`, `order`, `line` and `allocation`. They match the exact owner request. These details are signed by the issuer; the HTTP selectors alone carry no authority. |
@@ -67,15 +67,20 @@ business data. Denials can carry a fixed reason category without proof contents.
 |---|---|
 | Existing Keycloak-compatible access tokens and two scoped grants | Reuses the existing verifier and the joined #420 owner evidence. Independent bearers do not establish delegated intent or block reuse of the caller credential. Keep this in the fixture. |
 | Keycloak token exchange with explicit delegation and narrow audience | Reuses OAuth, the trusted issuer and JWT verification. [Standard exchange](https://www.keycloak.org/securing-apps/token-exchange#_standard-token-exchange) supports audience downscoping; audience alone is insufficient. Current [Keycloak documentation](https://www.keycloak.org/securing-apps/token-exchange#_token-exchange-delegation) describes `may_act`/`act` and service-account delegation as a preview. The [Backend rehearsal pins Keycloak 26.8.2 with a Guava patch](https://github.com/erp4us-org/erp4us/blob/8dc4d743fcf29251cc959edebd7b1e4d8f70f897/compose.preview-identity.yaml). Neither that documentation nor #420 establishes support on that pin for delegation, the required signed details and certificate binding together. |
+| Ordinary caller bearer over Procurement mTLS | Removes the second bearer and proves the live peer's identity. It still cannot show that the issuer authorized this caller for this delegate and exact target, and the original bearer remains reusable at its existing audience. |
 | Procurement client credentials or direct caller read | Client credentials authenticate Procurement but give Inventory no verified caller or delegated intent. A direct caller read removes delegation entirely if owners can redesign the flow, but cannot prove Procurement's peer authority for this internal handoff. |
 | Application-signed assertion or opaque handle | Could bind the exact target, but adds a trust relationship and issuance lifecycle or shared online state. Defer while the standard exchange route is viable; do not make Procurement its own delegation authority. |
 
 Proposed decision: keep this proof opt-in and test-only; rehearse a standards-based
 exchange only after Identity/Platform and the owners agree on issuance and
-trust. The issuer must derive or validate caller consent/authority and
-downscope the request, authenticate Procurement, cap proof expiry at the
-earlier of the source token bounds and the short lifetime, and deny
-re-exchange. It must not merely sign client-supplied details. Before adoption,
+trust. For Keycloak, the source caller token must be intended for Procurement
+as the exchange requester; do not broaden the audience of ordinary API tokens.
+The issuer must derive or validate caller consent/authority and downscope
+the request, authenticate Procurement, cap proof expiry at the earlier of
+the source token bounds and the short lifetime, and deny re-exchange. RFC 9396
+supplies the authorization-details shape; how the issuer authorizes and includes
+those details in this exchanged JWT still needs evidence. It must not merely
+sign client-supplied details. Before adoption,
 prove those properties on the exact Keycloak revision with real authenticated
 channels and Inventory/Procurement owners. If it cannot issue this bound proof
 without an unsupported or disproportionate extension, bring that evidence
