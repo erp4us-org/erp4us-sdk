@@ -68,6 +68,13 @@ jobs:
       - run: python -B tests/contracts/test_observer_grant_plan.py -v
       - run: python -B contracts/verify_business_values_bundle.py
       - run: python tests/contracts/check.py
+      - name: Verify exact v2 posted-receipt wire compatibility
+        run: |
+          # Backend #428 contract evidence only; does not change the runtime rehearsal pin.
+          owner="$RUNNER_TEMP/exact-receipt-owner"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git cb37bca6e496dcd85f43e0b4ed5db6528a5f8cb5
+          python -B tests/contracts/exact_posted_receipt.py --owner-root "$owner"
       - run: node tests/contracts/wp1_business_values_reader.cjs
       - run: python -B tests/contracts/test_article_reader.py -v
       - run: python -B tests/contracts/test_config_authorization.py -v
