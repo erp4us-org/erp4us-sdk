@@ -95,12 +95,10 @@ def expect_wire_rejection(frame, version, outcome):
         raise AssertionError(f"Expected {outcome} with reader schema {version}")
 
 
-def matches_binding(event, scope, order, line_id, line):
-    payload = event["payload"]
-    return (
-        (event["tenantId"], event["organizationId"]) == scope
-        and (payload["planId"], payload["purchaseOrderId"], payload["purchaseLineId"]) == order + (line_id,)
-        and all(payload[key] == line[field] for key, field in LINE_FIELDS.items())
+def matches_binding(event, binding):
+    scope, line = binding
+    return all(event[key] == value for key, value in scope.items()) and all(
+        event["payload"][key] == value for key, value in line.items()
     )
 
 
@@ -115,15 +113,7 @@ def preserves_replay(original, replay):
     )
 
 
-def check_receipt(event, line, lot, expected, registry, legacy_body):
-    exact = validator(registry, INVENTORY + "#/$defs/receiptPosted")
-    legacy = validator(registry, LEGACY_SCHEMA)
-    frame = wire(event)
-    exact.validate(event)
-    decoded = read(frame, "2.0.0")
-    assert decoded == event
-    assert decoded["messageId"] == decoded["correlationId"] != decoded["payload"]["receiptId"]
-
+def check_quantity(decoded, line, lot, expected):
     # The lot and conversion are verbatim owner fixtures. Evaluate only this
     # posted stock fact, without simulating accumulation or observation state.
     quantity = decoded["payload"]["acceptedStock"]
@@ -131,65 +121,83 @@ def check_receipt(event, line, lot, expected, registry, legacy_body):
     assert (purchase["unit"], quantity["unit"], quantity["value"]) == expected
     assert purchase["unit"] == conversion["from"]["unit"]
     assert quantity["unit"] == conversion["to"]["unit"] == line["ordered_stock"]["unit"]
-    assert Fraction(quantity["value"]) == (
-        Fraction(purchase["value"]) * Fraction(conversion["to"]["value"]) / Fraction(conversion["from"]["value"])
-    )
+    ratio = Fraction(conversion["to"]["value"]) / Fraction(conversion["from"]["value"])
+    assert Fraction(quantity["value"]) == Fraction(purchase["value"]) * ratio
 
-    line_id = event["payload"]["purchaseLineId"]
-    scope = (TENANT, ORGANIZATION)
-    order = (event["payload"]["planId"], ORDER)
-    assert matches_binding(decoded, scope, order, line_id, line)
-    wrong_tenant = {**event, "tenantId": OTHER_ID, "messageType": event["messageType"].replace(TENANT, OTHER_ID)}
+
+def check_binding(event, exact, binding):
+    assert matches_binding(read(wire(event), "2.0.0"), binding)
+    wrong_tenant = {
+        **event, "tenantId": OTHER_ID,
+        "messageType": event["messageType"].replace(TENANT, OTHER_ID),
+    }
     for name, mismatch in (
         ("tenant", wrong_tenant),
         ("organization", {**event, "organizationId": OTHER_ID}),
+        ("order", {**event, "payload": {**event["payload"], "purchaseOrderId": OTHER_ID}}),
         ("issued line", {**event, "payload": {**event["payload"], "purchaseLineId": OTHER_ID}}),
         ("allocation", {**event, "payload": {**event["payload"], "allocationId": OTHER_ID}}),
     ):
         exact.validate(mismatch)
-        assert not matches_binding(read(wire(mismatch), "2.0.0"), scope, order, line_id, line), name
-    subject, headers, raw = frame
-    expect_wire_rejection((subject, {**headers, "Erp4us-Organization-Id": OTHER_ID}, raw), "2.0.0", "invalidHeader")
+        assert not matches_binding(read(wire(mismatch), "2.0.0"), binding), name
+    subject, headers, raw = wire(event)
+    expect_wire_rejection(
+        (subject, {**headers, "Erp4us-Organization-Id": OTHER_ID}, raw), "2.0.0", "invalidHeader",
+    )
 
+
+def check_replay(event, exact):
+    frame = wire(event)
     retry = wire(deepcopy(event))
-    assert retry == frame and read(retry, "2.0.0") == decoded
+    assert retry == frame and read(retry, "2.0.0") == event
+    subject, headers, raw = frame
     replay = (subject, {**headers, "Nats-Msg-Id": f"replay-10-{event['messageId']}"}, raw)
-    assert read(replay, "2.0.0") == decoded and preserves_replay(frame, replay)
+    assert read(replay, "2.0.0") == event and preserves_replay(frame, replay)
     expect_wire_rejection(
         (subject, {**headers, "Nats-Msg-Id": f"replay-10-{OTHER_ID}"}, raw),
         "2.0.0", "invalidHeader",
     )
     changed = {**event, "payload": {**event["payload"], "receiptSequence": 2}}
     exact.validate(changed)
-    assert not preserves_replay(frame, (*replay[:2], wire(changed)[2]))
+    changed_replay = (subject, replay[1], wire(changed)[2])
+    assert read(changed_replay, "2.0.0") == changed
+    assert not preserves_replay(frame, changed_replay)
     rekeyed = {**event, "messageId": OTHER_ID, "correlationId": OTHER_ID}
     exact.validate(rekeyed)
     assert not preserves_replay(frame, wire(rekeyed))
 
+
+def check_schema_separation(event, exact, legacy, legacy_body):
+    assert not exact.is_valid({**event, "causationId": OTHER_ID})
     for invalid in (0, 0.05, "0", "1e-2"):
         malformed = deepcopy(event)
         malformed["payload"]["acceptedStock"]["value"] = invalid
         assert not exact.is_valid(malformed), invalid
 
-    expect_wire_rejection(frame, "1.0.0", "unsupportedSchema")
+    expect_wire_rejection(wire(event), "1.0.0", "unsupportedSchema")
     expect_wire_rejection(wire({**event, "protocolVersion": "1.1.0"}), "2.0.0", "unsupportedProtocol")
     expect_wire_rejection(wire({**event, "schemaVersion": "2.1.0"}), "2.0.0", "unsupportedSchema")
     assert not legacy.is_valid(event)
     # Relabeling the envelope alone does not turn either body into the other.
-    assert not legacy.is_valid({**event, "messageType": legacy_body["messageType"], "schemaVersion": "1.0.0"})
+    v1_subject = event["messageType"].removesuffix(".v2") + ".v1"
+    relabeled = {**event, "messageType": v1_subject, "schemaVersion": "1.0.0"}
+    legacy.validate({**relabeled, "payload": legacy_body["payload"]})
+    assert not legacy.is_valid(relabeled)
     assert not exact.is_valid({**event, "payload": legacy_body["payload"]})
 
 
 def check(owner_root):
     blobs = verified_blobs(owner_root, REVISION, OWNER_BLOBS)
     registry = schema_registry(blobs)
+    legacy_schema = validator(registry, LEGACY_SCHEMA)
+    exact = validator(registry, INVENTORY + "#/$defs/receiptPosted")
     legacy = json.loads(blobs[LEGACY_EXAMPLE])
     legacy_body = legacy["envelope"]
-    validator(registry, LEGACY_SCHEMA).validate(legacy_body)
+    legacy_schema.validate(legacy_body)
     legacy_frame = (legacy["subject"], legacy["headers"], json.dumps(legacy_body).encode("utf-8"))
     assert read(legacy_frame, "1.0.0") == legacy_body
     expect_wire_rejection(legacy_frame, "2.0.0", "unsupportedSchema")
-    assert not validator(registry, INVENTORY + "#/$defs/receiptPosted").is_valid(legacy_body)
+    assert not exact.is_valid(legacy_body)
 
     examples = json.loads(blobs[EXAMPLES])
     terms = examples["documents"][0]
@@ -203,7 +211,15 @@ def check(owner_root):
     ), start=1):
         line, lot = lines[sku], examples["lots"][sku]
         event_id = f"00000000-0000-0000-0000-{index:012d}"
+        scope = {"tenantId": TENANT, "organizationId": ORGANIZATION}
+        issued_line = {
+            "purchaseLineId": f"00000000-0000-0000-0002-{index:012d}",
+            "planId": terms["plan_id"],
+            "purchaseOrderId": ORDER,
+            **{key: line[field] for key, field in LINE_FIELDS.items()},
+        }
         event = {
+            **scope,
             "messageType": f"v1.business.{TENANT}.inventory.event.purchase-receipt.posted.v2",
             "messageId": event_id,
             "correlationId": event_id,
@@ -212,20 +228,22 @@ def check(owner_root):
             "serviceVersion": "0.1.0",
             "timestamp": "2026-11-28T09:00:00Z",
             "sourceService": "erp4us.inventory",
-            "tenantId": TENANT,
-            "organizationId": ORGANIZATION,
             "actor": {"id": "00000000-0000-0000-0000-000000000105", "kind": "user"},
             "payload": {
+                **issued_line,
                 "receiptId": f"00000000-0000-0000-0001-{index:012d}",
-                "purchaseLineId": f"00000000-0000-0000-0002-{index:012d}",
-                "planId": terms["plan_id"],
-                "purchaseOrderId": ORDER,
                 "acceptedStock": lot["accepted_stock"],
                 "receiptSequence": 1,
-                **{key: line[field] for key, field in LINE_FIELDS.items()},
             },
         }
-        check_receipt(event, line, lot, expected, registry, legacy_body)
+        exact.validate(event)
+        decoded = read(wire(event), "2.0.0")
+        assert decoded == event
+        assert decoded["messageId"] == decoded["correlationId"] != decoded["payload"]["receiptId"]
+        check_quantity(decoded, line, lot, expected)
+        check_binding(event, exact, (scope, issued_line))
+        check_replay(event, exact)
+        check_schema_separation(event, exact, legacy_schema, legacy_body)
         print(f"{sku}: exact v2 envelope, quantity, binding and replay passed")
     print("Pinned legacy v1 remains readable on v1 and separate from exact v2")
 
