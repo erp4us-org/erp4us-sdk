@@ -60,12 +60,16 @@ synthetic fixture identity, start it against a disposable database and run:
 ```sh
 python3 -B tests/integration/article_catalog_owner.py "$OWNER_CHECKOUT" \
   "$TMPDIR/article-catalog.json" --port "$OWNER_PORT" \
-  --fixture-identity-dir "$SYNTHETIC_IDENTITY_DIR"
+  --fixture-identity-dir "$SYNTHETIC_IDENTITY_DIR" --rust-example
 ARTICLE_CATALOG_CAPTURE="$TMPDIR/article-catalog.json" \
   cargo test --locked -p erp4us-article-catalog --test owner_catalog
 ```
 
-The default test has no network or credentials. The existing pinned consumer
+With `--rust-example` the [executable Rust consumer](examples/classified_search.rs)
+emits a serialized request to the Python transport and reads each genuine
+response back before requesting another page. The driver asserts that it
+finishes paging and displays truncation even on the final page. The default
+Rust test has no network or credentials. The existing pinned consumer
 rehearsal and historical #66 fixture retain their original scope.
 
 [openapi]: https://github.com/erp4us-org/erp4us/blob/19d2ab059294a1abd67e6c1fa65ac80789ad0237/contracts/openapi/master-data-v1.yaml

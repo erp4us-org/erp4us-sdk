@@ -4,11 +4,46 @@ import argparse
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 from urllib.parse import urlencode
 
 OWNER = "19d2ab059294a1abd67e6c1fa65ac80789ad0237"
+
+
+def run_rust_example(combined, request, reader):
+    """Send exactly the Rust example's serialized requests to the live owner."""
+    first = combined[0]
+    segments = first["path"].split("/")
+    criterion, = first["request"]["criteria"]
+    command = [
+        "cargo", "run", "--quiet", "--locked", "-p", "erp4us-article-catalog",
+        "--example", "classified_search", "--", segments[4], segments[6],
+        first["request"]["query"], criterion["attribute_id"], criterion["value"],
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as consumer:
+        try:
+            for expected in combined:
+                ready, _, _ = select.select([consumer.stdout], [], [], 60)
+                assert ready, "Rust consumer did not produce its next request"
+                outgoing = json.loads(consumer.stdout.readline())
+                assert outgoing == {key: expected[key] for key in ("path", "request")}
+                status, _, body = request(
+                    outgoing["path"], json.dumps(outgoing["request"]).encode(), bearer=reader,
+                )
+                assert status == 200 and body == expected["response"]
+                consumer.stdin.write(json.dumps(body) + "\n")
+                consumer.stdin.flush()
+            remaining, displayed = consumer.communicate(timeout=10)
+            assert consumer.returncode == 0 and not remaining
+            assert displayed.count("Results may be incomplete") == len(combined)
+            assert all(row["sku"] in displayed for page in combined for row in page["response"]["items"])
+        finally:
+            if consumer.poll() is None:
+                consumer.kill()
+    print("Rust classified search paged live and displayed truncation on both pages")
 
 
 def main():
@@ -17,6 +52,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--fixture-identity-dir", type=Path, required=True)
+    parser.add_argument("--rust-example", action="store_true", help="run the Rust consumer from the SDK checkout")
     args = parser.parse_args()
     root = args.owner_root.resolve()
     head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
@@ -89,6 +125,8 @@ def main():
     empty = [exchange for exchange in classified if exchange["request"]["query"] == "hydraulic pump"]
     assert len(browse) == len(facets) == len(combined) == 2
     assert [exchange["response"]["truncated"] for exchange in empty] == [False, True]
+    if args.rust_example:
+        run_rust_example(combined, request, reader)
     args.output.write_text(json.dumps({
         "owner_revision": OWNER,
         "scope": {"X-Erp4us-Tenant": TENANT, "X-Erp4us-Organization": ORGANIZATION},
