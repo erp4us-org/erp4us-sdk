@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/erp4us-article-catalog",
     "crates/erp4us-identity",
     "crates/erp4us-messaging",
 ]
