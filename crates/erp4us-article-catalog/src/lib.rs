@@ -10,6 +10,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+mod classified;
+pub use classified::*;
+
 pub const BROWSE_PATH: &str = "/v1/articles";
 pub const SEARCH_PATH: &str = "/v1/articles:search";
 
@@ -23,6 +26,13 @@ pub enum ValidationError {
     Name,
     SearchText,
     Position,
+    ClassRevision,
+    AttributeId,
+    Criteria,
+    FacetValue,
+    Interval,
+    Decimal,
+    Unit,
 }
 
 impl fmt::Display for ValidationError {
@@ -33,6 +43,13 @@ impl fmt::Display for ValidationError {
             Self::Name => "invalid Article catalog name",
             Self::SearchText => "invalid Article catalog search text",
             Self::Position => "invalid or repeated Article catalog continuation",
+            Self::ClassRevision => "invalid exact class revision",
+            Self::AttributeId => "invalid or repeated attribute ID",
+            Self::Criteria => "too many Article catalog criteria",
+            Self::FacetValue => "invalid Article catalog facet value",
+            Self::Interval => "reversed Article catalog interval",
+            Self::Decimal => "noncanonical Article catalog decimal",
+            Self::Unit => "invalid Article catalog unit code",
         };
         formatter.write_str(message)
     }
