@@ -2,8 +2,8 @@ use crate::{
     AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse,
     LayoutRevision, Location, LocationDetail, LocationPage, Movement, MovementOutcome,
     OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
-    Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
-    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
+    Page, Placement, PlacementOutcome, Reservation, ReservationOutcome, ReserveStock,
+    ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
     UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
@@ -379,7 +379,12 @@ where
         line: OrderLine,
     ) -> Result<OrderSettlementStatus, ClientError<E>> {
         let (_, status): (_, OrderSettlementStatus) = self
-            .exchange(Method::Get, format!("{}/settlement", line.path()?), None::<&()>, &[200])
+            .exchange(
+                Method::Get,
+                format!("{}/settlement", line.path()?),
+                None::<&()>,
+                &[200],
+            )
             .map_err(|error| match error {
                 ClientError::Owner(OwnerError::Conflict) => {
                     ClientError::Owner(OwnerError::LegacyReservation)

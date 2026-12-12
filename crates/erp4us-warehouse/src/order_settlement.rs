@@ -30,7 +30,10 @@ impl SettleOrderLine {
         check(self.commitments.len() <= 256, ValidationError::Limit)?;
         for bin in &self.commitments {
             check_id(bin.location_id)?;
-            check((1..=1000).contains(&bin.quantity.get()), ValidationError::Quantity)?;
+            check(
+                (1..=1000).contains(&bin.quantity.get()),
+                ValidationError::Quantity,
+            )?;
         }
         Ok(())
     }
@@ -87,7 +90,11 @@ impl OrderSettlement {
         {
             return false;
         }
-        let total: u64 = intent.commitments.iter().map(|bin| bin.quantity.get()).sum();
+        let total: u64 = intent
+            .commitments
+            .iter()
+            .map(|bin| bin.quantity.get())
+            .sum();
         let consume = intent.action == SettlementAction::Consume;
         if total > 1000
             || (consume && total == 0)
@@ -98,14 +105,18 @@ impl OrderSettlement {
         }
 
         let mut locations = HashSet::with_capacity(self.effects.len());
-        intent.commitments.iter().zip(&self.effects).all(|(bin, effect)| {
-            let quantity = bin.quantity.get() as i64;
-            effect.location_id == bin.location_id
-                && locations.insert(bin.location_id)
-                && effect.held_delta.get() == -quantity
-                && effect.physical_delta.get() == if consume { -quantity } else { 0 }
-                && effect.free_delta.get() == if consume { 0 } else { quantity }
-        })
+        intent
+            .commitments
+            .iter()
+            .zip(&self.effects)
+            .all(|(bin, effect)| {
+                let quantity = bin.quantity.get() as i64;
+                effect.location_id == bin.location_id
+                    && locations.insert(bin.location_id)
+                    && effect.held_delta.get() == -quantity
+                    && effect.physical_delta.get() == if consume { -quantity } else { 0 }
+                    && effect.free_delta.get() == if consume { 0 } else { quantity }
+            })
     }
 }
 

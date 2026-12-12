@@ -1,4 +1,4 @@
-"""Verify the Rust example against the immutable Backend #533 HTTP owners."""
+"""Verify the Rust example against the immutable Backend #533 or #535 HTTP owners."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 OWNER = "9706b6a908406eb625e684ba43706588baa69ed7"
+SETTLEMENT_OWNER = "96678f4781ea083cb949204e1f2794a987fdbb50"
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("compose.warehouse.yaml").resolve())]
 SHELL_URI = "mongodb://127.0.0.1/?directConnection=true&serverSelectionTimeoutMS=1000"
 READ = ["inventory.warehouse.read", "inventory.warehouse-stock.read"]
@@ -176,6 +177,8 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
                 process.stdin.flush()
             assert statuses == expected, (action, statuses, expected)
             error = ERRORS.get(expected[-1])
+            if action == "order_settlement" and expected[-1] == 409:
+                error = "LegacyReservation"
             assert process.wait(timeout=5) == (1 if error else 0)
             stderr.seek(0)
             assert stderr.read() == (f"warehouse owner: {error}\n" if error else "")
@@ -631,7 +634,7 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
           "actor-bound replay and Inventory restart.")
 
 
-def exercise_admission(example, inventory, sales, identity, uris, db):
+def exercise_admission(example, inventory, sales, identity, uris, db, *, settlement=False):
     scope = identity.TENANT, identity.ORGANIZATION
     foreign_scopes = [(identity.TENANT, identity.OTHER_ORGANIZATION),
                       (identity.OTHER_TENANT, identity.ORGANIZATION)]
@@ -646,11 +649,11 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
         principals = policy["principals"]
         principals.clear()
         for subject, actor, scopes, permissions in [
-            ("operator", identity.ACTOR, [scope], grants + READ + WRITE + ["sales.order.confirm"]),
-            ("other-operator", str(uuid4()), [scope], grants),
+            ("operator", identity.ACTOR, [scope], grants + READ + WRITE + SETTLE + ["sales.order.confirm"]),
+            ("other-operator", str(uuid4()), [scope], grants + SETTLE),
             ("inventory-only", str(uuid4()), [scope], RESERVE),
             ("admission-reader", str(uuid4()), [scope], ADMISSION_READ),
-            ("foreign-operator", str(uuid4()), foreign_scopes, grants),
+            ("foreign-operator", str(uuid4()), foreign_scopes, grants + SETTLE),
         ]:
             principals[subject] = {"actor_id": actor, "grants": [
                 {"tenant_id": tenant, "organization_id": organization, "permissions": permissions}
@@ -672,7 +675,7 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
                         profile=dict(contact="Fixture", address=address, delivery_address=address,
                                      payment_days=30, currency="EUR", language="de"))
         drafts = []
-        for _ in range(3):
+        for _ in range(4 if settlement else 3):
             command = dict(id=str(uuid4()), customer_id=customer["id"], sku="BOOK-1",
                            product_revision="A", pieces="10")
             line = dict(id=str(uuid4()), sku="BOOK-1", product_revision="A", pieces="10",
@@ -706,6 +709,17 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
         def stock():
             return run("stock", warehouse_id=warehouse, selection={"sku": "BOOK-1", "revision": "A"})
 
+        def lifecycle(order, expected=200, **options):
+            return run("order_settlement", expected, line=line_key(order), **options)
+
+        def settle(order, intent, expected=201, *, selected=scope, actor="operator", **options):
+            request = {
+                "scope": dict(zip(("tenant_id", "organization_id"), selected)),
+                "line": line_key(order), "actor": principals[actor]["actor_id"], "command": intent,
+            }
+            return run("settle_order_line", expected, selected=selected, actor=actor,
+                       request=request, **options)
+
         with owner_http([sales], env) as sales_port:
             headers = dict(zip(("X-Erp4us-Tenant", "X-Erp4us-Organization"), scope))
             confirmed = []
@@ -716,7 +730,7 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
                 }, headers, identity.token(subject="operator"))
                 assert reply["status"] == 200 and reply["body"]["status"] == "confirmed"
                 confirmed.append(reply["body"])
-            first, second, legacy = confirmed
+            first, second, legacy = confirmed[:3]
 
             # A pre-existing worker reservation owns the same scoped line key.
             legacy_key = dict(tenantId=scope[0], organizationId=scope[1],
@@ -799,6 +813,30 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
                     "expected_revision": revision, "name": "Renamed after admission", "active": True,
                 })
                 assert updated["revision"] == revision + 1
+                if settlement:
+                    lifecycle(legacy, 409)
+                    for order, result in zip([first, second], saved):
+                        assert lifecycle(order, actor="admission-reader") == {
+                            "admission": result, "current_warehouse_revision": revision + 1,
+                            "settlement": None,
+                        }
+                    lifecycle(first, 401, actor=None)
+                    lifecycle(first, 403, actor="inventory-only")
+                    for selected in foreign_scopes:
+                        lifecycle(first, 403, selected=selected)
+                        lifecycle(first, 404, selected=selected, actor="foreign-operator")
+                    # Admit a line for positive release using the two remaining pool pieces.
+                    run("place", 201, warehouse_id=warehouse, command={
+                        "movement_id": str(uuid4()), "location_id": bins["Z"],
+                        "expected_revision": revision + 1, "sku": "BOOK-1", "revision": "A",
+                        "direction": "put_away", "quantity": "2",
+                    })
+                    releasable = confirmed[3]
+                    release_admission = admit(releasable, intent=dict(
+                        command, expected_warehouse_revision=revision + 1,
+                    ))["result"]
+                    assert release_admission["allocated"] == "2"
+                    assert stock()["total"] == {"physical": "9", "reserved": "9", "available": "0"}
 
         # Restart Inventory over the same store, with Sales offline. The original
         # actor's exact replay must use the saved evidence, not current layout or stock.
@@ -807,9 +845,95 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
                 assert read(order, actor="admission-reader") == result
                 assert admit(order, 200) == {"outcome": "replayed", "result": result}
             admit(first, 409, intent=dict(command, expected_warehouse_revision=revision + 1))
-            assert stock() == after
+            if not settlement:
+                assert stock() == after
+            else:
+                pairs = sorted(zip([first, second], saved), key=lambda pair: pair[1]["allocated"])
+                (zero, empty), (partial, held) = pairs
+
+                def intent(admission, action):
+                    return {
+                        "action": action, "reason": "Reviewed Inventory decision",
+                        "warehouse_id": warehouse, "expected_warehouse_revision": revision + 1,
+                        "expected_order_revision": admission["order_revision"],
+                        "confirmation_event_id": admission["confirmation_event_id"],
+                        "commitments": admission["commitments"],
+                    }
+
+                consume = intent(held, "consume")
+                release_zero = intent(empty, "release")
+                release = intent(release_admission, "release")
+                settle(partial, consume, 403, actor="admission-reader")
+                for selected in foreign_scopes:
+                    settle(partial, consume, 403, selected=selected)
+                    settle(partial, consume, 404, selected=selected, actor="foreign-operator")
+                settle(legacy, consume, 409)
+                for change in (
+                    {"expected_warehouse_revision": revision}, {"expected_order_revision": 1},
+                    {"confirmation_event_id": str(uuid4())},
+                    {"commitments": list(reversed(consume["commitments"]))},
+                ):
+                    settle(partial, dict(consume, **change), 409)
+                settle(zero, intent(empty, "consume"), 409)
+                assert lifecycle(partial)["settlement"] is None
+                assert stock()["total"] == {"physical": "9", "reserved": "9", "available": "0"}
+
+                def assert_result(result, command, quantity, physical, effects):
+                    assert datetime.fromisoformat(result["recorded_at"]).utcoffset() is not None
+                    assert result == {
+                        "intent": command, "actor": identity.ACTOR, "recorded_at": result["recorded_at"],
+                        "quantity": quantity, "physical_delta": physical, "effects": effects,
+                    }
+
+                closed_zero = settle(zero, release_zero)["result"]
+                assert_result(closed_zero, release_zero, "0", "0", [])
+                assert stock()["total"] == {"physical": "9", "reserved": "9", "available": "0"}
+                consumed = settle(partial, consume, drop_commit=True)
+                assert_result(consumed, consume, "7", "-7", [
+                    {"location_id": bins[code], "physical_delta": delta, "held_delta": delta, "free_delta": "0"}
+                    for code, delta in [("A", "-4"), ("Z", "-3")]
+                ])
+                released = settle(releasable, release)["result"]
+                assert_result(released, release, "2", "0", [{
+                    "location_id": bins["Z"], "physical_delta": "0", "held_delta": "-2", "free_delta": "2",
+                }])
+                terminal = [(zero, empty, release_zero, closed_zero), (partial, held, consume, consumed),
+                            (releasable, release_admission, release, released)]
+                settled_stock = stock()
+                assert settled_stock["total"] == {"physical": "2", "reserved": "0", "available": "2"}
+                assert {row["location_id"]: (row["physical"], row["reserved"], row["available"])
+                        for row in settled_stock["buckets"] if row["location_id"]} == {
+                    bins["A"]: ("0", "0", "0"), bins["Z"]: ("2", "0", "2"),
+                }
+                updated = run("update_warehouse", warehouse_id=warehouse, command={
+                    "expected_revision": revision + 1, "name": "Renamed after settlement", "active": True,
+                })
+                assert updated["revision"] == revision + 2
+
+        if settlement:
+            with owner_http([inventory, "serve"], env) as port:
+                for order, admission, command, result in terminal:
+                    assert lifecycle(order, actor="admission-reader") == {
+                        "admission": admission, "current_warehouse_revision": revision + 2,
+                        "settlement": result,
+                    }
+                    assert read(order) == admission
+                    assert settle(order, command, 200) == {"outcome": "replayed", "result": result}
+                settle(partial, consume, 409, actor="other-operator")
+                settle(partial, dict(consume, expected_warehouse_revision=revision + 2), 409)
+                settle(partial, dict(consume, action="release"), 409)
+                assert stock() == settled_stock
+            disabled = {key: value for key, value in env.items() if key != "INVENTORY_SALES_ADMISSION_PEER"}
+            with owner_http([inventory, "serve"], disabled) as port:
+                settle(partial, consume, 503)
+                assert lifecycle(partial)["settlement"] == consumed
+            assert db('print(dbi.stock_movements.countDocuments({"_id.kind":"located-order-settlement"}));') == "3"
+            print("Pinned settlement proof passed: exact release, consume, readback, denials, conflicts, "
+                  "lost response, restart, and stock reconciliation.")
         assert db(legacy_query) == legacy_before
-        assert db('print(dbi.reservations.countDocuments({locatedAdmission:{$exists:true}}));') == "2"
+        assert db('print(dbi.reservations.countDocuments({locatedAdmission:{$exists:true}}));') == (
+            "3" if settlement else "2"
+        )
     print("Pinned Sales and Inventory proof passed: scoped admission, competing orders, legacy conflict, "
           "lost committed reply and exact replay after restart.")
 
@@ -822,13 +946,15 @@ def main():
     parser.add_argument("--example", type=Path, required=True)
     parser.add_argument("--master-data", type=Path)
     parser.add_argument("--scoped-example", type=Path)
+    parser.add_argument("--settlement", action="store_true", help="run the joined #535 settlement proof")
     args = parser.parse_args()
     if bool(args.master_data) != bool(args.scoped_example):
         parser.error("--master-data and --scoped-example must be supplied together")
     root = args.owner_root.resolve()
     head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
-    if head != OWNER or subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD"]).returncode:
-        parser.error(f"the owner checkout must be clean at {OWNER}")
+    expected_owner = SETTLEMENT_OWNER if args.settlement else OWNER
+    if head != expected_owner or subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD"]).returncode:
+        parser.error(f"the owner checkout must be clean at {expected_owner}")
     sys.path.insert(0, str(root / "tests/integration"))
     import identity_fixture
     from inventory_stock_threshold import inventory_http
@@ -841,10 +967,11 @@ def main():
         except OSError:
             parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
         shared = (args.scoped_example.resolve(), args.master_data.resolve(), root) if args.master_data else None
-        exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http,
-                 uris, db, shared=shared)
+        if not args.settlement:
+            exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http,
+                     uris, db, shared=shared)
         exercise_admission(args.example.resolve(), args.inventory.resolve(), args.sales.resolve(),
-                           identity_fixture, uris, db)
+                           identity_fixture, uris, db, settlement=args.settlement)
 
 
 if __name__ == "__main__":

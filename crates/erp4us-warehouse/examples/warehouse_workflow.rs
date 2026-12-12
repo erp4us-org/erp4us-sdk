@@ -1,9 +1,10 @@
 //! JSON-lines bridge to an application's authenticated HTTP adapter.
 //! See the crate README and the live Inventory workflow for the exchange protocol.
 
+use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
     AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, OrderLine,
-    Placement, Request, ReserveStock, Response, ReverseTransfer, Scope, SettleReservation,
+    OrderSettlementRequest, Placement, Request, ReserveStock, ReverseTransfer, SettleReservation,
     StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
 };
 use serde::Deserialize;
@@ -72,6 +73,12 @@ enum Action {
     OrderAdmission {
         line: OrderLine,
     },
+    OrderSettlement {
+        line: OrderLine,
+    },
+    SettleOrderLine {
+        request: OrderSettlementRequest,
+    },
     Reservation {
         warehouse_id: Uuid,
         reservation_id: Uuid,
@@ -109,7 +116,7 @@ fn run(
     let mut line = String::new();
     input.read_line(&mut line)?;
     let operation: Operation = serde_json::from_str(&line)?;
-    let mut client = Client::new(operation.scope, |scope: Scope, request: Request| {
+    let mut transport = ScopedTransport::new(operation.scope, |scope: Scope, request: Request| {
         writeln!(
             output,
             "{}",
@@ -121,9 +128,11 @@ fn run(
         let reply: Reply = serde_json::from_str(&line)?;
         Ok::<_, io::Error>(Response {
             status: reply.status,
+            location: None,
             body: serde_json::to_vec(&reply.body)?,
         })
-    })?;
+    });
+    let mut client = Client::with_transport(&mut transport)?;
     let result = match operation.action {
         Action::Warehouses { prefix, limit } => {
             let mut rows = Vec::new();
@@ -184,6 +193,8 @@ fn run(
         } => json!(client.reserve(warehouse_id, &command)?),
         Action::AdmitOrderLine { line, command } => json!(client.admit_order_line(line, &command)?),
         Action::OrderAdmission { line } => json!(client.order_admission(line)?),
+        Action::OrderSettlement { line } => json!(client.order_settlement(line)?),
+        Action::SettleOrderLine { request } => json!(client.settle_order_line(&request)?),
         Action::Reservation {
             warehouse_id,
             reservation_id,

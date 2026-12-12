@@ -34,6 +34,16 @@ Use `OrderLine` with both Sales IDs and call `Client::admit_order_line` with an 
 
 Keep the original `OrderLine`, command, scope and verified actor for manual replay. A transport failure, invalid success response or `503` can leave the outcome unknown. Read the admission or manually retry the identical PUT with the original revisions. `Committed` (`201`) and `Replayed` (`200`) carry the same evidence; a changed actor, destination or revision, or a preceding legacy reservation, can return the redacted `Conflict` (`409`). The SDK sends each operation once.
 
+## Located Sales order commitment settlement
+
+The settlement methods target [Inventory v1 at Backend #535](https://github.com/erp4us-org/erp4us/blob/96678f4781ea083cb949204e1f2794a987fdbb50/contracts/openapi/inventory-v1.yaml). Use `Client::with_transport` to share a scoped owner adapter.
+
+1. Read `Client::order_settlement(line)` with `inventory.reservation.read`. The snapshot has the immutable `admission`, the `current_warehouse_revision` and the optional terminal `settlement`. A null settlement means open, even when allocation was zero. `OwnerError::LegacyReservation` (`409` on this GET) means use the original legacy reservation workflow; `NotFound` (`404`) means no claim in the selected scope.
+2. After reviewing the result, explicitly choose `Release` or `Consume` and give a `SettlementReason`. Build `SettleOrderLine` with the admitted warehouse, confirmed Sales revision and event ID, original commitments in their returned order, and the reviewed **current** layout revision. Release restores the allocated pieces to free stock in their original bins and can close a zero allocation. Consume requires a positive allocation and posts precisely those pieces as Inventory outflow, leaving free stock unchanged. Original requested, allocated and shortage amounts never change. The per-bin `effects` are historical physical, held and free deltas; read `Client::stock` for current balances.
+3. Keep the `OrderSettlementRequest` (scope, line, verified actor and exact command) before calling `Client::settle_order_line`. The adapter must supply that actor's identity; Inventory verifies it independently. The write requires `inventory.warehouse-stock.settle` and Inventory's opt-in Sales admission configuration. `Committed` (`201`) and `Replayed` (`200`) carry the same immutable terminal result. The SDK checks the echoed intent, actor and deltas. There is no Sales shipment, cancellation or Manufacturing posting.
+
+If a write returns a transport failure, `Unavailable` (`503`) or an invalid success response, it may have committed. Read back the lifecycle or manually resubmit the **unchanged** request with the original verified actor. The SDK never retries or refreshes revisions automatically. A write `Conflict` (`409`) can mean a stale revision, a legacy claim, mismatched admission evidence, zero consumption, or a different terminal intent or actor. Read status before reviewing a new decision. An exact replay continues to use the original revision after later edits.
+
 ## Runnable workflow
 
 `examples/warehouse_workflow.rs` uses the typed client for all operations. Its first stdin line is an action, for example:
@@ -56,6 +66,8 @@ For `action: "admit_order_line"` supply `line` and `command`, for example:
 
 For `action: "order_admission"` use the same `line` and omit `command`. The PUT emits `{"outcome":"committed","result":…}` or `{"outcome":"replayed","result":…}`; the GET returns the evidence directly.
 
+For `action: "order_settlement"` supply `line`. For `action: "settle_order_line"` supply `request` with `scope` (matching the outer adapter scope), `line`, `actor` (the authenticated actor's UUID), and `command` with `action`, `reason`, `warehouse_id`, `expected_warehouse_revision`, `expected_order_revision`, `confirmation_event_id` and `commitments`. The result uses the same GET and PUT output shapes as admission, with lifecycle or terminal evidence respectively.
+
 The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owners with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owners from a clean checkout at `9706b6a908406eb625e684ba43706588baa69ed7` with `cargo build --locked -p inventory -p sales`. From the SDK root:
 
 ```sh
@@ -69,3 +81,5 @@ python3 -B tests/integration/warehouse_workflow.py \
 ```
 
 The workflow removes its Compose project and volumes on exit. The admission fixture seeds Sales drafts and a legacy reservation. Sales confirms the drafts through HTTP; competing SDK writes allocate located stock through Inventory. The adapter drops one committed response; after restarting Inventory against the same replica set with Sales offline, an exact retry returns the saved result without another hold.
+
+For the joined settlement proof, build Inventory and Sales from `96678f4781ea083cb949204e1f2794a987fdbb50` and add `--settlement` to the same command. This is the `order-settlement-owner` CI job. It also checks denied reads and writes, stale and conflicting requests, release and consume with zero and partial shortages, per-bin balance reconciliation, and exact replay after a lost response and Inventory restart.

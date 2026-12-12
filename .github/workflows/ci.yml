@@ -201,19 +201,56 @@ jobs:
           python -B tests/integration/article_catalog_workflow.py "$owner" \
             --master-data "$TMPDIR/article-owner-target/debug/master-data" \
             --example target/debug/examples/catalog_workflow
+  order-settlement-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out Inventory and Sales at Backend #535
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: 96678f4781ea083cb949204e1f2794a987fdbb50
+          path: backend-settlement-owner
+          persist-credentials: false
+      - run: cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+      - working-directory: backend-settlement-owner
+        run: cargo build --locked -p inventory -p sales
+      - name: Reconcile terminal settlement through real owners and MongoDB
+        env:
+          COMPOSE_PROJECT_NAME: sdk-settlement-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 -B tests/integration/warehouse_workflow.py --settlement \
+            --owner-root backend-settlement-owner \
+            --inventory backend-settlement-owner/target/debug/inventory \
+            --sales backend-settlement-owner/target/debug/sales \
+            --example target/debug/examples/warehouse_workflow
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-settlement-owner diff --exit-code -- Cargo.lock
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner]
+    needs: [rust, contracts, warehouse-owner, order-settlement-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
           RUST_RESULT: ${{ needs.rust.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
+          SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
         run: |
           printf 'rust=%s contracts=%s warehouse-owner=%s\n' "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
+          test "$SETTLEMENT_RESULT" = success
