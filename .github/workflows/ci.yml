@@ -18,8 +18,8 @@ jobs:
       - name: Verify standalone dependency resolution
         run: cargo metadata --locked --format-version 1 > /dev/null
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing -- -D warnings
-      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing
+      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-owner-http/hyper-transport -- -D warnings
+      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-owner-http/hyper-transport
       - name: Exercise awaitable owner reads with pinned Inventory HTTP dependencies
         env:
           BACKEND_OWNER_HTTP_REVISION: dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888

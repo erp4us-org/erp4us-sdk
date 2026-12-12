@@ -91,14 +91,23 @@ for this query position; it is distinct from a missing revision or a scope denia
 
 ## Adopt on the existing BOM paths
 
-1. In a Rust consumer for the owner routes, bind a Manufacturing peer to the
-   configured owner origin. Reuse the bounded adapter pattern in the
-   [Inventory owner-read recipe](../../docs/migration/async-inventory-owner-reads.md):
+1. In a Rust consumer for the owner routes, enable `hyper-transport` on the
+   pinned `erp4us-owner-http` dependency and bind a peer to the configured
+   internal Manufacturing address. Use the original verified bearer and
+   selected scope. Unlike Inventory's gross preview, these reads need
+   structured `400`, `409` and `422` bodies as well as `200`; pass the supplied
+   byte cap for all four. An oversized body returns a transport error and
+   cannot provide problem evidence.
 
    ```rust
+   let peer = erp4us_owner_http::hyper_transport::Peer::new(
+       manufacturing_address, manufacturing_host, owner_deadline,
+   )?;
    let transport = erp4us_manufacturing::AsyncScopedTransport::new(
        scope,
-       |scope, request, max_bytes| manufacturing_peer.get(scope, request, max_bytes),
+       |scope, request, max_bytes| {
+           peer.send(&verified_bearer, scope, request, max_bytes, &[200, 400, 409, 422])
+       },
    );
    let bom = erp4us_manufacturing::AsyncClient::with_transport(transport);
    let page = bom.directory(&filters, None).await?;
@@ -113,8 +122,10 @@ for this query position; it is distinct from a missing revision or a scope denia
    for reverse navigation with the selected mode and `as_of`. The existing
    [browser BOM API adapter][ui-adapter] uses the legacy revision and preview
    routes; an explorer can use the same verified scope and the v1.1 owner
-   operations, without changing that planning/preview flow. The Rust client
-   is for Rust callers; browser clients use Manufacturing's OpenAPI directly.
+   operations, without changing that planning/preview flow. The Rust transport
+   is for trusted internal calls; browser clients use Manufacturing's OpenAPI
+   through the existing API adapter. The synchronous authoring transport keeps
+   its existing methods and owner-specific request type.
 3. Use the reviewed SDK Git SHA and commit the consumer lockfile. Verify the
    exact source with `cargo metadata --locked --format-version 1`, then run
    the adopting consumer's tests against the configured owner, including a

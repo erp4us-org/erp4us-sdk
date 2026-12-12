@@ -4,7 +4,7 @@ use crate::{Method, Request, Response, ResponseMetadata, ResponseWithMetadata, S
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Method as HttpMethod, Request as HttpRequest, Uri,
-    body::Bytes,
+    body::{Body, Bytes},
     client::conn::http1,
     header::{self, HeaderValue},
     http::uri::Authority,
@@ -194,6 +194,9 @@ async fn exchange(
             .collect()
     };
     let body = if body_statuses.contains(&status) {
+        if body.size_hint().lower() > max_response_bytes as u64 {
+            return Err(Error::ResponseTooLarge);
+        }
         Limited::new(body, max_response_bytes)
             .collect()
             .await
@@ -248,3 +251,74 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn preserves_the_original_bearer_and_marks_the_wire_header_sensitive() {
+        let peer = Peer::new("[::1]:8090", "[::1]", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("bEaReR synthetic-verified-caller");
+        let scope = Scope {
+            tenant_id: Uuid::from_u128(1),
+            organization_id: Uuid::from_u128(2),
+        };
+        let request = Request {
+            method: Method::Get,
+            path: "/v1/items/A%2fb".into(),
+            query: Some(json!({"active": true, "limit": 1, "q": "A%2f+ ä"})),
+            body: None,
+        };
+        let wire = peer.request(&bearer, scope, request).unwrap();
+        assert_eq!(
+            wire.uri().path_and_query().unwrap().as_str(),
+            "/v1/items/A%2fb?active=true&limit=1&q=A%252f%2B+%C3%A4"
+        );
+        assert_eq!(wire.headers()[header::AUTHORIZATION], bearer);
+        assert!(wire.headers()[header::AUTHORIZATION].is_sensitive());
+        assert!(!format!("{wire:?}").contains("synthetic-verified-caller"));
+    }
+
+    #[test]
+    fn rejects_targets_without_a_single_source_for_path_and_query() {
+        for path in [
+            "http://other-owner/path",
+            "//other-owner/path",
+            r"/\other-owner/path",
+            "/path#fragment",
+            "/path?existing=1",
+            "/path with spaces",
+            "*",
+        ] {
+            assert_eq!(
+                request_target(path.into(), None),
+                Err(Error::InvalidRequest)
+            );
+        }
+        for query in [
+            json!({"q": ["one", "two"]}),
+            json!({"q": null}),
+            json!("q=x"),
+        ] {
+            assert_eq!(
+                request_target("/v1/items".into(), Some(query)),
+                Err(Error::InvalidRequest)
+            );
+        }
+        for address in [
+            "owner",
+            "owner:0",
+            "owner:65536",
+            "user@owner:80",
+            "owner:80/path",
+        ] {
+            assert!(matches!(
+                Peer::new(address, "owner", Duration::from_secs(3)),
+                Err(Error::InvalidPeer)
+            ));
+        }
+    }
+}
