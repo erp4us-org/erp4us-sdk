@@ -1,7 +1,8 @@
 use crate::{
-    Browse, CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail,
-    LocationPage, Page, Placement, PlacementOutcome, Stock, StockSelection, UpdateLocation,
-    UpdateWarehouse, ValidationError, Warehouse,
+    Browse, CreateLocation, CreateWarehouse, JournalBrowse, LayoutRevision, Location,
+    LocationDetail, LocationPage, Movement, MovementOutcome, Page, Placement, PlacementOutcome,
+    ReverseTransfer, Stock, StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
+    ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
@@ -150,7 +151,7 @@ where
     }
 
     pub fn warehouses(&mut self, browse: &Browse) -> Result<Page<Warehouse>, ClientError<E>> {
-        self.check_continuation(browse, None)?;
+        self.check_continuation(browse.continuation.as_ref(), None)?;
         let (_, wire): (_, WirePage<Warehouse>) =
             self.exchange(Method::Get, WAREHOUSES.into(), Some(browse), &[200])?;
         if !wire.rows.iter().all(valid_warehouse) {
@@ -234,7 +235,7 @@ where
             #[serde(flatten)]
             page: WirePage<Location>,
         }
-        self.check_continuation(browse, Some(warehouse_id))?;
+        self.check_continuation(browse.continuation.as_ref(), Some(warehouse_id))?;
         let (_, wire): (_, Wire) = self.exchange(
             Method::Get,
             format!("{}/locations", warehouse_path(warehouse_id)?),
@@ -355,31 +356,109 @@ where
         warehouse_id: Uuid,
         command: &Placement,
     ) -> Result<PlacementOutcome, ClientError<E>> {
+        check_id(command.location_id)?;
+        command.item.validate()?;
+        command.quantity.validate_posting()?;
+        self.post_movement(
+            format!("{}/stock-placements", warehouse_path(warehouse_id)?),
+            command.movement_id,
+            command,
+        )
+    }
+
+    /// Read one page of committed movements. Refresh from the start to see
+    /// new postings. Inventory verifies the scope; rows carry no scope echo.
+    pub fn journal(
+        &mut self,
+        warehouse_id: Uuid,
+        browse: &JournalBrowse,
+    ) -> Result<Page<Movement, JournalBrowse>, ClientError<E>> {
+        self.check_continuation(browse.continuation.as_ref(), Some(warehouse_id))?;
+        let (_, wire) = self.exchange(
+            Method::Get,
+            format!("{}/stock-movements", warehouse_path(warehouse_id)?),
+            Some(browse),
+            &[200],
+        )?;
+        browse
+            .page(
+                wire,
+                Continuation {
+                    scope: self.scope,
+                    warehouse_id: Some(warehouse_id),
+                    warehouse_revision: None,
+                },
+            )
+            .ok_or(ClientError::InvalidResponse)
+    }
+
+    /// Send once using the reviewed layout revision. Retain the original
+    /// command, warehouse, scope and verified actor for manual replay.
+    pub fn transfer(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &Transfer,
+    ) -> Result<MovementOutcome, ClientError<E>> {
+        check_id(command.source_location_id)?;
+        check_id(command.destination_location_id)?;
+        check(
+            command.source_location_id != command.destination_location_id,
+            ValidationError::Locations,
+        )?;
+        check(
+            valid_name(&command.business_reference),
+            ValidationError::BusinessReference,
+        )?;
+        command.item.validate()?;
+        command.quantity.validate_posting()?;
+        self.post_movement(
+            format!("{}/stock-transfers", warehouse_path(warehouse_id)?),
+            command.movement_id,
+            command,
+        )
+    }
+
+    /// Send one linked compensation using the reviewed layout revision.
+    /// Inventory checks the original transfer and the current free stock.
+    pub fn reverse_transfer(
+        &mut self,
+        warehouse_id: Uuid,
+        transfer_id: Uuid,
+        command: &ReverseTransfer,
+    ) -> Result<MovementOutcome, ClientError<E>> {
+        check_id(transfer_id)?;
+        check(valid_name(&command.reason), ValidationError::Reason)?;
+        self.post_movement(
+            format!(
+                "{}/stock-transfers/{transfer_id}/reversals",
+                warehouse_path(warehouse_id)?
+            ),
+            command.movement_id,
+            command,
+        )
+    }
+
+    fn post_movement(
+        &mut self,
+        path: String,
+        expected_id: Uuid,
+        command: &impl Serialize,
+    ) -> Result<MovementOutcome, ClientError<E>> {
         #[derive(Deserialize)]
         struct Acknowledgment {
             #[serde(deserialize_with = "id")]
             movement_id: Uuid,
         }
-        check_id(command.movement_id)?;
-        check_id(command.location_id)?;
-        command.item.validate()?;
-        check(
-            (1..=1_000_000).contains(&command.quantity.get()),
-            ValidationError::Quantity,
-        )?;
-        let (status, ack): (_, Acknowledgment) = self.exchange(
-            Method::Post,
-            format!("{}/stock-placements", warehouse_path(warehouse_id)?),
-            Some(command),
-            &[200, 201],
-        )?;
+        check_id(expected_id)?;
+        let (status, ack): (_, Acknowledgment) =
+            self.exchange(Method::Post, path, Some(command), &[200, 201])?;
         let movement_id = ack.movement_id;
         let outcome = if status == 201 {
-            PlacementOutcome::Committed { movement_id }
+            MovementOutcome::Committed { movement_id }
         } else {
-            PlacementOutcome::Replayed { movement_id }
+            MovementOutcome::Replayed { movement_id }
         };
-        self.checked(movement_id == command.movement_id, outcome)
+        self.checked(movement_id == expected_id, outcome)
     }
 
     fn exchange<R: DeserializeOwned>(
@@ -422,10 +501,10 @@ where
 
     fn check_continuation(
         &self,
-        browse: &Browse,
+        continuation: Option<&Continuation>,
         warehouse_id: Option<Uuid>,
     ) -> Result<(), ClientError<E>> {
-        if let Some(position) = &browse.continuation {
+        if let Some(position) = continuation {
             if position.scope != self.scope {
                 return Err(ClientError::ScopeMismatch);
             }

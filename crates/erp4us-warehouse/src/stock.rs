@@ -56,6 +56,10 @@ impl Each {
     pub fn get(self) -> u64 {
         self.0
     }
+
+    pub(crate) fn validate_posting(self) -> Result<(), ValidationError> {
+        check((1..=1_000_000).contains(&self.get()), ValidationError::Quantity)
+    }
 }
 
 impl TryFrom<String> for Each {
@@ -194,7 +198,9 @@ pub struct Placement {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum PlacementOutcome {
+pub enum MovementOutcome {
     Committed { movement_id: Uuid },
     Replayed { movement_id: Uuid },
 }
+
+pub use MovementOutcome as PlacementOutcome;

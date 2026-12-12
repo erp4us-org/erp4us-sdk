@@ -1,21 +1,26 @@
-//! Scoped client for the Inventory owner's [warehouse layout and stock HTTP API].
+//! Scoped client for the Inventory owner's [warehouse HTTP API].
 //!
-//! [warehouse layout and stock HTTP API]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/warehouses-v1.md
+//! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/warehouses-v1.md
 
 mod browse;
 mod client;
+mod journal;
 mod layout;
 mod stock;
 
 pub use browse::{Browse, LocationPage, Page};
 pub use client::{Client, ClientError, Method, OwnerError, Request, Response, Scope};
+pub use journal::{
+    JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
+    MovementReferences, ReverseTransfer, Transfer,
+};
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,
     UpdateWarehouse, Warehouse,
 };
 pub use stock::{
-    Bucket, Direction, Each, Item, Placement, PlacementOutcome, Quantities, Stock, StockSelection,
-    Unit,
+    Bucket, Direction, Each, Item, MovementOutcome, Placement, PlacementOutcome, Quantities, Stock,
+    StockSelection, Unit,
 };
 
 use serde::{Deserialize, Deserializer, de::Error};
@@ -32,6 +37,9 @@ pub enum ValidationError {
     Revision,
     Item,
     Quantity,
+    Locations,
+    BusinessReference,
+    Reason,
 }
 
 impl fmt::Display for ValidationError {

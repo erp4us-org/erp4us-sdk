@@ -23,9 +23,9 @@ pub(crate) struct Continuation {
 }
 
 #[derive(Debug)]
-pub struct Page<T> {
+pub struct Page<T, C = Browse> {
     pub rows: Vec<T>,
-    pub next: Option<Browse>,
+    pub next: Option<C>,
 }
 
 #[derive(Debug)]
@@ -47,10 +47,7 @@ impl Browse {
             prefix.as_deref().is_none_or(valid_code),
             ValidationError::Code,
         )?;
-        check(
-            limit.is_none_or(|value| (1..=50).contains(&value)),
-            ValidationError::Limit,
-        )?;
+        check_limit(limit)?;
         Ok(Self {
             prefix,
             limit,
@@ -95,4 +92,11 @@ impl Browse {
             }),
         })
     }
+}
+
+pub(crate) fn check_limit(limit: Option<u8>) -> Result<(), ValidationError> {
+    check(
+        limit.is_none_or(|value| (1..=50).contains(&value)),
+        ValidationError::Limit,
+    )
 }
