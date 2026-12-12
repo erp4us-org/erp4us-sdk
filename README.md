@@ -8,7 +8,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog types](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
-- `crates/erp4us-warehouse`: [opt-in Inventory HTTP warehouse, stock journal and transfer client](crates/erp4us-warehouse/README.md) for Rust consumers.
+- `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md) for Rust consumers.
 - `third-party/nkeys-compat`: existing workspace dependency patch; retain until upstream compatibility is reviewed.
 - `contracts/schemas/nats-envelope-v1.json`: authoritative shared protocol schema; see [contract ownership](#contract-ownership).
 - The Article schema and example are compatibility fixtures for the Master Data contract.

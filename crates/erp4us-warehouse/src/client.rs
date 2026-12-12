@@ -2,8 +2,7 @@ use crate::{
     Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse, LayoutRevision, Location,
     LocationDetail, LocationPage, Movement, MovementOutcome, Page, Placement, PlacementOutcome,
     Reservation, ReservationOutcome, ReserveStock, ReverseTransfer, SettleReservation, Settlement,
-    Stock, StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
-    ValidationError, Warehouse,
+    Stock, StockSelection, Transfer, UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
@@ -409,7 +408,10 @@ where
     ) -> Result<ReservationOutcome<Settlement>, ClientError<E>> {
         let (status, settlement): (_, Settlement) = self.exchange(
             Method::Put,
-            format!("{}/settlement", reservation_path(warehouse_id, reservation_id)?),
+            format!(
+                "{}/settlement",
+                reservation_path(warehouse_id, reservation_id)?
+            ),
             Some(command),
             &[200, 201],
         )?;

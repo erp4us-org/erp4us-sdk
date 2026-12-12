@@ -1,4 +1,6 @@
-use crate::{Each, Item, LayoutRevision, MovementQuantity, Unit, ValidationError, check, id, valid_name};
+use crate::{
+    Each, Item, LayoutRevision, MovementQuantity, Unit, ValidationError, check, id, valid_name,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

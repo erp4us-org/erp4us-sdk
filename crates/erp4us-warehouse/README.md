@@ -1,6 +1,6 @@
 # Inventory warehouse and stock client
 
-This crate tracks the Inventory owner merged in Backend #529: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
+This crate tracks the Inventory owner merged in Backend #531: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
 
 Bind a `Client` to a tenant/organization `Scope` and supply an application HTTP adapter. The adapter sends one copy of each scope header, authenticates the actor with a bearer token, percent-encodes query parameters and sends write bodies as JSON. Use a configured trusted Inventory origin and bounded request/response sizes and deadlines. Do not follow redirects, cache responses, log credentials or automatically retry writes. The owner returns the access decision; successful layout or stock reads confer no write authority. Inventory must run `provision-warehouse` before serving the routes.
 
@@ -18,6 +18,14 @@ The journal preserves catalog and legacy article identities, recorded actors and
 
 For manual replay after an uncertain result, retain the original `Placement`, `Transfer` or `ReverseTransfer`, including the original transfer path for reversal, warehouse, scope and verified actor. The client sends each write once. `Committed` (`201`) and `Replayed` (`200`) acknowledge the movement UUID; refresh stock and the journal separately. `Conflict` (`409`) has no stable reason code. Re-read before asking the user to confirm a new intent. Re-run `inventory provision-warehouse` when upgrading from the placement-only owner; existing movements need no backfill.
 
+## Located allocation and settlement
+
+- `Client::reserve` requires `inventory.warehouse-stock.reserve`. Submit a `ReserveStock` with a caller-generated reservation UUID, one active bin, the reviewed layout revision, exact catalog `Item`, 1–1,000,000 whole EA and a `BusinessReference`. Inventory holds only free stock in that bin. `Allocation` reports the immutable requested, allocated and shortage amounts, including partial and zero allocations. Shortage is neither replenished automatically nor sourced from other bins, the pool or expected receipts.
+- `Client::reservation` requires `inventory.warehouse-stock.reservation.read`. Read by warehouse and reservation UUID. The original amount is still held only while `settlement` is `None`. Allocation and settlement evidence includes the recorded actor and time. These facts are read here; journal paging retains its existing movement semantics.
+- `Client::settle` requires `inventory.warehouse-stock.settle`. Submit a `SettleReservation` with a `SettlementAction` and `SettlementReason`. `Release` frees the entire allocated quantity in the same bin, including closing a zero allocation. `Consume` removes the entire positive allocation from physical stock, leaving free stock unchanged. Both are terminal and settle the allocation rather than the original demand. Inventory supplies the quantity and signed physical delta; no layout revision is sent for settlement.
+
+`ReservationOutcome::Committed` (`201`) records a new fact; `Replayed` (`200`) returns the same saved fact. Persist the original intent, IDs, scope and verified actor before sending if you need to replay an uncertain write. An identical allocation replay still returns the historical allocation after settlement or layout changes. To see the current state, read the reservation and stock from Inventory. Writes are sent once; conflicts and transport/owner errors are reported without exposing response bodies or adapter details. These operations do not post legacy Sales, production or dispatch commitments.
+
 ## Runnable workflow
 
 `examples/warehouse_workflow.rs` uses the typed client for all operations. Its first stdin line is an action, for example:
@@ -30,7 +38,9 @@ For each stdout `{"headers": …, "request": …}` record, send one reply on std
 
 Use `action: "journal"` with `warehouse_id` and optional `limit` to traverse journal pages. For `action: "transfer"` supply `warehouse_id` and a `command` with the fields in the owner contract. For `action: "reverse_transfer"` supply `warehouse_id`, `transfer_id` and a `command` containing `movement_id`, `expected_revision` and `reason`. The example's write results are `{"outcome":"committed","movement_id":"…"}` or `{"outcome":"replayed","movement_id":"…"}`.
 
-The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owner with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owner from a clean checkout at `6278a4a7e58f1a879a009664f3e78fd2c6cc7de8` with `cargo build --locked -p inventory`. From the SDK root:
+For `action: "reserve"` supply `warehouse_id` and a `command` containing `reservation_id`, `location_id`, `expected_revision`, `sku`, optional `revision`, `quantity` (a canonical decimal string) and `business_reference`. For `action: "reservation"` supply `warehouse_id` and `reservation_id`. For `action: "settle"` add `command`, for example `{"action":"release","reason":"Pick cancelled"}`. Allocation and settlement writes emit `{"outcome":"committed","result":…}` or `{"outcome":"replayed","result":…}` with the typed owner evidence under `result`.
+
+The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owner with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owner from a clean checkout at `a3a42bb3d672fad46011e527a50b197c449217df` with `cargo build --locked -p inventory`. From the SDK root:
 
 ```sh
 cargo build --locked -p erp4us-warehouse --example warehouse_workflow

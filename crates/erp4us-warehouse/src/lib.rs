@@ -20,8 +20,8 @@ pub use layout::{
     UpdateWarehouse, Warehouse,
 };
 pub use reservation::{
-    Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock, SettleReservation,
-    Settlement, SettlementAction, SettlementReason,
+    Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,
+    SettleReservation, Settlement, SettlementAction, SettlementReason,
 };
 pub use stock::{
     Bucket, Direction, Each, Item, MovementOutcome, Placement, PlacementOutcome, Quantities, Stock,

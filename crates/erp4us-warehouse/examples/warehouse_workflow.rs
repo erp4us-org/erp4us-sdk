@@ -2,8 +2,9 @@
 //! See the crate README and the live Inventory workflow for the exchange protocol.
 
 use erp4us_warehouse::{
-    Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, Placement, Request, Response,
-    ReverseTransfer, Scope, StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
+    Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, Placement, Request,
+    ReserveStock, Response, ReverseTransfer, Scope, SettleReservation, StockSelection, Transfer,
+    UpdateLocation, UpdateWarehouse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +60,19 @@ enum Action {
     Place {
         warehouse_id: Uuid,
         command: Placement,
+    },
+    Reserve {
+        warehouse_id: Uuid,
+        command: ReserveStock,
+    },
+    Reservation {
+        warehouse_id: Uuid,
+        reservation_id: Uuid,
+    },
+    Settle {
+        warehouse_id: Uuid,
+        reservation_id: Uuid,
+        command: SettleReservation,
     },
     Journal {
         warehouse_id: Uuid,
@@ -157,6 +171,19 @@ fn run(
             warehouse_id,
             command,
         } => json!(client.place(warehouse_id, &command)?),
+        Action::Reserve {
+            warehouse_id,
+            command,
+        } => json!(client.reserve(warehouse_id, &command)?),
+        Action::Reservation {
+            warehouse_id,
+            reservation_id,
+        } => json!(client.reservation(warehouse_id, reservation_id)?),
+        Action::Settle {
+            warehouse_id,
+            reservation_id,
+            command,
+        } => json!(client.settle(warehouse_id, reservation_id, &command)?),
         Action::Journal {
             warehouse_id,
             limit,

@@ -1,4 +1,4 @@
-"""Verify the Rust example against the immutable Inventory #529 HTTP owner."""
+"""Verify the Rust example against the immutable Inventory #531 HTTP owner."""
 
 import argparse
 from contextlib import contextmanager
@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from urllib.parse import urlencode
 from uuid import uuid4
 
-OWNER = "6278a4a7e58f1a879a009664f3e78fd2c6cc7de8"
+OWNER = "a3a42bb3d672fad46011e527a50b197c449217df"
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("compose.warehouse.yaml").resolve())]
 SHELL_URI = "mongodb://127.0.0.1/?directConnection=true&serverSelectionTimeoutMS=1000"
 READ = ["inventory.warehouse.read", "inventory.warehouse-stock.read"]
@@ -26,6 +26,9 @@ WRITE = ["inventory.warehouse.write", "inventory.warehouse-stock.place"]
 JOURNAL = ["inventory.warehouse-stock.journal.read"]
 TRANSFER = ["inventory.warehouse-stock.transfer"]
 REVERSE = ["inventory.warehouse-stock.reverse"]
+RESERVE = ["inventory.warehouse-stock.reserve"]
+RESERVATION_READ = ["inventory.warehouse-stock.reservation.read"]
+SETTLE = ["inventory.warehouse-stock.settle"]
 ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
           404: "NotFound", 409: "Conflict", 503: "Unavailable"}
 WAREHOUSES = "/v1/inventory/warehouses"
@@ -194,13 +197,15 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
                 for tenant, organization in scopes
             ]}
 
+        all_grants = READ + WRITE + JOURNAL + TRANSFER + REVERSE + RESERVE + RESERVATION_READ + SETTLE
+        settler = str(uuid4())
         policy["principals"] = {
-            "synthetic-writer": principal(identity.ACTOR, [scope], READ + WRITE + JOURNAL + TRANSFER + REVERSE),
+            "synthetic-writer": principal(identity.ACTOR, [scope], all_grants),
             "synthetic-reader": principal(str(uuid4()), [scope], READ),
             "synthetic-journal-reader": principal(str(uuid4()), [scope], JOURNAL),
-            "synthetic-foreign": principal(str(uuid4()), [foreign_org, foreign_tenant],
-                                           READ + WRITE + JOURNAL + TRANSFER + REVERSE),
-            "synthetic-other-steward": principal(str(uuid4()), [scope], WRITE + TRANSFER),
+            "synthetic-foreign": principal(str(uuid4()), [foreign_org, foreign_tenant], all_grants),
+            "synthetic-other-steward": principal(str(uuid4()), [scope], WRITE + TRANSFER + RESERVE),
+            "synthetic-settler": principal(settler, [scope], SETTLE),
         }
         policy_path.write_text(json.dumps(policy))
         env = {**os.environ, "ERP4US_IDENTITY_POLICY": str(policy_path),
@@ -233,6 +238,17 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
 
         def journal(expected=(200,), **options):
             return run("journal", expected, warehouse_id=warehouse, **options)
+
+        def reserve(command, expected=(201,), **options):
+            return run("reserve", expected, warehouse_id=warehouse, command=command, **options)
+
+        def reservation(reservation_id, expected=(200,), **options):
+            return run("reservation", expected, warehouse_id=warehouse,
+                       reservation_id=reservation_id, **options)
+
+        def settle(reservation_id, command, expected=(201,), **options):
+            return run("settle", expected, warehouse_id=warehouse,
+                       reservation_id=reservation_id, command=command, **options)
 
         with inventory_http(inventory, env) as port:
             run("warehouses", (401,), actor=None)
@@ -344,12 +360,89 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
             assert reversed_stock["total"] == after["total"]
             assert [bucket for bucket in reversed_stock["buckets"] if bucket["location_id"] != general["id"]] == after["buckets"]
             assert stock(location_id=general["id"])["total"] == {"physical": "0", "reserved": "0", "available": "0"}
-            returned = {**movement, "movement_id": str(uuid4()), "direction": "return_to_pool"}
-            placement({**returned, "quantity": "4"}, (409,))
+
+            first = {"reservation_id": str(uuid4()), "location_id": location, "expected_revision": 4,
+                     "sku": "BOOK-1", "revision": "A", "quantity": "1", "business_reference": "PICK-10"}
+            partial = dict(first, reservation_id=str(uuid4()), quantity="3", business_reference="PICK-11")
+            zero = dict(first, reservation_id=str(uuid4()), business_reference="PICK-12")
+            release = {"action": "release", "reason": "Pick cancelled"}
+            consume = {"action": "consume", "reason": "Materials used"}
+            reserve(first, (401,), actor=None)
+            reserve(first, (403,), actor="synthetic-settler")
+            reserve(dict(first, expected_revision=3), (409,))
+            reserve(dict(first, location_id=foreign_location["id"]), (404,))
             assert stock() == reversed_stock
+
+            allocations = {}
+            for command, held, shortage in [(first, "1", "0"), (partial, "2", "1"), (zero, "0", "1")]:
+                rid = command["reservation_id"]
+                result = reserve(command)
+                assert result["outcome"] == "committed"
+                allocation = result["result"]
+                datetime.fromisoformat(allocation["recorded_at"])
+                assert allocation == {
+                    "reservation_id": rid, "location_id": location, "sku": "BOOK-1", "revision": "A",
+                    "unit": "EA", "requested": command["quantity"], "allocated": held, "shortage": shortage,
+                    "business_reference": command["business_reference"], "actor": identity.ACTOR,
+                    "recorded_at": allocation["recorded_at"],
+                }
+                allocations[rid] = allocation
+            first_id, partial_id, zero_id = allocations
+            reserve(dict(first, quantity="2"), (409,))
+            reserve(first, (409,), actor="synthetic-other-steward")
+            reservation(first_id, (403,), actor="synthetic-reader")
+            settle(first_id, release, (403,), actor="synthetic-other-steward")
+            for foreign in [foreign_org, foreign_tenant]:
+                reserve(first, (403,), selected=foreign)
+                reserve(first, (404,), selected=foreign, actor="synthetic-foreign")
+                reservation(first_id, (403,), selected=foreign)
+                reservation(first_id, (404,), selected=foreign, actor="synthetic-foreign")
+                settle(first_id, release, (403,), selected=foreign)
+                settle(first_id, release, (404,), selected=foreign, actor="synthetic-foreign")
+            run("reservation", (404,), warehouse_id=empty["id"], reservation_id=first_id)
+            assert stock(location_id=location)["total"] == {"physical": "3", "reserved": "3", "available": "0"}
+            held_stock = stock()
+            assert held_stock["total"] == {"physical": "10", "reserved": "7", "available": "3"}
+            assert held_stock["buckets"][0] == reversed_stock["buckets"][0]
+            returned = dict(movement, movement_id=str(uuid4()), direction="return_to_pool", quantity="1")
+            placement(returned, (409,))
+            transfer(dict(move, movement_id=str(uuid4()), quantity="1"), (409,))
+            run("update_location", (409,), warehouse_id=warehouse, location_id=location,
+                command={"expected_revision": 4, "name": "Bin", "active": False})
+            assert stock() == held_stock
+
+        with inventory_http(inventory, env) as port:
+            assert stock() == held_stock
+            for rid, allocation in allocations.items():
+                assert reservation(rid) == {"allocation": allocation, "settlement": None}
+            settlements = {}
+
+            def close(rid, command, quantity, delta, actor, actor_id):
+                result = settle(rid, command, actor=actor)
+                assert result["outcome"] == "committed"
+                saved = result["result"]
+                datetime.fromisoformat(saved["recorded_at"])
+                assert saved == {**command, "quantity": quantity, "physical_delta": delta,
+                                 "actor": actor_id, "recorded_at": saved["recorded_at"]}
+                settlements[rid] = saved
+                assert settle(rid, command, (200,), actor=actor) == {"outcome": "replayed", "result": saved}
+                assert reservation(rid) == {"allocation": allocations[rid], "settlement": saved}
+
+            settle(zero_id, consume, (409,))
+            close(zero_id, release, "0", "0", "synthetic-writer", identity.ACTOR)
+            assert stock() == held_stock
+            close(partial_id, consume, "2", "-2", "synthetic-writer", identity.ACTOR)
+            assert stock(location_id=location)["total"] == {"physical": "1", "reserved": "1", "available": "0"}
+            assert reservation(first_id)["settlement"] is None
+            settle(partial_id, release, (409,))
+            settle(partial_id, dict(consume, reason="Changed"), (409,))
+            close(first_id, release, "1", "0", "synthetic-settler", settler)
+            settle(first_id, release, (409,))  # same decision, different actor
+            assert stock(location_id=location)["total"] == {"physical": "1", "reserved": "0", "available": "1"}
+            placement(dict(returned, quantity="2"), (409,))
             assert placement(returned)["outcome"] == "committed"
             assert placement(returned, (200,))["outcome"] == "replayed"
-            assert stock()["buckets"][0] == before["buckets"][0]
+            assert stock()["buckets"][0] == {"location_id": None, "physical": "8", "reserved": "4", "available": "4"}
             assert stock(location_id=location)["total"] == {"physical": "0", "reserved": "0", "available": "0"}
             edited = run("update_location", warehouse_id=warehouse, location_id=location,
                          command={"expected_revision": 4, "name": "Bin", "active": False})
@@ -357,6 +450,12 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
             assert placement(movement, (200,))["outcome"] == "replayed"
 
         with inventory_http(inventory, env) as port:
+            for command in [first, partial, zero]:
+                rid = command["reservation_id"]
+                assert reservation(rid) == {"allocation": allocations[rid], "settlement": settlements[rid]}
+                assert reserve(command, (200,)) == {"outcome": "replayed", "result": allocations[rid]}
+            assert settle(partial_id, consume, (200,)) == {"outcome": "replayed", "result": settlements[partial_id]}
+            assert stock()["total"] == {"physical": "8", "reserved": "4", "available": "4"}
             assert transfer(move, (200,))["outcome"] == "replayed"
             assert reverse(original, correction, (200,))["outcome"] == "replayed"
             rows = journal((200,) * 10, limit=1, actor="synthetic-journal-reader")
@@ -390,10 +489,26 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
                                                  "business_reference": "MOVE-14", "reason": "Wrong bin"}
             assert internal[movement["movement_id"]]["kind"] == "location-placement"
 
-    assert db(f'print(dbi.balances.findOne({{_id:{json.dumps(tracked)}}}).expected)') == "2"
+    located = dict(base, locationId=location, item=dict(catalogSku="BOOK-1", productRevision="A", unit="EA"))
+    db(f'''
+        const pool = dbi.balances.findOne({{_id:{json.dumps(tracked)}}});
+        const bin = dbi.balances.findOne({{_id:{json.dumps(located)}}});
+        if (pool.onHand !== 8 || pool.available !== 4 || pool.expected !== 2 ||
+            bin.onHand !== 0 || bin.available !== 0)
+            throw Error("wrong persisted pool or bin balance");
+        const facts = dbi.stock_movements.find({{"_id.warehouse.warehouseId":"{warehouse}"}}).toArray();
+        if (facts.length !== 6) throw Error("wrong immutable reservation fact count");
+        for (const [id, quantity, delta] of {json.dumps([[first_id, 1, 0], [partial_id, 2, -2], [zero_id, 0, 0]])}) {{
+            const allocation = facts.find(e => e._id.kind === "located-allocation" && e._id.reservationId === id);
+            const settlement = facts.find(e => e._id.kind === "located-allocation-settlement" && e._id.reservationId === id);
+            if (allocation.allocated !== quantity || settlement.quantity !== quantity || settlement.physicalDelta !== delta)
+                throw Error("wrong persisted allocation or settlement");
+        }}
+    ''')
     assert db(f'print(dbi.stock_movements.countDocuments({{"_id.warehouseId":"{warehouse}"}}))') == "6"
     print("Pinned Inventory proof passed: scoped layout, stock, placement, journal paging across legacy rows, "
-          "transfer, linked reversal, conflicts, actor-bound replay and Inventory restart.")
+          "transfer, linked reversal, independent holds, terminal settlements, scoped denials, "
+          "actor-bound replay and Inventory restart.")
 
 
 def main():

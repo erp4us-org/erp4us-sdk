@@ -15,7 +15,10 @@ impl Item {
         Self::validate_identity(&self.sku, self.revision.as_deref())
     }
 
-    pub(crate) fn validate_identity(sku: &str, revision: Option<&str>) -> Result<(), ValidationError> {
+    pub(crate) fn validate_identity(
+        sku: &str,
+        revision: Option<&str>,
+    ) -> Result<(), ValidationError> {
         check(
             (1..=64).contains(&sku.len())
                 && sku
