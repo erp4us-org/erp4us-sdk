@@ -4,14 +4,18 @@
 //! tenant and organization selection across pages. Decode page types only for
 //! HTTP 200; an unavailable owner is not an empty catalog. Pages are live reads.
 //!
-//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/19d2ab059294a1abd67e6c1fa65ac80789ad0237/contracts/openapi/master-data-v1.yaml
+//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
 mod classified;
+mod detail;
+mod pageable;
 pub use classified::*;
+pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
+pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
 
 pub const BROWSE_PATH: &str = "/v1/articles";
 pub const SEARCH_PATH: &str = "/v1/articles:search";
@@ -33,6 +37,7 @@ pub enum ValidationError {
     Interval,
     Decimal,
     Unit,
+    Revision,
 }
 
 impl fmt::Display for ValidationError {
@@ -43,6 +48,7 @@ impl fmt::Display for ValidationError {
             Self::Name => "invalid Article catalog name",
             Self::SearchText => "invalid Article catalog search text",
             Self::Position => "invalid or repeated Article catalog continuation",
+            Self::Revision => "the Article revision cannot be used for a rename",
             Self::ClassRevision => "invalid exact class revision",
             Self::AttributeId => "invalid or repeated attribute ID",
             Self::Criteria => "too many Article catalog criteria",
@@ -56,6 +62,61 @@ impl fmt::Display for ValidationError {
 }
 
 impl std::error::Error for ValidationError {}
+
+/// An unexpected HTTP status from the owner. Check the operation's expected
+/// success status before decoding its body. Network errors belong to the transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum OwnerError {
+    MalformedRequest,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Conflict,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    Validation,
+    Unavailable,
+    UnexpectedStatus(u16),
+}
+
+impl OwnerError {
+    pub fn from_status(status: u16) -> Self {
+        match status {
+            400 => Self::MalformedRequest,
+            401 => Self::Unauthorized,
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            409 => Self::Conflict,
+            413 => Self::PayloadTooLarge,
+            415 => Self::UnsupportedMediaType,
+            422 => Self::Validation,
+            503 => Self::Unavailable,
+            _ => Self::UnexpectedStatus(status),
+        }
+    }
+}
+
+impl fmt::Display for OwnerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::MalformedRequest => "the Article owner rejected the request format or cursor",
+            Self::Unauthorized => "the Article owner requires valid identity",
+            Self::Forbidden => "the Article owner denied the request in the selected scope",
+            Self::NotFound => "the requested resource was not found in the selected scope",
+            Self::Conflict => "the Article write conflicted; read back before retrying",
+            Self::PayloadTooLarge => "the Article request body is too large",
+            Self::UnsupportedMediaType => "the Article owner requires a JSON body",
+            Self::Validation => "the Article owner rejected the request values",
+            Self::Unavailable => "the Article owner is unavailable",
+            Self::UnexpectedStatus(status) => {
+                return write!(formatter, "unexpected Article owner HTTP status {status}");
+            }
+        })
+    }
+}
+
+impl std::error::Error for OwnerError {}
 
 /// Article master record revision, independent of any classification revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

@@ -1,3 +1,4 @@
+use crate::pageable::SearchPosition;
 use crate::{Article, ValidationError, limit, nullable, search_text, valid_name, valid_sku};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -383,21 +384,16 @@ impl ClassifiedSearch {
         boolean_header(&self.criteria)
     }
 
-    /// `None` means no further page in the evaluated candidate set. Always
-    /// inspect `page.truncated`, including when the page is empty or terminal.
+    /// `None` ends the traversal. Older owners can report `page.truncated`
+    /// even when the page is empty or terminal.
     pub fn next(&self, page: &ClassifiedSearchPage) -> Result<Option<Self>, ValidationError> {
         let Some(after) = &page.next_after else {
             return Ok(None);
         };
-        let last = &page.items.last().ok_or(ValidationError::Position)?.article;
-        if after.sku != last.sku
-            || after.name != last.name
-            || !valid_sku(&after.sku)
-            || !valid_name(&after.name)
-            || self.after.as_ref() == Some(after)
-        {
-            return Err(ValidationError::Position);
-        }
+        after.validate(
+            self.after.as_ref(),
+            page.items.last().map(|row| &row.article),
+        )?;
         Ok(Some(Self {
             after: Some(after.clone()),
             ..self.clone()
@@ -405,18 +401,12 @@ impl ClassifiedSearch {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct SearchPosition {
-    sku: String,
-    name: String,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct ClassifiedSearchPage {
     pub items: Vec<ClassifiedArticle>,
     #[serde(deserialize_with = "nullable")]
     next_after: Option<SearchPosition>,
-    /// More facet-matching assignments exist outside the evaluated window.
-    /// This does not indicate whether there is another page.
+    /// Older owners may have evaluated only a bounded candidate window. This
+    /// does not indicate whether there is another page.
     pub truncated: bool,
 }
