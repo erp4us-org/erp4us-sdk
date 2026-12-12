@@ -1,13 +1,23 @@
 //! Read-only client for the Procurement owner's issued v1 purchase evidence.
 
 mod client;
+mod directory;
+mod issued;
 mod receipt;
 mod values;
 
-pub use client::{Client, Error, OwnerError, ReadError};
+pub use client::{Client, Error, OwnerError, PURCHASE_READ_MAX_BYTES, ReadError};
+pub use directory::{DirectoryBrowse, DirectoryEntry, DirectoryOptions, DirectoryPage};
 pub use erp4us_owner_http::{Method, Request, Response, Scope, ScopedTransport};
-pub use receipt::{PurchaseReceiptSource, PurchaseReceiptSourceLine, RECEIPT_SOURCE_MAX_BYTES};
-pub use values::{Pieces, PurchaseLineKey, Unit};
+pub use issued::{IssuedPurchaseBatch, IssuedPurchaseLine, IssuedPurchaseOrder, SupplierSnapshot};
+pub use receipt::{
+    Delivery, ExpectedPurchaseSupply, ExpectedSupplyLine, PurchaseReceiptSource,
+    PurchaseReceiptSourceLine, PurchaseReceiptStatus, RECEIPT_SOURCE_MAX_BYTES, ReceiptEvidence,
+    ReceiptObservation, ReceiptProgress,
+};
+pub use values::{
+    Currency, EurAmount, IssuedState, Pieces, PurchaseLineKey, PurchaseOrderNumber, Unit,
+};
 
 use serde::{Deserialize, Deserializer, de};
 use uuid::Uuid;

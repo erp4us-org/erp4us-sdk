@@ -6,8 +6,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const BOOLEAN: (&str, &str) = ("X-Erp4us-Classification-Types", "boolean");
-const MULTI_SELECT: (&str, &str) = ("X-Erp4us-Classification-Multi-Select", "true");
+pub(crate) const BOOLEAN: (&str, &str) = ("X-Erp4us-Classification-Types", "boolean");
+pub(crate) const MULTI_SELECT: (&str, &str) = ("X-Erp4us-Classification-Multi-Select", "true");
 
 /// One published class revision in the caller's selected tenant/organization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,9 +58,19 @@ impl Decimal {
         Ok(Self(value))
     }
 
-    fn key(&self) -> (usize, &str, &str) {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn key(&self) -> (usize, &str, &str) {
         let (whole, fraction) = self.0.split_once('.').unwrap_or((&self.0, ""));
         (whole.len(), whole, fraction)
+    }
+}
+
+impl<'de> Deserialize<'de> for Decimal {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(input)?).map_err(serde::de::Error::custom)
     }
 }
 
@@ -136,7 +146,7 @@ pub(crate) fn validate(criteria: &[Criterion]) -> Result<(), ValidationError> {
     Ok(())
 }
 
-fn valid_unit(unit: &str) -> bool {
+pub(crate) fn valid_unit(unit: &str) -> bool {
     (1..=16).contains(&unit.len())
         && unit.starts_with(|c: char| c.is_ascii_uppercase())
         && valid_sku(unit)

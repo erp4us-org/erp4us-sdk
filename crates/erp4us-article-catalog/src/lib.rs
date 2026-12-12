@@ -16,6 +16,7 @@ mod catalog;
 mod classified;
 mod client;
 mod detail;
+mod facets;
 mod images;
 mod management;
 mod pageable;
@@ -26,6 +27,7 @@ pub use client::{
     Client, ClientError, Method, Page, Registration, Request, Response, Scope, Scoped, WriteError,
 };
 pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
+pub use facets::{FACETS_MAX_BYTES, Facet, FacetCount, FacetKind, FacetQuery, FacetSummary};
 pub use images::*;
 pub use management::*;
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};

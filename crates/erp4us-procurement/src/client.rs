@@ -1,8 +1,18 @@
-use crate::{PurchaseReceiptSource, Request, Response, Scope, ScopedTransport};
+use crate::{
+    DirectoryBrowse, DirectoryPage, ExpectedPurchaseSupply, IssuedPurchaseBatch, Method,
+    PurchaseLineKey, PurchaseReceiptSource, PurchaseReceiptStatus, Request, Response, Scope,
+    ScopedTransport,
+    receipt::{line_path, purchase_path},
+    sku,
+};
 use erp4us_owner_http::DecodeError;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use std::fmt;
 use uuid::Uuid;
+
+/// SDK limit for collected commercial and status reads. Apply it in the adapter
+/// during collection as well. Receipt source has a separate owner limit.
+pub const PURCHASE_READ_MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -85,6 +95,73 @@ where
     pub fn receipt_source(&mut self, plan_id: Uuid) -> Result<PurchaseReceiptSource, Error<E>> {
         let response = self.send(PurchaseReceiptSource::request(plan_id)?)?;
         Ok(PurchaseReceiptSource::decode(plan_id, &response)?)
+    }
+
+    pub fn directory(&mut self, browse: &DirectoryBrowse) -> Result<DirectoryPage, Error<E>> {
+        let scope = self.transport.scope();
+        let page = self.read(browse.request(scope)?)?;
+        Ok(browse.page(scope, page)?)
+    }
+
+    pub fn issued_batch(&mut self, plan_id: Uuid) -> Result<IssuedPurchaseBatch, Error<E>> {
+        let batch: IssuedPurchaseBatch = self.get(purchase_path(plan_id)?, None::<&()>)?;
+        if !batch.valid(plan_id) {
+            return Err(ReadError::InvalidResponse.into());
+        }
+        Ok(batch)
+    }
+
+    /// Opt-in, eventually consistent owner evidence; not an authorization or
+    /// a quantity check for a new receipt.
+    pub fn receipt_status(
+        &mut self,
+        plan_id: Uuid,
+        key: PurchaseLineKey,
+    ) -> Result<PurchaseReceiptStatus, Error<E>> {
+        let result: PurchaseReceiptStatus = self.get(
+            format!("{}/receipt-status", line_path(plan_id, key)?),
+            None::<&()>,
+        )?;
+        if !result.valid(key) {
+            return Err(ReadError::InvalidResponse.into());
+        }
+        Ok(result)
+    }
+
+    /// Issuance and recorded supplier dates for one exact SKU. The owner
+    /// explicitly leaves outstanding quantity unavailable.
+    pub fn expected_supply(
+        &mut self,
+        plan_id: Uuid,
+        item_sku: &str,
+    ) -> Result<ExpectedPurchaseSupply, Error<E>> {
+        #[derive(Serialize)]
+        struct Query<'a> {
+            sku: &'a str,
+        }
+        if !sku(item_sku) {
+            return Err(ReadError::InvalidInput.into());
+        }
+        let result: ExpectedPurchaseSupply = self.get(
+            format!("{}/expected-supply", purchase_path(plan_id)?),
+            Some(&Query { sku: item_sku }),
+        )?;
+        if !result.valid(plan_id, item_sku) {
+            return Err(ReadError::InvalidResponse.into());
+        }
+        Ok(result)
+    }
+
+    fn get<R: DeserializeOwned>(
+        &mut self,
+        path: String,
+        query: Option<&impl Serialize>,
+    ) -> Result<R, Error<E>> {
+        self.read(Request::encode(Method::Get, path, query).map_err(|_| ReadError::InvalidInput)?)
+    }
+
+    fn read<R: DeserializeOwned>(&mut self, request: Request) -> Result<R, Error<E>> {
+        Ok(decode(&self.send(request)?, PURCHASE_READ_MAX_BYTES)?)
     }
 
     fn send(&mut self, request: Request) -> Result<Response, Error<E>> {

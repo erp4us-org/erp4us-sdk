@@ -12,6 +12,18 @@ Use only operations available on the selected deployment. In particular,
 `POST /v1/articles:search-page` requires the #523 owner or a compatible
 deployment. The old `POST /v1/articles:search` remains a bounded operation.
 
+For a compatible [#550 facets owner][facets], use `ClassRevision`,
+`FacetQuery::new` and `Client::facets`. This GET requires both the
+classification and Article read grants. Serialize the existing typed criteria
+as one query value and URL-encode it once. Update the adapter to send
+`request.opt_in_headers()` rather than the single-header accessor when using
+facets; the SDK opts into boolean, multi-select and bounded numeric variants
+independently. Cap collection at `FACETS_MAX_BYTES`. A zero value count is
+known, an unknown attribute has no value, and multi-select counts can overlap.
+See the [migration guide](../../docs/migration/current-owner-queries.md).
+
+[facets]: https://github.com/erp4us-org/erp4us/blob/caeac7e205d9995e9ab44654e4de652f9b8eba4c/contracts/openapi/master-data-v1.yaml
+
 ## Use the scoped client
 
 Construct `Client::new(scope, send)` with a `Scope` and a transport callback
