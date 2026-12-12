@@ -8,7 +8,9 @@ import shutil
 import tempfile
 import tomllib
 
-from consumer import FULL_SHA, INVENTORY_MANIFEST, REGISTRY, SDK_URL, backend_blob, command, require, sdk_source
+from consumer import (
+    FULL_SHA, INVENTORY_MANIFEST, REGISTRY, SDK_URL, backend_blob, command, require, sdk_source,
+)
 
 
 BACKEND_REVISION = "dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888"
@@ -38,6 +40,8 @@ def rehearse(backend, sdk_revision):
         "axum", "http-body-util", "hyper", "hyper-util", "serde_json", "tokio",
     )}
     require(dependencies["hyper"]["features"] == ["client", "http1"], "Unexpected Hyper features")
+    # The raw loopback responder uses Tokio extension traits to write wire bytes.
+    dependencies["tokio"]["features"] += ["io-util"]
     inventory_root = tomllib.loads(backend_blob(backend, BACKEND_REVISION, "Cargo.toml").decode())
     dependencies["uuid"] = inventory_root["workspace"]["dependencies"]["uuid"]
     manifest = [
@@ -64,13 +68,19 @@ def rehearse(backend, sdk_revision):
             backend_blob(backend, BACKEND_REVISION, "rust-toolchain.toml")
         )
         (root / "tests").mkdir()
-        shutil.copyfile(Path(__file__).with_name("async_owner_reads_adapter.rs"), root / "tests/owner_reads.rs")
+        shutil.copyfile(
+            Path(__file__).with_name("async_owner_reads_adapter.rs"), root / "tests/owner_reads.rs",
+        )
         command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
         reconciled = lock.read_bytes()
         before = tomllib.loads(backend_lock.decode())
         after = tomllib.loads(reconciled.decode())
         require(registry_packages(after) <= registry_packages(before), "Unexpected Backend registry lock drift")
-        git_packages = {(p["name"], p["source"]) for p in after["package"] if p.get("source", "").startswith("git+")}
+        git_packages = {
+            (pkg["name"], pkg["source"])
+            for pkg in after["package"]
+            if pkg.get("source", "").startswith("git+")
+        }
         require(git_packages == {(name, sdk_source(sdk_revision)) for name in SDK_PACKAGES},
                 "Unexpected SDK Git sources in the reconciled lock")
         command("cargo", "test", "--locked", "--test", "owner_reads", cwd=root)

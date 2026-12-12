@@ -66,8 +66,9 @@ mod tests {
         ))
         .unwrap();
         let pieces = serde_json::from_value(json!("3")).unwrap();
-        for (revision, expected) in [("A", 24), ("B", 12)] {
-            let fixture = &fixture["previews"][usize::from(revision == "B")];
+        let previews = fixture["previews"].as_array().unwrap();
+        assert_eq!(previews.len(), 2);
+        for (fixture, (revision, expected)) in previews.iter().zip([("A", 24), ("B", 12)]) {
             let demand = GrossRequirementsDemand::new("FIELD-KIT", revision, pieces).unwrap();
             assert_eq!(serde_json::to_value(demand).unwrap(), fixture["request"]);
             let preview: GrossRequirements =

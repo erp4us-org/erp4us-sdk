@@ -44,6 +44,11 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Scoped owner reads
 
+The [Inventory migration recipe](docs/migration/async-inventory-owner-reads.md)
+shows how to use `AsyncScopedTransport` for Sales order and Procurement
+receipt-source reads while retaining Inventory's bounded Hyper exchange. It
+also covers the Manufacturing v1 gross requirements preview DTOs.
+
 The [`scoped_owner_reads` example](crates/erp4us-warehouse/examples/scoped_owner_reads.rs)
 uses one `ScopedTransport` for the Article catalog, Partner catalog and
 Warehouse list. Article uses its existing request and response types;

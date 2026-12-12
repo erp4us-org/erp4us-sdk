@@ -376,21 +376,28 @@ async fn rejects_wrong_metadata_and_wrong_owner_identities() {
 
 #[tokio::test]
 async fn forwards_scope_without_fallback_and_never_follows_location() {
-    let foreign = Scope {
-        organization_id: PLAN,
-        ..SCOPE
-    };
-    let (peer, task) = owner(
-        order_path(),
-        reply("403 Forbidden", "", "private failure body"),
-        foreign,
-    )
-    .await;
-    assert!(matches!(
-        read_order(&peer, foreign, FIXTURE_DEADLINE).await,
-        Err(sales::Error::Forbidden)
-    ));
-    task.await.unwrap();
+    for foreign in [
+        Scope {
+            tenant_id: PLAN,
+            ..SCOPE
+        },
+        Scope {
+            organization_id: PLAN,
+            ..SCOPE
+        },
+    ] {
+        let (peer, task) = owner(
+            order_path(),
+            reply("403 Forbidden", "", "private failure body"),
+            foreign,
+        )
+        .await;
+        assert!(matches!(
+            read_order(&peer, foreign, FIXTURE_DEADLINE).await,
+            Err(sales::Error::Forbidden)
+        ));
+        task.await.unwrap();
+    }
     let (peer, task) = owner(
         source_path(),
         reply("404 Not Found", "", "private failure body"),
@@ -461,12 +468,14 @@ async fn caps_chunked_bodies_before_eof_and_times_out_stalled_collection() {
     ));
     assert_eq!(error.to_string(), "Procurement transport failed");
     task.await.unwrap();
-    let (peer, task) = owner(order_path(), incomplete_chunked(JSON, 1), SCOPE).await;
-    assert!(matches!(
-        read_order(&peer, SCOPE, Duration::from_millis(300)).await,
-        Err(sales::Error::Transport(TransportError::Timeout))
-    ));
-    task.await.unwrap();
+    for stalled in [Vec::new(), incomplete_chunked(JSON, 1)] {
+        let (peer, task) = owner(order_path(), stalled, SCOPE).await;
+        assert!(matches!(
+            read_order(&peer, SCOPE, Duration::from_millis(300)).await,
+            Err(sales::Error::Transport(TransportError::Timeout))
+        ));
+        task.await.unwrap();
+    }
 }
 
 #[tokio::test]
