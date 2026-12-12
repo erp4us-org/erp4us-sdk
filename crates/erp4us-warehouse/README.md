@@ -1,6 +1,6 @@
 # Inventory warehouse and stock client
 
-This crate tracks the Inventory owner merged in Backend #531: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
+This crate tracks the Inventory owner merged in Backend #533: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/9706b6a908406eb625e684ba43706588baa69ed7/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/9706b6a908406eb625e684ba43706588baa69ed7/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
 
 Bind a `Client` to a tenant/organization `Scope` and supply an application HTTP adapter. The adapter sends one copy of each scope header, authenticates the actor with a bearer token, percent-encodes query parameters and sends write bodies as JSON. Use a configured trusted Inventory origin and bounded request/response sizes and deadlines. Do not follow redirects, cache responses, log credentials or automatically retry writes. The owner returns the access decision; successful layout or stock reads confer no write authority. Inventory must run `provision-warehouse` before serving the routes.
 
@@ -26,6 +26,14 @@ For manual replay after an uncertain result, retain the original `Placement`, `T
 
 `ReservationOutcome::Committed` (`201`) records a new fact; `Replayed` (`200`) returns the same saved fact. Persist the original intent, IDs, scope and verified actor before sending if you need to replay an uncertain write. An identical allocation replay still returns the historical allocation after settlement or layout changes. To see the current state, read the reservation and stock from Inventory. Writes are sent once; conflicts and transport/owner errors are reported without exposing response bodies or adapter details. These operations do not post legacy Sales, production or dispatch commitments.
 
+## Located Sales order admission
+
+Use `OrderLine` with both Sales IDs and call `Client::admit_order_line` with an `AdmitOrderLine` containing the reviewed order revision, warehouse ID and reviewed layout revision. A new admission requires `inventory.warehouse-stock.reserve` plus scoped `sales.order.read` under the same caller identity. Inventory verifies the eligible confirmed line with its configured Sales peer and holds free whole EA in active bins in location-code order. `OrderAdmission` preserves the confirmation event, item, revisions, per-bin commitments and exact shortage, including a zero allocation.
+
+`Client::order_admission` reads the original evidence with `inventory.reservation.read`. The admission is immutable; its quantities describe the original commitment, independent of later stock or layout changes. The single-bin reservation settlement methods above do not apply to order admissions.
+
+Keep the original `OrderLine`, command, scope and verified actor for manual replay. A transport failure, invalid success response or `503` can leave the outcome unknown. Read the admission or manually retry the identical PUT with the original revisions. `Committed` (`201`) and `Replayed` (`200`) carry the same evidence; a changed actor, destination or revision, or a preceding legacy reservation, can return the redacted `Conflict` (`409`). The SDK sends each operation once.
+
 ## Runnable workflow
 
 `examples/warehouse_workflow.rs` uses the typed client for all operations. Its first stdin line is an action, for example:
@@ -40,7 +48,15 @@ Use `action: "journal"` with `warehouse_id` and optional `limit` to traverse jou
 
 For `action: "reserve"` supply `warehouse_id` and a `command` containing `reservation_id`, `location_id`, `expected_revision`, `sku`, optional `revision`, `quantity` (a canonical decimal string) and `business_reference`. For `action: "reservation"` supply `warehouse_id` and `reservation_id`. For `action: "settle"` add `command`, for example `{"action":"release","reason":"Pick cancelled"}`. Allocation and settlement writes emit `{"outcome":"committed","result":…}` or `{"outcome":"replayed","result":…}` with the typed owner evidence under `result`.
 
-The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owner with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owner from a clean checkout at `a3a42bb3d672fad46011e527a50b197c449217df` with `cargo build --locked -p inventory`. From the SDK root:
+For `action: "admit_order_line"` supply `line` and `command`, for example:
+
+```json
+{"scope":{"tenant_id":"ddcae139-c1e8-47d2-8b48-349cb6f30ce5","organization_id":"3e793fb5-75a7-45f6-8f66-45a58fcec674"},"action":"admit_order_line","line":{"order_id":"00000000-0000-0000-0000-000000000101","line_id":"00000000-0000-0000-0000-000000000102"},"command":{"warehouse_id":"00000000-0000-0000-0000-000000000103","expected_warehouse_revision":3,"expected_order_revision":2}}
+```
+
+For `action: "order_admission"` use the same `line` and omit `command`. The PUT emits `{"outcome":"committed","result":…}` or `{"outcome":"replayed","result":…}`; the GET returns the evidence directly.
+
+The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owners with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owners from a clean checkout at `9706b6a908406eb625e684ba43706588baa69ed7` with `cargo build --locked -p inventory -p sales`. From the SDK root:
 
 ```sh
 cargo build --locked -p erp4us-warehouse --example warehouse_workflow
@@ -48,7 +64,8 @@ cargo build --locked -p erp4us-warehouse --example warehouse_workflow
 python3 -B tests/integration/warehouse_workflow.py \
   --owner-root "$OWNER_ROOT" \
   --inventory "$OWNER_ROOT/target/debug/inventory" \
+  --sales "$OWNER_ROOT/target/debug/sales" \
   --example target/debug/examples/warehouse_workflow
 ```
 
-The workflow removes its Compose project and volumes on exit. Restart coverage restarts Inventory with the same replica set.
+The workflow removes its Compose project and volumes on exit. The admission fixture seeds Sales drafts and a legacy reservation. Sales confirms the drafts through HTTP; competing SDK writes allocate located stock through Inventory. The adapter drops one committed response; after restarting Inventory against the same replica set with Sales offline, an exact retry returns the saved result without another hold.

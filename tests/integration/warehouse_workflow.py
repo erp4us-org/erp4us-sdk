@@ -1,6 +1,7 @@
-"""Verify the Rust example against the immutable Inventory #531 HTTP owner."""
+"""Verify the Rust example against the immutable Backend #533 HTTP owners."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from http.client import HTTPConnection
@@ -14,11 +15,12 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Barrier
 from time import monotonic, sleep
 from urllib.parse import urlencode
 from uuid import uuid4
 
-OWNER = "a3a42bb3d672fad46011e527a50b197c449217df"
+OWNER = "9706b6a908406eb625e684ba43706588baa69ed7"
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("compose.warehouse.yaml").resolve())]
 SHELL_URI = "mongodb://127.0.0.1/?directConnection=true&serverSelectionTimeoutMS=1000"
 READ = ["inventory.warehouse.read", "inventory.warehouse-stock.read"]
@@ -29,9 +31,13 @@ REVERSE = ["inventory.warehouse-stock.reverse"]
 RESERVE = ["inventory.warehouse-stock.reserve"]
 RESERVATION_READ = ["inventory.warehouse-stock.reservation.read"]
 SETTLE = ["inventory.warehouse-stock.settle"]
+ADMISSION_READ = ["inventory.reservation.read"]
+SALES_READ = ["sales.order.read"]
 ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
           404: "NotFound", 409: "Conflict", 503: "Unavailable"}
 WAREHOUSES = "/v1/inventory/warehouses"
+ADMISSIONS = "/v1/inventory/order-admissions/"
+SALES = "/v1/sales/orders/"
 
 
 @contextmanager
@@ -63,7 +69,7 @@ def replica_set():
         address = subprocess.check_output(COMPOSE + ["port", "mongo", "27017"], text=True, timeout=10).strip()
         assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "fixture must be published on loopback"
         port = int(address.rsplit(":", 1)[1])
-        bootstrap, password = secrets.token_hex(32), secrets.token_hex(32)
+        bootstrap, inventory_password, sales_password = (secrets.token_hex(32) for _ in range(3))
         mongo(f'''
             const admin = new Mongo("{SHELL_URI}").getDB("admin");
             if (!admin.runCommand({{replSetInitiate:{{_id:"fixture",members:[{{_id:0,host:"localhost:27017"}}]}}}}).ok)
@@ -75,15 +81,22 @@ def replica_set():
             }}
             admin.createUser({{user:"bootstrap",pwd:"{bootstrap}",roles:["root"]}});
             admin.auth("bootstrap","{bootstrap}");
-            admin.createUser({{user:"fixture",pwd:"{password}",roles:[{{role:"readWrite",db:"inventory"}}]}});
+            admin.createUser({{user:"fixture-inventory",pwd:"{inventory_password}",
+                              roles:[{{role:"readWrite",db:"inventory"}}]}});
+            admin.createUser({{user:"fixture-sales",pwd:"{sales_password}",
+                              roles:[{{role:"readWrite",db:"sales"}}]}});
         ''')
-        uri = f"mongodb://fixture:{password}@{address}/?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000"
-        inside = uri.replace(address, "127.0.0.1:27017", 1)
+        uris = {
+            owner: (f"mongodb://fixture-{owner}:{password}@{address}/"
+                    "?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000")
+            for owner, password in [("inventory", inventory_password), ("sales", sales_password)]
+        }
 
-        def db(script):
-            return mongo(f'const dbi = new Mongo("{inside}").getDB("inventory");\n' + script)
+        def db(script, owner="inventory"):
+            inside = uris[owner].replace(address, "127.0.0.1:27017", 1)
+            return mongo(f'const dbi = new Mongo("{inside}").getDB("{owner}");\n' + script)
 
-        yield port, uri, db
+        yield port, uris, db
     finally:
         subprocess.run(COMPOSE + ["down", "--volumes"], check=True, timeout=60)
 
@@ -93,7 +106,7 @@ def exchange(port, outgoing, headers, bearer):
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     path = outgoing["path"]
-    assert path == WAREHOUSES or path.startswith(WAREHOUSES + "/")
+    assert path == WAREHOUSES or path.startswith((WAREHOUSES + "/", ADMISSIONS, SALES))
     if outgoing.get("query"):
         path += "?" + urlencode(outgoing["query"])
     data = None
@@ -105,7 +118,8 @@ def exchange(port, outgoing, headers, bearer):
     try:
         conn.request(outgoing["method"], path, data, headers)
         reply = conn.getresponse()
-        raw = reply.read()
+        raw = reply.read(1024 * 1024 + 1)
+        assert len(raw) <= 1024 * 1024, "fixture response exceeds the adapter limit"
         assert reply.getheader("Cache-Control") == "no-store"
         if reply.status in (200, 201):
             assert reply.getheader("Content-Type").split(";")[0] == "application/json"
@@ -114,7 +128,7 @@ def exchange(port, outgoing, headers, bearer):
         conn.close()
 
 
-def run_example(example, port, scope, bearer, action, *, expected, **options):
+def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False, **options):
     tenant, organization = scope
     operation = {"scope": {"tenant_id": tenant, "organization_id": organization},
                  "action": action, **options}
@@ -138,6 +152,14 @@ def run_example(example, port, scope, bearer, action, *, expected, **options):
                 assert dict(message["headers"]) == expected_headers and len(message["headers"]) == 2
                 reply = exchange(port, message["request"], expected_headers, bearer)
                 statuses.append(reply["status"])
+                if drop_commit:
+                    assert statuses == [201]
+                    process.stdin.close()
+                    assert process.wait(timeout=5) == 1
+                    stderr.seek(0)
+                    assert stderr.read() == "warehouse transport failed\n"
+                    assert process.stdout.read() == ""
+                    return reply["body"]  # Fixture observation only; the SDK received no reply.
                 process.stdin.write(json.dumps(reply) + "\n")
                 process.stdin.flush()
             assert statuses == expected, (action, statuses, expected)
@@ -146,6 +168,27 @@ def run_example(example, port, scope, bearer, action, *, expected, **options):
             stderr.seek(0)
             assert stderr.read() == (f"warehouse owner: {error}\n" if error else "")
             return result
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+@contextmanager
+def owner_http(command, env):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with subprocess.Popen(command, env={**env, "ERP4US_BIND": f"127.0.0.1:{port}"}) as process:
+        try:
+            deadline = monotonic() + 15
+            while True:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                        break
+                except OSError:
+                    assert process.poll() is None and monotonic() < deadline, "Owner did not listen"
+                    sleep(0.05)
+            yield port
         finally:
             if process.poll() is None:
                 process.kill()
@@ -511,10 +554,194 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
           "actor-bound replay and Inventory restart.")
 
 
+def exercise_admission(example, inventory, sales, identity, uris, db):
+    scope = identity.TENANT, identity.ORGANIZATION
+    foreign_scopes = [(identity.TENANT, identity.OTHER_ORGANIZATION),
+                      (identity.OTHER_TENANT, identity.ORGANIZATION)]
+    warehouse = str(uuid4())
+    with TemporaryDirectory() as directory:
+        identity.DIRECTORY = Path(directory) / "identity"
+        identity.KEY = identity.DIRECTORY / "issuer-test.key"
+        identity.initialize()
+        policy_path = identity.DIRECTORY / "identity-policy.json"
+        policy = json.loads(policy_path.read_text())
+        grants = RESERVE + ADMISSION_READ + SALES_READ
+        principals = policy["principals"]
+        principals.clear()
+        for subject, actor, scopes, permissions in [
+            ("operator", identity.ACTOR, [scope], grants + READ + WRITE + ["sales.order.confirm"]),
+            ("other-operator", str(uuid4()), [scope], grants),
+            ("inventory-only", str(uuid4()), [scope], RESERVE),
+            ("admission-reader", str(uuid4()), [scope], ADMISSION_READ),
+            ("foreign-operator", str(uuid4()), foreign_scopes, grants),
+        ]:
+            principals[subject] = {"actor_id": actor, "grants": [
+                {"tenant_id": tenant, "organization_id": organization, "permissions": permissions}
+                for tenant, organization in scopes
+            ]}
+        policy_path.write_text(json.dumps(policy))
+        env = {**os.environ, "ERP4US_IDENTITY_POLICY": str(policy_path),
+               "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
+               "INVENTORY_MONGO_URI": uris["inventory"], "SALES_MONGODB_URI": uris["sales"],
+               "INVENTORY_TENANT_ID": scope[0], "INVENTORY_ORGANIZATION_ID": scope[1],
+               "INVENTORY_WAREHOUSE_ID": warehouse}
+        provision = subprocess.run([inventory, "provision-warehouse"], env=env, capture_output=True, timeout=35)
+        assert provision.returncode == 0, "Inventory warehouse provisioning failed"
+
+        # Seed only draft snapshots (the catalog is outside this proof).
+        # Sales records each confirmation and supplies the snapshot to Inventory.
+        address = dict(street="Fixture 1", postal_code="00000", city="Example", country="DE")
+        customer = dict(id=str(uuid4()), revision=1, code="FIXTURE", name="Synthetic customer",
+                        profile=dict(contact="Fixture", address=address, delivery_address=address,
+                                     payment_days=30, currency="EUR", language="de"))
+        drafts = []
+        for _ in range(3):
+            command = dict(id=str(uuid4()), customer_id=customer["id"], sku="BOOK-1",
+                           product_revision="A", pieces="10")
+            line = dict(id=str(uuid4()), sku="BOOK-1", product_revision="A", pieces="10",
+                        name="Fixture book", unit="EA", unit_price="1.00")
+            drafts.append(dict(schema_version=1, tenant_id=scope[0], organization_id=scope[1],
+                               created_by=identity.ACTOR, input=command,
+                               draft=dict(id=command["id"], status="draft", revision=1, line=line,
+                                          created_at="2000-01-01T00:00:00Z", customer=customer,
+                                          currency="EUR", total="10.00")))
+        db(f"dbi.orders.insertMany({json.dumps(drafts)});", owner="sales")
+
+        pool = dict(tenantId=scope[0], organizationId=scope[1], warehouseId=warehouse,
+                    catalogSku="BOOK-1", productRevision="A", unit="EA")
+        db(f"""dbi.balances.insertOne({{_id:{json.dumps(pool)}, available:NumberInt(9),
+                onHand:NumberInt(9), expected:NumberInt(0), schemaVersion:NumberInt(1)}});""")
+
+        def run(action, expected=200, *, selected=scope, actor="operator", **options):
+            bearer = identity.token(subject=actor) if actor else None
+            return run_example(example, port, selected, bearer, action, expected=[expected], **options)
+
+        def admit(order, expected=201, *, intent=None, **options):
+            return run("admit_order_line", expected, line=line_key(order),
+                       command=command if intent is None else intent, **options)
+
+        def read(order, expected=200, **options):
+            return run("order_admission", expected, line=line_key(order), **options)
+
+        def line_key(order):
+            return dict(order_id=order["id"], line_id=order["line"]["id"])
+
+        def stock():
+            return run("stock", warehouse_id=warehouse, selection={"sku": "BOOK-1", "revision": "A"})
+
+        with owner_http([sales], env) as sales_port:
+            headers = dict(zip(("X-Erp4us-Tenant", "X-Erp4us-Organization"), scope))
+            confirmed = []
+            for record in drafts:
+                reply = exchange(sales_port, {
+                    "method": "POST", "path": SALES + record["draft"]["id"] + "/confirmation",
+                    "body": {"command_id": str(uuid4()), "expected_revision": 1},
+                }, headers, identity.token(subject="operator"))
+                assert reply["status"] == 200 and reply["body"]["status"] == "confirmed"
+                confirmed.append(reply["body"])
+            first, second, legacy = confirmed
+
+            # A pre-existing worker reservation owns the same scoped line key.
+            legacy_key = dict(tenantId=scope[0], organizationId=scope[1],
+                              orderId=legacy["id"], lineId=legacy["line"]["id"])
+            db(f"""dbi.reservations.insertOne({{_id:{json.dumps(legacy_key)}, stock:{json.dumps(pool)},
+                    requested:NumberInt(10), reserved:NumberInt(0), outstanding:NumberInt(10),
+                    schemaVersion:NumberInt(1), createdAt:new Date("2000-01-01T00:00:01Z"),
+                    actor:"inventory.sales-confirmed", sourceEventId:"{legacy['confirmation_event_id']}"}});""")
+            legacy_query = f"print(EJSON.stringify(dbi.reservations.findOne({{_id:{json.dumps(legacy_key)}}})));"
+            legacy_before = db(legacy_query)
+            assert json.loads(legacy_before)["sourceEventId"] == legacy["confirmation_event_id"]
+
+            env["INVENTORY_SALES_ADMISSION_PEER"] = f"127.0.0.1:{sales_port}"
+            with owner_http([inventory, "serve"], env) as port:
+                adopted = run("create_warehouse", 201, command={
+                    "code": "ADMISSION", "name": "Admission fixture", "adopt_warehouse_id": warehouse,
+                })
+                revision = adopted["revision"]
+                bins = {}
+                for code, quantity in [("Z", "3"), ("A", "4")]:
+                    location = run("create_location", 201, warehouse_id=warehouse, command={
+                        "code": code, "name": code, "parent_id": None, "expected_revision": revision,
+                    })
+                    revision = location["warehouse_revision"]
+                    bins[code] = location["location"]["id"]
+                    run("place", 201, warehouse_id=warehouse, command={
+                        "movement_id": str(uuid4()), "location_id": bins[code], "expected_revision": revision,
+                        "sku": "BOOK-1", "revision": "A", "direction": "put_away", "quantity": quantity,
+                    })
+                command = dict(warehouse_id=warehouse, expected_warehouse_revision=revision,
+                               expected_order_revision=first["revision"])
+                before = stock()
+                assert before["total"] == {"physical": "9", "reserved": "0", "available": "9"}
+                read(first, 404, actor="admission-reader")
+                admit(first, 401, actor=None)
+                admit(first, 403, actor="admission-reader")
+                admit(first, 403, actor="inventory-only")
+                admit(first, 409, intent=dict(command, expected_order_revision=1))
+                admit(first, 409, intent=dict(command, expected_warehouse_revision=revision - 1))
+                admit(legacy, 409)
+                read(legacy, 404)
+                for selected in foreign_scopes:
+                    admit(first, 403, selected=selected)
+                    admit(first, 404, selected=selected, actor="foreign-operator")
+                assert stock() == before
+
+                barrier = Barrier(2, timeout=10)
+
+                def compete(order, drop_commit=False):
+                    barrier.wait()
+                    result = admit(order, drop_commit=drop_commit)
+                    if drop_commit:
+                        return result
+                    assert result["outcome"] == "committed"
+                    return result["result"]
+
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    pending = [workers.submit(compete, first, True), workers.submit(compete, second)]
+                    saved = [task.result() for task in pending]
+                assert sorted(row["allocated"] for row in saved) == ["0", "7"]
+                for order, result in zip([first, second], saved):
+                    held = result["allocated"] == "7"
+                    assert result == {
+                        **line_key(order), "order_revision": order["revision"],
+                        "confirmation_event_id": order["confirmation_event_id"],
+                        "warehouse_id": warehouse, "warehouse_revision": revision, "sku": "BOOK-1",
+                        "product_revision": "A", "unit": "EA", "requested": "10",
+                        "allocated": "7" if held else "0", "shortage": "3" if held else "10",
+                        "commitments": [{"location_id": bins[code], "quantity": quantity}
+                                        for code, quantity in [("A", "4"), ("Z", "3")]] if held else [],
+                    }
+                read(first, 403, actor="inventory-only")
+                for selected in foreign_scopes:
+                    read(first, 403, selected=selected)
+                    read(first, 404, selected=selected, actor="foreign-operator")
+                admit(first, 409, actor="other-operator")
+                after = stock()
+                assert after["total"] == {"physical": "9", "reserved": "7", "available": "2"}
+                updated = run("update_warehouse", warehouse_id=warehouse, command={
+                    "expected_revision": revision, "name": "Renamed after admission", "active": True,
+                })
+                assert updated["revision"] == revision + 1
+
+        # Restart Inventory over the same store, with Sales offline. The original
+        # actor's exact replay must use the saved evidence, not current layout or stock.
+        with owner_http([inventory, "serve"], env) as port:
+            for order, result in zip([first, second], saved):
+                assert read(order, actor="admission-reader") == result
+                assert admit(order, 200) == {"outcome": "replayed", "result": result}
+            admit(first, 409, intent=dict(command, expected_warehouse_revision=revision + 1))
+            assert stock() == after
+        assert db(legacy_query) == legacy_before
+        assert db('print(dbi.reservations.countDocuments({locatedAdmission:{$exists:true}}));') == "2"
+    print("Pinned Sales and Inventory proof passed: scoped admission, competing orders, legacy conflict, "
+          "lost committed reply and exact replay after restart.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--owner-root", type=Path, required=True)
     parser.add_argument("--inventory", type=Path, required=True)
+    parser.add_argument("--sales", type=Path, required=True)
     parser.add_argument("--example", type=Path, required=True)
     args = parser.parse_args()
     root = args.owner_root.resolve()
@@ -525,14 +752,17 @@ def main():
     import identity_fixture
     from inventory_stock_threshold import inventory_http
 
-    with replica_set() as (port, uri, db):
+    with replica_set() as (port, uris, db):
         # A remote Docker daemon can publish a port in a different loopback namespace.
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=3):
                 pass
         except OSError:
             parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
-        exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http, uri, db)
+        exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http,
+                 uris["inventory"], db)
+        exercise_admission(args.example.resolve(), args.inventory.resolve(), args.sales.resolve(),
+                           identity_fixture, uris, db)
 
 
 if __name__ == "__main__":

@@ -2,10 +2,9 @@
 //! See the crate README and the live Inventory workflow for the exchange protocol.
 
 use erp4us_warehouse::{
-    AdmitOrderLine, OrderLine,
-    Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, Placement, Request,
-    ReserveStock, Response, ReverseTransfer, Scope, SettleReservation, StockSelection, Transfer,
-    UpdateLocation, UpdateWarehouse,
+    AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, OrderLine,
+    Placement, Request, ReserveStock, Response, ReverseTransfer, Scope, SettleReservation,
+    StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};

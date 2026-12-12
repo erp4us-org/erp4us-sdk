@@ -83,7 +83,11 @@ impl OrderAdmission {
         self.commitments
             .iter()
             .all(|bin| bin.quantity.get() > 0 && locations.insert(bin.location_id))
-            && self.commitments.iter().map(|bin| bin.quantity.get()).sum::<u64>()
+            && self
+                .commitments
+                .iter()
+                .map(|bin| bin.quantity.get())
+                .sum::<u64>()
                 == self.allocated.get()
     }
 }
