@@ -1,4 +1,4 @@
-//! Transport-independent consumer types for the Master Data Article HTTP v1 catalog.
+//! A scoped client and transport-independent types for the Master Data Article HTTP v1 catalog.
 //!
 //! Master Data owns the [wire contract]. Send requests with the same verified
 //! tenant and organization selection across pages. Decode page types only for
@@ -11,9 +11,13 @@ use std::fmt;
 use uuid::Uuid;
 
 mod classified;
+mod client;
 mod detail;
 mod pageable;
 pub use classified::*;
+pub use client::{
+    Client, ClientError, Method, Page, Registration, Request, Response, Scope, WriteError,
+};
 pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
 
@@ -146,6 +150,8 @@ pub struct BrowseOptions {
 /// GET query parameters, serialized by the caller's HTTP client.
 #[derive(Clone, Debug, Serialize)]
 pub struct Browse {
+    #[serde(skip)]
+    continuation: ContinuationScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     sort: Option<BrowseSort>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,6 +191,7 @@ impl Browse {
             return Err(ValidationError::Name);
         }
         Ok(Self {
+            continuation: ContinuationScope::FirstPage,
             sort: (options.sort == BrowseSort::Name).then_some(BrowseSort::Name),
             sku_prefix: options.sku_prefix,
             name: options.name,
@@ -220,11 +227,21 @@ impl Browse {
             return Err(ValidationError::Position);
         }
         Ok(Some(Self {
+            continuation: ContinuationScope::Unbound,
             after: Some(after.clone()),
             after_name: after_name.cloned(),
             ..self.clone()
         }))
     }
+}
+
+// Legacy builders can still produce wire-ready positions without a client.
+// Such a position has no scope provenance and cannot enter the scoped client.
+#[derive(Clone, Copy, Debug)]
+enum ContinuationScope {
+    FirstPage,
+    Unbound,
+    Bound(Scope),
 }
 
 /// POST body for plain search. There is no continuation for this operation.

@@ -1,4 +1,7 @@
-use crate::{Article, ValidationError, limit, nullable, search_text, valid_name, valid_sku};
+use crate::{
+    Article, ContinuationScope, ValidationError, limit, nullable, search_text, valid_name,
+    valid_sku,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use crate::ClassifiedSort as SearchSort;
@@ -9,6 +12,8 @@ pub const SEARCH_PAGE_PATH: &str = "/v1/articles:search-page";
 /// case-insensitive SKU first, then applies the selected sort and SKU ties.
 #[derive(Clone, Debug, Serialize)]
 pub struct SearchPageRequest {
+    #[serde(skip)]
+    pub(super) continuation: ContinuationScope,
     query: String,
     sort: SearchSort,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,6 +31,7 @@ impl SearchPageRequest {
         limit(page_limit, 50)?;
         search_text(&query)?;
         Ok(Self {
+            continuation: ContinuationScope::FirstPage,
             query,
             sort,
             limit: page_limit,
@@ -41,6 +47,7 @@ impl SearchPageRequest {
         };
         after.validate(self.after.as_ref(), page.items.last())?;
         Ok(Some(Self {
+            continuation: ContinuationScope::Unbound,
             after: Some(after.clone()),
             ..self.clone()
         }))

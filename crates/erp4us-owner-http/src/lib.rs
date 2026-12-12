@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::fmt;
+use std::{fmt, marker::PhantomData};
 use uuid::Uuid;
 
 /// Scope selectors. Only the owner can verify the caller's identity and grants.
@@ -160,9 +160,10 @@ pub fn exchange<E>(
 /// sends the scope headers once. It must use bounded deadlines, avoid redirects
 /// and caching, and never retry writes automatically. A transport failure does
 /// not establish whether the write committed.
-pub struct ScopedTransport<T> {
+pub struct ScopedTransport<T, R = Request> {
     scope: Scope,
     send: T,
+    request: PhantomData<fn(R)>,
 }
 
 impl<T, E> ScopedTransport<T>
@@ -170,14 +171,29 @@ where
     T: FnMut(Scope, Request) -> Result<Response, E>,
 {
     pub fn new(scope: Scope, send: T) -> Self {
-        Self { scope, send }
+        Self::with_requests(scope, send)
+    }
+}
+
+impl<T, R, E> ScopedTransport<T, R>
+where
+    T: FnMut(Scope, R) -> Result<Response, E>,
+{
+    /// Use an owner-specific request type when the operation needs metadata
+    /// beyond the plain HTTP request.
+    pub fn with_requests(scope: Scope, send: T) -> Self {
+        Self {
+            scope,
+            send,
+            request: PhantomData,
+        }
     }
 
     pub fn scope(&self) -> Scope {
         self.scope
     }
 
-    pub fn send(&mut self, request: Request) -> Result<Response, E> {
+    pub fn send(&mut self, request: R) -> Result<Response, E> {
         (self.send)(self.scope, request)
     }
 }
