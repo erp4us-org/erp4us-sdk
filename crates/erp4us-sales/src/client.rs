@@ -4,9 +4,12 @@ use crate::{
     OrderState, QUOTATIONS_PATH, Quotation, QuotationPage, QuotationQuery, QuotationState, Request,
     Response, Scope, ScopedTransport, UpdateQuotation, ValidationError, check_id,
 };
-use erp4us_owner_http::{ExchangeError, exchange_with};
+use erp4us_owner_http::{
+    AsyncScopedTransport, ExchangeError, MetadataError, ResponseWithMetadata, check_exchange,
+    exchange_with,
+};
 use serde::Serialize;
-use std::{fmt, num::NonZeroU32};
+use std::{fmt, future::Future, num::NonZeroU32};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -18,12 +21,17 @@ pub struct SalesResponse {
     pub order_number_headers: Vec<Vec<u8>>,
 }
 
+/// Inventory's collected-body ceiling for a v1 order read. The adapter applies
+/// the same limit while reading from the network.
+pub const ORDER_READ_MAX_BYTES: usize = 32 * 1024;
+
 #[non_exhaustive]
 pub enum Error<E> {
     InvalidInput(ValidationError),
     Encode,
     Transport(E),
     InvalidResponse,
+    ResponseMetadata(MetadataError),
     MalformedRequest,
     Unauthorized,
     Forbidden,
@@ -63,6 +71,7 @@ impl<E> fmt::Display for Error<E> {
             Self::Encode => "could not encode Sales request",
             Self::Transport(_) => "Sales transport failed",
             Self::InvalidResponse => "invalid Sales owner response",
+            Self::ResponseMetadata(error) => return error.fmt(f),
             Self::MalformedRequest => "Sales rejected the request shape",
             Self::Unauthorized => "Sales requires authentication",
             Self::Forbidden => "Sales denied the operation",
@@ -132,21 +141,15 @@ where
     /// Reads the unchanged v1 body. Use the directory's `OrderId` filter
     /// when the current Sales number (or its explicit absence) is needed.
     pub fn order(&mut self, id: Uuid) -> Result<Order, Error<E>> {
-        check_id(id).map_err(Error::InvalidInput)?;
-        let response = self.send(
-            Method::Get,
-            format!("{ORDERS_PATH}/{id}"),
-            None::<&()>,
-            &[200],
-        )?;
-        let order: Order = response
-            .response
-            .decode()
-            .map_err(|_| Error::InvalidResponse)?;
-        if order.id != id {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(order)
+        let request = order_request(self.transport.scope(), id)?;
+        let response = self.exchange(request, &[200])?;
+        check_order(
+            id,
+            response
+                .response
+                .decode()
+                .map_err(|_| Error::InvalidResponse)?,
+        )
     }
 
     /// Invokes the adapter exactly once. An uncertain reply may follow a
@@ -408,11 +411,12 @@ where
         payload: Option<&impl Serialize>,
         expected: &[u16],
     ) -> Result<SalesResponse, Error<E>> {
-        let scope = self.transport.scope();
-        if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
-            return Err(Error::InvalidInput(ValidationError::Scope));
-        }
+        check_scope(self.transport.scope())?;
         let request = Request::encode(method, path, payload).map_err(|_| Error::Encode)?;
+        self.exchange(request, expected)
+    }
+
+    fn exchange(&mut self, request: Request, expected: &[u16]) -> Result<SalesResponse, Error<E>> {
         exchange_with(
             || self.transport.send(request),
             |reply| reply.response.status,
@@ -420,4 +424,65 @@ where
         )
         .map_err(Error::from_exchange)
     }
+}
+
+/// Awaitable Sales v1 order read using an adapter for the trusted Sales peer.
+pub struct AsyncClient<T> {
+    transport: AsyncScopedTransport<T>,
+}
+
+impl<T, F, E> AsyncClient<T>
+where
+    T: Fn(Scope, Request, usize) -> F,
+    F: Future<Output = Result<ResponseWithMetadata, E>>,
+{
+    pub fn with_transport(transport: AsyncScopedTransport<T>) -> Self {
+        Self { transport }
+    }
+
+    pub async fn order(&self, id: Uuid) -> Result<Order, Error<E>> {
+        let request = order_request(self.transport.scope(), id)?;
+        let response = check_exchange(
+            self.transport.send(request, ORDER_READ_MAX_BYTES).await,
+            |reply| reply.response.status,
+            &[200],
+        )
+        .map_err(Error::from_exchange)?;
+        response
+            .metadata
+            .require_json()
+            .map_err(Error::ResponseMetadata)?;
+        check_order(
+            id,
+            response
+                .response
+                .decode_bounded(ORDER_READ_MAX_BYTES)
+                .map_err(|_| Error::InvalidResponse)?,
+        )
+    }
+}
+
+fn check_scope<E>(scope: Scope) -> Result<(), Error<E>> {
+    if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
+        return Err(Error::InvalidInput(ValidationError::Scope));
+    }
+    Ok(())
+}
+
+fn order_request<E>(scope: Scope, id: Uuid) -> Result<Request, Error<E>> {
+    check_id(id).map_err(Error::InvalidInput)?;
+    check_scope(scope)?;
+    Ok(Request {
+        method: Method::Get,
+        path: format!("{ORDERS_PATH}/{id}"),
+        query: None,
+        body: None,
+    })
+}
+
+fn check_order<E>(id: Uuid, order: Order) -> Result<Order, Error<E>> {
+    if order.id != id {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(order)
 }

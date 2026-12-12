@@ -5,9 +5,9 @@ use crate::{
     receipt::{line_path, purchase_path},
     sku,
 };
-use erp4us_owner_http::DecodeError;
+use erp4us_owner_http::{AsyncScopedTransport, DecodeError, MetadataError, ResponseWithMetadata};
 use serde::{Serialize, de::DeserializeOwned};
-use std::fmt;
+use std::{fmt, future::Future};
 use uuid::Uuid;
 
 /// SDK limit for collected commercial and status reads. Apply it in the adapter
@@ -32,6 +32,7 @@ pub enum ReadError {
     ScopeMismatch,
     Owner(OwnerError),
     InvalidResponse,
+    ResponseMetadata(MetadataError),
     ResponseTooLarge,
 }
 
@@ -165,12 +166,44 @@ where
     }
 
     fn send(&mut self, request: Request) -> Result<Response, Error<E>> {
-        let scope = self.transport.scope();
-        if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
-            return Err(ReadError::InvalidInput.into());
-        }
+        check_scope(self.transport.scope())?;
         self.transport.send(request).map_err(Error::Transport)
     }
+}
+
+/// Awaitable Procurement v1 receipt-source read with strict response metadata.
+pub struct AsyncClient<T> {
+    transport: AsyncScopedTransport<T>,
+}
+
+impl<T, F, E> AsyncClient<T>
+where
+    T: Fn(Scope, Request, usize) -> F,
+    F: Future<Output = Result<ResponseWithMetadata, E>>,
+{
+    pub fn with_transport(transport: AsyncScopedTransport<T>) -> Self {
+        Self { transport }
+    }
+
+    pub async fn receipt_source(&self, plan_id: Uuid) -> Result<PurchaseReceiptSource, Error<E>> {
+        let request = PurchaseReceiptSource::request(plan_id)?;
+        check_scope(self.transport.scope())?;
+        let response = self
+            .transport
+            .send(request, crate::RECEIPT_SOURCE_MAX_BYTES)
+            .await
+            .map_err(Error::Transport)?;
+        Ok(PurchaseReceiptSource::decode_with_metadata(
+            plan_id, &response,
+        )?)
+    }
+}
+
+fn check_scope(scope: Scope) -> Result<(), ReadError> {
+    if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
+        return Err(ReadError::InvalidInput);
+    }
+    Ok(())
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(

@@ -2,6 +2,7 @@ use crate::{
     Pieces, PurchaseLineKey, ReadError, Request, Response, Unit, id, pin, sku,
     values::{parse_pieces, timestamp, valid_timestamp},
 };
+use erp4us_owner_http::{ResponseMetadata, ResponseWithMetadata};
 use serde::{Deserialize, Deserializer, de};
 use std::num::NonZeroU32;
 use uuid::Uuid;
@@ -53,8 +54,25 @@ impl PurchaseReceiptSource {
     }
 
     /// Validate the complete source after a single authenticated exchange.
-    /// Also usable with an async adapter via [`Self::request`].
+    /// Body-only legacy entry point; the caller checks the HTTP headers.
     pub fn decode(plan_id: Uuid, response: &Response) -> Result<Self, ReadError> {
+        Self::decode_reply(plan_id, response, None)
+    }
+
+    /// Check the successful response's exact JSON media type and no-store
+    /// metadata. Missing, wrong, combined and repeated values fail closed.
+    pub fn decode_with_metadata(
+        plan_id: Uuid,
+        reply: &ResponseWithMetadata,
+    ) -> Result<Self, ReadError> {
+        Self::decode_reply(plan_id, &reply.response, Some(&reply.metadata))
+    }
+
+    fn decode_reply(
+        plan_id: Uuid,
+        response: &Response,
+        metadata: Option<&ResponseMetadata>,
+    ) -> Result<Self, ReadError> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct WireSource {
@@ -64,6 +82,14 @@ impl PurchaseReceiptSource {
         }
         if plan_id.is_nil() {
             return Err(ReadError::InvalidInput);
+        }
+        if response.status == 200
+            && let Some(metadata) = metadata
+        {
+            metadata
+                .require_json()
+                .and_then(|()| metadata.require_no_store())
+                .map_err(ReadError::ResponseMetadata)?;
         }
         let source: WireSource = crate::client::decode(response, RECEIPT_SOURCE_MAX_BYTES)?;
         if source.plan_id != plan_id
