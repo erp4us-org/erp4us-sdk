@@ -1,12 +1,14 @@
 use crate::{
-    ArticleDetail, BROWSE_PATH, Browse, BrowsePage, ClassifiedBrowse, ClassifiedPage,
-    ClassifiedSearch, ClassifiedSearchPage, ContinuationScope, OwnerError, REGISTER_PATH,
-    RegisterArticle, RenameArticle, SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage,
-    SearchPageRequest, SearchResults, ValidationError, article_path, valid_sku,
+    ArticleDetail, ArticleManagement, BROWSE_PATH, Browse, BrowsePage, CATALOG_PATH, CatalogPage,
+    CatalogRequest, ClassifiedBrowse, ClassifiedPage, ClassifiedSearch, ClassifiedSearchPage,
+    ContinuationScope, InitialLifecycle, LifecycleChange, ManagementHistory,
+    ManagementHistoryRequest, OwnerError, PolicyChange, REGISTER_PATH, RegisterArticle,
+    RenameArticle, SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage, SearchPageRequest,
+    SearchResults, ValidationError, article_path, valid_sku,
 };
 use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
 use serde::{Serialize, de::DeserializeOwned};
-use std::fmt;
+use std::{fmt, ops::Deref};
 use uuid::Uuid;
 
 pub use erp4us_owner_http::{Method, Response, Scope};
@@ -110,6 +112,28 @@ pub struct Registration {
     pub location: String,
 }
 
+/// An owner read or acknowledgement bound to the client's selected scope.
+/// The contained snapshot is read-only so an edit cannot be retargeted.
+#[derive(Clone, Debug)]
+pub struct Scoped<R> {
+    scope: Scope,
+    value: R,
+}
+
+impl<R> Scoped<R> {
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+}
+
+impl<R> Deref for Scoped<R> {
+    type Target = R;
+
+    fn deref(&self) -> &R {
+        &self.value
+    }
+}
+
 /// A Master Data client using a caller-supplied scoped transport. The adapter
 /// selects a trusted owner endpoint, supplies identity and both scope headers,
 /// URL-encodes the query once, sends JSON bodies, and applies the optional
@@ -198,6 +222,111 @@ where
         )
     }
 
+    pub fn catalog(
+        &mut self,
+        request: &CatalogRequest,
+    ) -> Result<Page<CatalogPage, CatalogRequest>, ClientError<E>> {
+        self.check_continuation(request.continuation)?;
+        let page = self.read(
+            Method::Post,
+            CATALOG_PATH.into(),
+            Some(request),
+            request.opt_in_header(),
+        )?;
+        self.page(
+            page,
+            |page| request.next(page),
+            |next| &mut next.continuation,
+        )
+    }
+
+    pub fn management(&mut self, id: Uuid) -> Result<Scoped<ArticleManagement>, ClientError<E>> {
+        let facts: ArticleManagement = self.read(
+            Method::Get,
+            format!("{}/management", article_path(id)),
+            None::<&()>,
+            None,
+        )?;
+        if facts.article_id != id || facts.article_revision == 0 {
+            return Err(ClientError::InvalidResponse);
+        }
+        Ok(self.scoped(facts))
+    }
+
+    pub fn management_history(
+        &mut self,
+        request: &ManagementHistoryRequest,
+    ) -> Result<Page<ManagementHistory, ManagementHistoryRequest>, ClientError<E>> {
+        self.check_continuation(request.continuation)?;
+        let page = self.read(
+            Method::Get,
+            format!("{}/management-history", article_path(request.article_id)),
+            Some(request),
+            None,
+        )?;
+        self.page(
+            page,
+            |page| request.next(page),
+            |next| &mut next.continuation,
+        )
+    }
+
+    pub fn change_lifecycle(
+        &mut self,
+        current: &Scoped<ArticleManagement>,
+        change: &LifecycleChange,
+    ) -> Result<Scoped<ArticleManagement>, WriteError<E>> {
+        let updated = self.write_management(current, "change-lifecycle", change)?;
+        if updated.facts.lifecycle != change.lifecycle {
+            return Err(WriteError::Uncertain(ClientError::InvalidResponse));
+        }
+        Ok(updated)
+    }
+
+    pub fn set_policy(
+        &mut self,
+        current: &Scoped<ArticleManagement>,
+        change: &PolicyChange,
+    ) -> Result<Scoped<ArticleManagement>, WriteError<E>> {
+        let updated = self.write_management(current, "set-policy", change)?;
+        if updated.facts.standard_kind != change.standard_kind
+            || updated.facts.preferred != change.preferred
+        {
+            return Err(WriteError::Uncertain(ClientError::InvalidResponse));
+        }
+        Ok(updated)
+    }
+
+    fn write_management(
+        &mut self,
+        current: &Scoped<ArticleManagement>,
+        operation: &str,
+        change: &impl Serialize,
+    ) -> Result<Scoped<ArticleManagement>, WriteError<E>> {
+        self.check_scope(current.scope())
+            .map_err(WriteError::NotSent)?;
+        let next = next_revision(current.article_revision)?;
+        #[derive(Serialize)]
+        struct Command<C> {
+            expected_revision: u32,
+            #[serde(flatten)]
+            change: C,
+        }
+        let updated: ArticleManagement = self.write_json(
+            Method::Post,
+            format!("{}/{operation}", article_path(current.article_id)),
+            &Command {
+                expected_revision: current.article_revision,
+                change,
+            },
+            200,
+        )?;
+        if updated.article_id != current.article_id || updated.article_revision != next {
+            return Err(WriteError::Uncertain(ClientError::InvalidResponse));
+        }
+        Ok(self.scoped(updated))
+    }
+
     pub fn detail(&mut self, id: Uuid) -> Result<ArticleDetail, ClientError<E>> {
         let detail: ArticleDetail = self.read(Method::Get, article_path(id), None::<&()>, None)?;
         self.check_detail(&detail)?;
@@ -231,7 +360,35 @@ where
     }
 
     pub fn register(&mut self, command: &RegisterArticle) -> Result<Registration, WriteError<E>> {
-        let response = self.write(REGISTER_PATH.into(), command, 201)?;
+        self.register_payload(command, command)
+    }
+
+    pub fn register_with_lifecycle(
+        &mut self,
+        command: &RegisterArticle,
+        lifecycle: InitialLifecycle,
+    ) -> Result<Registration, WriteError<E>> {
+        #[derive(Serialize)]
+        struct Command<'a> {
+            #[serde(flatten)]
+            article: &'a RegisterArticle,
+            lifecycle: InitialLifecycle,
+        }
+        self.register_payload(
+            command,
+            &Command {
+                article: command,
+                lifecycle,
+            },
+        )
+    }
+
+    fn register_payload(
+        &mut self,
+        command: &RegisterArticle,
+        payload: &impl Serialize,
+    ) -> Result<Registration, WriteError<E>> {
+        let response = self.write(Method::Post, REGISTER_PATH.into(), payload, 201)?;
         let detail = self.write_detail(&response)?;
         let location = article_path(detail.article.id);
         if response.location.as_deref() != Some(location.as_str())
@@ -250,7 +407,7 @@ where
     pub fn rename(&mut self, command: &RenameArticle) -> Result<ArticleDetail, WriteError<E>> {
         self.check_scope(command.scope)
             .map_err(WriteError::NotSent)?;
-        let response = self.write(command.path(), command, 200)?;
+        let response = self.write(Method::Post, command.path(), command, 200)?;
         let detail = self.write_detail(&response)?;
         if detail.article.id != command.id
             || detail.article.sku != command.sku
@@ -306,6 +463,13 @@ where
         Ok(())
     }
 
+    fn scoped<R>(&self, value: R) -> Scoped<R> {
+        Scoped {
+            value,
+            scope: self.scope(),
+        }
+    }
+
     fn check_detail(&self, detail: &ArticleDetail) -> Result<(), ClientError<E>> {
         self.check_scope(detail.scope())?;
         if detail.schema_version != 1 || detail.article.revision == 0 {
@@ -335,11 +499,12 @@ where
 
     fn write(
         &mut self,
+        method: Method,
         path: String,
         payload: &impl Serialize,
         status: u16,
     ) -> Result<Response, WriteError<E>> {
-        let http = http::Request::encode(Method::Post, path, Some(payload))
+        let http = http::Request::encode(method, path, Some(payload))
             .map_err(|_| WriteError::NotSent(ClientError::Encode))?;
         self.exchange(
             Request {
@@ -363,6 +528,18 @@ where
         })
     }
 
+    fn write_json<R: DeserializeOwned>(
+        &mut self,
+        method: Method,
+        path: String,
+        payload: &impl Serialize,
+        status: u16,
+    ) -> Result<R, WriteError<E>> {
+        self.write(method, path, payload, status)?
+            .decode()
+            .map_err(|_| WriteError::Uncertain(ClientError::InvalidResponse))
+    }
+
     fn write_detail(&self, response: &Response) -> Result<ArticleDetail, WriteError<E>> {
         let detail = response
             .decode()
@@ -377,4 +554,12 @@ where
             ExchangeError::Transport(error) => ClientError::Transport(error),
         })
     }
+}
+
+fn next_revision<E>(current: u32) -> Result<u32, WriteError<E>> {
+    current
+        .checked_add(1)
+        .ok_or(WriteError::NotSent(ClientError::InvalidRequest(
+            ValidationError::Revision,
+        )))
 }

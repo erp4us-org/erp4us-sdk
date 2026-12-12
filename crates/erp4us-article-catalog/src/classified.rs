@@ -30,6 +30,10 @@ impl ClassRevision {
             self.id, self.revision
         )
     }
+
+    pub(crate) fn parts(self) -> (Uuid, i32) {
+        (self.id, self.revision)
+    }
 }
 
 /// Exact, nonnegative classification decimal (up to 18 whole and 6
@@ -99,7 +103,7 @@ pub struct Criterion {
     pub predicate: Predicate,
 }
 
-fn validate(criteria: &[Criterion]) -> Result<(), ValidationError> {
+pub(crate) fn validate(criteria: &[Criterion]) -> Result<(), ValidationError> {
     if criteria.len() > 4 {
         return Err(ValidationError::Criteria);
     }
@@ -138,7 +142,7 @@ fn valid_unit(unit: &str) -> bool {
         && valid_sku(unit)
 }
 
-fn boolean_header(criteria: &[Criterion]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn boolean_header(criteria: &[Criterion]) -> Option<(&'static str, &'static str)> {
     criteria
         .iter()
         .any(|criterion| matches!(criterion.predicate, Predicate::Boolean { .. }))

@@ -64,7 +64,7 @@ pub struct SearchPage {
     pub truncated: bool,
 }
 
-fn complete<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+pub(crate) fn complete<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     if bool::deserialize(deserializer)? {
         return Err(serde::de::Error::custom(
             "pageable Article search is not truncated",

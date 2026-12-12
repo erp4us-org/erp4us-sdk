@@ -1,4 +1,4 @@
-//! A scoped client and transport-independent types for the Master Data Article HTTP v1 catalog.
+//! A scoped client and transport-independent types for Master Data Article HTTP v1.
 //!
 //! Master Data owns the [wire contract]. Send requests with the same verified
 //! tenant and organization selection across pages. Decode page types only for
@@ -10,15 +10,19 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+mod catalog;
 mod classified;
 mod client;
 mod detail;
+mod management;
 mod pageable;
+pub use catalog::*;
 pub use classified::*;
 pub use client::{
-    Client, ClientError, Method, Page, Registration, Request, Response, Scope, WriteError,
+    Client, ClientError, Method, Page, Registration, Request, Response, Scope, Scoped, WriteError,
 };
 pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
+pub use management::*;
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
 
 pub const BROWSE_PATH: &str = "/v1/articles";
@@ -52,7 +56,7 @@ impl fmt::Display for ValidationError {
             Self::Name => "invalid Article catalog name",
             Self::SearchText => "invalid Article catalog search text",
             Self::Position => "invalid or repeated Article catalog continuation",
-            Self::Revision => "the Article revision cannot be used for a rename",
+            Self::Revision => "the revision cannot be used for this Article write",
             Self::ClassRevision => "invalid exact class revision",
             Self::AttributeId => "invalid or repeated attribute ID",
             Self::Criteria => "too many Article catalog criteria",
@@ -110,7 +114,7 @@ impl fmt::Display for OwnerError {
             Self::NotFound => "the requested resource was not found in the selected scope",
             Self::Conflict => "the Article write conflicted; read back before retrying",
             Self::PayloadTooLarge => "the Article request body is too large",
-            Self::UnsupportedMediaType => "the Article owner requires a JSON body",
+            Self::UnsupportedMediaType => "the Article owner rejected the request media type",
             Self::Validation => "the Article owner rejected the request values",
             Self::Unavailable => "the Article owner is unavailable",
             Self::UnexpectedStatus(status) => {
