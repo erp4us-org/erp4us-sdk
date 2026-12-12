@@ -5,8 +5,8 @@ mod binding;
 pub use binding::{Binding, Correlation, Error};
 
 use erp4us_messaging::{Contract, Delivery, Error as WireError, Kind, Layer, Route};
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, marker::PhantomData};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::{collections::BTreeSet, marker::PhantomData};
 use uuid::Uuid;
 
 const VERSION: &str = "1.0.0";
@@ -48,6 +48,7 @@ pub enum Severity {
 #[serde(deny_unknown_fields)]
 pub struct EntityRef {
     pub kind: String,
+    #[serde(deserialize_with = "entity_ids")]
     pub ids: Vec<Uuid>,
 }
 
@@ -75,6 +76,7 @@ pub struct Details {
     pub entity: EntityRef,
     pub parameters: Vec<Parameter>,
     /// Stable logical occurrence ID, independent of the transport message ID.
+    #[serde(deserialize_with = "occurrence_id")]
     pub deduplication_key: Uuid,
 }
 
@@ -133,9 +135,9 @@ impl<P: Producer> Contract for Notification<P> {
         {
             return Err(WireError::InvalidEnvelope("notification payload"));
         }
-        let mut names = BTreeMap::new();
+        let mut names = BTreeSet::new();
         for parameter in &details.parameters {
-            if !token(&parameter.name) || names.insert(&parameter.name, ()).is_some() {
+            if !token(&parameter.name) || !names.insert(&parameter.name) {
                 return Err(WireError::InvalidEnvelope("notification parameters"));
             }
         }
@@ -152,4 +154,31 @@ fn token(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct CanonicalId(Uuid);
+
+impl TryFrom<String> for CanonicalId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let id = Uuid::try_parse(&value).map_err(|_| "invalid notification identifier")?;
+        if id.to_string() != value {
+            return Err("invalid notification identifier");
+        }
+        Ok(Self(id))
+    }
+}
+
+fn entity_ids<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Uuid>, D::Error> {
+    Ok(Vec::<CanonicalId>::deserialize(deserializer)?
+        .into_iter()
+        .map(|id| id.0)
+        .collect())
+}
+
+fn occurrence_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
+    Ok(CanonicalId::deserialize(deserializer)?.0)
 }

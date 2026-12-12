@@ -5,6 +5,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
+from scoped_notification import check_notifications
 from wp1_business_values import check_values
 from wp1_proposed_half_up import check_proposed_half_up
 
@@ -50,6 +51,7 @@ def check_version_metadata(subject, headers, body, name):
         assert values == [body[field]], (name, header)
 
 
+check_notifications(root / "examples/nats", validator("nats-scoped-notification-v1.json"))
 sample = json.loads((root / "examples/nats/article-registered-v1.json").read_text())
 body = sample["envelope"]
 headers = sample["headers"]

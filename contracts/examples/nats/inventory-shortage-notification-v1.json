@@ -1,0 +1,45 @@
+{
+  "subject": "v1.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.inventory.event.notification.raised.v1",
+  "headers": {
+    "Content-Type": "application/json",
+    "Erp4us-Protocol-Version": "1.0.0",
+    "Erp4us-Schema-Version": "1.0.0",
+    "Erp4us-Service-Version": "0.1.0",
+    "Erp4us-Message-Id": "619aff27-2184-4346-ad4d-75619884dc06",
+    "Erp4us-Correlation-Id": "fb21c858-0d46-4929-a08f-fb36da12bc4f",
+    "Erp4us-Causation-Id": "a67e8484-fa8a-48b4-9f7d-2a215eebee54",
+    "Erp4us-Source": "erp4us.inventory",
+    "Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+    "Erp4us-Organization-Id": "25445340-07de-4036-87dc-ff164604dcd2",
+    "Nats-Msg-Id": "619aff27-2184-4346-ad4d-75619884dc06"
+  },
+  "envelope": {
+    "messageId": "619aff27-2184-4346-ad4d-75619884dc06",
+    "messageType": "v1.business.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.inventory.event.notification.raised.v1",
+    "protocolVersion": "1.0.0",
+    "schemaVersion": "1.0.0",
+    "serviceVersion": "0.1.0",
+    "timestamp": "2026-12-12T12:00:00Z",
+    "sourceService": "erp4us.inventory",
+    "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+    "organizationId": "25445340-07de-4036-87dc-ff164604dcd2",
+    "actor": {"id": "93a267e8-11df-4273-881d-53fe3296d491", "kind": "service"},
+    "correlationId": "fb21c858-0d46-4929-a08f-fb36da12bc4f",
+    "causationId": "a67e8484-fa8a-48b4-9f7d-2a215eebee54",
+    "payload": {
+      "code": "inventory.material-shortage",
+      "category": "business-alert",
+      "severity": "warning",
+      "entity": {
+        "kind": "material-plan",
+        "ids": [
+          "2464b1f1-8114-4dca-8f05-d069b991a01d",
+          "f789c93a-7031-4c54-ba45-857826af0816",
+          "7f96b840-b4d6-4db4-b16d-445bbdb11af2"
+        ]
+      },
+      "parameters": [{"name": "uncovered-materials", "value": 2}],
+      "deduplicationKey": "7f96b840-b4d6-4db4-b16d-445bbdb11af2"
+    }
+  }
+}

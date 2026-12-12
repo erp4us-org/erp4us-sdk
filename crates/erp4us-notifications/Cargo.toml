@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[[example]]
+name = "inventory_shortage"
+test = true
+
 [dependencies]
 erp4us-identity.workspace = true
 erp4us-messaging.workspace = true

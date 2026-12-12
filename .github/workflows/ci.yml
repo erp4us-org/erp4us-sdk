@@ -52,6 +52,8 @@ jobs:
             --backend-root backend-capacity-owner
       - name: Real isolated NATS broker
         run: sh tests/integration/messaging.sh
+      - name: Scoped notification example against isolated JetStream
+        run: sh tests/integration/notifications.sh
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
