@@ -608,6 +608,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-notifications"
+version = "0.1.0"
+dependencies = [
+ "erp4us-identity",
+ "erp4us-messaging",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "erp4us-owner-http"
 version = "0.1.0"
 dependencies = [
