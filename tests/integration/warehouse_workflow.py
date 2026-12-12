@@ -149,9 +149,10 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
     scope = identity.TENANT, identity.ORGANIZATION
     foreign_org = identity.TENANT, identity.OTHER_ORGANIZATION
     foreign_tenant = identity.OTHER_TENANT, identity.ORGANIZATION
-    base = dict(tenantId=scope[0], organizationId=scope[1], warehouseId=warehouse, unit="EA")
-    tracked = dict(base, catalogSku="BOOK-1", productRevision="A")
-    legacy = dict(base, catalogSku="BOOK-2", productRevision=None)
+    # BSON embedded _id equality is field-order sensitive; use the legacy stock key order.
+    base = dict(tenantId=scope[0], organizationId=scope[1], warehouseId=warehouse)
+    tracked = dict(base, catalogSku="BOOK-1", productRevision="A", unit="EA")
+    legacy = dict(base, catalogSku="BOOK-2", productRevision=None, unit="EA")
     db(f'''
         dbi.balances.insertMany([
             {{_id:{json.dumps(tracked)}, available:NumberInt(6), onHand:NumberInt(10),
