@@ -96,10 +96,12 @@ impl OrderSettlement {
             .map(|bin| bin.quantity.get())
             .sum();
         let consume = intent.action == SettlementAction::Consume;
+        // Validation above bounds the count and each quantity before summing.
+        let physical_delta = if consume { -(total as i64) } else { 0 };
         if total > 1000
             || (consume && total == 0)
             || self.quantity.get() != total
-            || self.physical_delta.get() != if consume { -(total as i64) } else { 0 }
+            || self.physical_delta.get() != physical_delta
         {
             return false;
         }
@@ -111,11 +113,16 @@ impl OrderSettlement {
             .zip(&self.effects)
             .all(|(bin, effect)| {
                 let quantity = bin.quantity.get() as i64;
+                let (physical_delta, free_delta) = if consume {
+                    (-quantity, 0)
+                } else {
+                    (0, quantity)
+                };
                 effect.location_id == bin.location_id
                     && locations.insert(bin.location_id)
                     && effect.held_delta.get() == -quantity
-                    && effect.physical_delta.get() == if consume { -quantity } else { 0 }
-                    && effect.free_delta.get() == if consume { 0 } else { quantity }
+                    && effect.physical_delta.get() == physical_delta
+                    && effect.free_delta.get() == free_delta
             })
     }
 }

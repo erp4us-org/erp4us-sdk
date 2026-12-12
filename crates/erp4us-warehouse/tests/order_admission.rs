@@ -76,7 +76,7 @@ fn settlement_request() -> OrderSettlementRequest {
 fn settlement_sends_once_and_can_replay_exactly_after_transport_failure() {
     let request = settlement_request();
     let result = settlement();
-    let mut replies = [Err("lost response"), Ok(201), Ok(200)].into_iter();
+    let mut replies = [Err("lost response"), Ok(200)].into_iter();
     let mut transport = erp4us_owner_http::ScopedTransport::new(
         erp4us_owner_http::Scope {
             tenant_id: SCOPE.tenant_id,
@@ -121,15 +121,36 @@ fn settlement_sends_once_and_can_replay_exactly_after_transport_failure() {
         client.settle_order_line(&request),
         Err(ClientError::Transport("lost response"))
     ));
-    let ReservationOutcome::Committed(committed) = client.settle_order_line(&request).unwrap()
-    else {
-        panic!("201 must identify a committed write");
+    let ReservationOutcome::Replayed(replayed) = client.settle_order_line(&request).unwrap() else {
+        panic!("200 must identify an exact replay");
     };
-    assert_eq!(serde_json::to_value(&committed).unwrap(), result);
-    assert_eq!(
-        client.settle_order_line(&request).unwrap(),
-        ReservationOutcome::Replayed(committed)
-    );
+    assert_eq!(serde_json::to_value(replayed).unwrap(), result);
+}
+
+#[test]
+fn release_closes_zero_allocation_without_posting_stock() {
+    let mut body = settlement();
+    body["intent"]["action"] = json!("release");
+    body["intent"]["commitments"] = json!([]);
+    body["quantity"] = json!("0");
+    body["physical_delta"] = json!("0");
+    body["effects"] = json!([]);
+    let mut request = settlement_request();
+    request.command = serde_json::from_value(body["intent"].clone()).unwrap();
+
+    let mut client = Client::new(SCOPE, |_, _| reply(201, &body)).unwrap();
+    let ReservationOutcome::Committed(closed) = client.settle_order_line(&request).unwrap() else {
+        panic!("201 must identify a committed release");
+    };
+    assert_eq!(serde_json::to_value(closed).unwrap(), body);
+
+    body["intent"]["action"] = json!("consume");
+    request.command = serde_json::from_value(body["intent"].clone()).unwrap();
+    let mut client = Client::new(SCOPE, |_, _| reply(201, &body)).unwrap();
+    assert!(matches!(
+        client.settle_order_line(&request),
+        Err(ClientError::InvalidResponse)
+    ));
 }
 
 #[test]

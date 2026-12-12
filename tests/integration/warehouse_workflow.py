@@ -715,7 +715,8 @@ def exercise_admission(example, inventory, sales, identity, uris, db, *, settlem
         def settle(order, intent, expected=201, *, selected=scope, actor="operator", **options):
             request = {
                 "scope": dict(zip(("tenant_id", "organization_id"), selected)),
-                "line": line_key(order), "actor": principals[actor]["actor_id"], "command": intent,
+                "line": line_key(order),
+                "actor": principals[actor or "operator"]["actor_id"], "command": intent,
             }
             return run("settle_order_line", expected, selected=selected, actor=actor,
                        request=request, **options)
@@ -863,6 +864,7 @@ def exercise_admission(example, inventory, sales, identity, uris, db, *, settlem
                 consume = intent(held, "consume")
                 release_zero = intent(empty, "release")
                 release = intent(release_admission, "release")
+                settle(partial, consume, 401, actor=None)
                 settle(partial, consume, 403, actor="admission-reader")
                 for selected in foreign_scopes:
                     settle(partial, consume, 403, selected=selected)
