@@ -18,7 +18,7 @@ NUMBER_HEADER = "Sales-Order-Number"
 ERRORS = {
     401: "Sales requires authentication",
     403: "Sales denied the operation",
-    404: "Sales order not found in the selected scope",
+    404: "Sales resource not found in the selected scope",
     409: "Sales command conflicts with saved state",
     422: "Sales rejected the command input",
     503: "Sales or its dependency is unavailable",

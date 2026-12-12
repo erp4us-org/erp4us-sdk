@@ -7,6 +7,11 @@ use std::{fmt, str::FromStr};
 #[serde(try_from = "String", into = "String")]
 pub struct OrderNumber(String);
 
+/// An issued quotation number allocated independently of the order sequence.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct QuotationNumber(String);
+
 /// Exact EUR amount with two fractional digits, in Sales v1 wire form.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "String")]
@@ -19,13 +24,23 @@ pub struct Pieces(String);
 
 impl OrderNumber {
     fn valid(value: &str) -> bool {
-        value.strip_prefix("SO-").is_some_and(|digits| {
-            (8..=19).contains(&digits.len())
-                && digits.bytes().all(|byte| byte.is_ascii_digit())
-                && digits != "00000000"
-                && (digits.len() == 8 || !digits.starts_with('0'))
-        })
+        business_number(value, "SO-")
     }
+}
+
+impl QuotationNumber {
+    fn valid(value: &str) -> bool {
+        business_number(value, "SQ-")
+    }
+}
+
+fn business_number(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|digits| {
+        (8..=19).contains(&digits.len())
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && digits != "00000000"
+            && (digits.len() == 8 || !digits.starts_with('0'))
+    })
 }
 
 impl Money {
@@ -92,5 +107,6 @@ macro_rules! wire_string {
 }
 
 wire_string!(OrderNumber);
+wire_string!(QuotationNumber);
 wire_string!(Money);
 wire_string!(Pieces);

@@ -1,4 +1,7 @@
-use crate::{Money, OrderNumber, Pieces, Profile, ValidationError, check_id, code, decode_id};
+use crate::{
+    Money, OrderNumber, Pieces, Profile, QuotationSource, ValidationError, check_id, code,
+    decode_id,
+};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use std::num::NonZeroU32;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -25,19 +28,7 @@ pub struct CreateDraft {
 impl CreateDraft {
     pub(crate) fn validate(&self) -> Result<(), ValidationError> {
         check_id(self.id)?;
-        check_id(self.customer_id)?;
-        if !code(&self.sku, 64) {
-            return Err(ValidationError::Sku);
-        }
-        if !(1..=32).contains(&self.product_revision.len())
-            || !self
-                .product_revision
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        {
-            return Err(ValidationError::ProductRevision);
-        }
-        Ok(())
+        validate_offer(self.customer_id, &self.sku, &self.product_revision)
     }
 
     pub(crate) fn matches(&self, order: &Order) -> bool {
@@ -48,6 +39,7 @@ impl CreateDraft {
             && order.line.product_revision == self.product_revision
             && order.line.pieces == self.pieces
             && order.line.shipment_terms == self.shipment_terms
+            && order.source_quotation.is_none()
     }
 }
 
@@ -78,6 +70,13 @@ pub struct Order {
     pub line: LineSnapshot,
     pub currency: Currency,
     pub total: Money,
+    /// Present on drafts and confirmed orders created by quotation conversion.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_quotation: Option<QuotationSource>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -218,13 +217,34 @@ pub enum ShipmentTerms {
     ShipComplete,
 }
 
-fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+pub(crate) fn validate_offer(
+    customer_id: Uuid,
+    sku: &str,
+    product_revision: &str,
+) -> Result<(), ValidationError> {
+    check_id(customer_id)?;
+    if !code(sku, 64) {
+        return Err(ValidationError::Sku);
+    }
+    if !(1..=32).contains(&product_revision.len())
+        || !product_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return Err(ValidationError::ProductRevision);
+    }
+    Ok(())
+}
+
+pub(crate) fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let value = String::deserialize(d)?;
     OffsetDateTime::parse(&value, &Rfc3339)
         .map_err(|_| D::Error::custom("invalid Sales timestamp"))?;
     Ok(value)
 }
 
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }

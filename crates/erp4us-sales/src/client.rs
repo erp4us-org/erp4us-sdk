@@ -1,11 +1,13 @@
 use crate::{
-    ConfirmOrder, Confirmation, CreateDraft, DIRECTORY_PATH, DirectoryPage, DirectoryQuery, Method,
-    ORDERS_PATH, Order, OrderState, Request, Response, Scope, ScopedTransport, ValidationError,
-    check_id,
+    ConfirmOrder, Confirmation, ConvertQuotation, CreateDraft, CreateQuotation, DIRECTORY_PATH,
+    Decision, DirectoryPage, DirectoryQuery, IssueQuotation, Method, ORDERS_PATH, Order,
+    OrderState, QUOTATIONS_PATH, Quotation, QuotationPage, QuotationQuery, QuotationState, Request,
+    Response, Scope, ScopedTransport, UpdateQuotation, ValidationError, check_id,
 };
 use erp4us_owner_http::{ExchangeError, exchange_with};
 use serde::Serialize;
-use std::fmt;
+use std::{fmt, num::NonZeroU32};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 /// Adapter response. Preserve every occurrence of `Sales-Order-Number`,
@@ -64,7 +66,7 @@ impl<E> fmt::Display for Error<E> {
             Self::MalformedRequest => "Sales rejected the request shape",
             Self::Unauthorized => "Sales requires authentication",
             Self::Forbidden => "Sales denied the operation",
-            Self::NotFound => "Sales order not found in the selected scope",
+            Self::NotFound => "Sales resource not found in the selected scope",
             Self::Conflict => "Sales command conflicts with saved state",
             Self::PayloadTooLarge => "Sales command payload is too large",
             Self::UnsupportedMediaType => "Sales command media type is unsupported",
@@ -199,6 +201,204 @@ where
             .map_err(Error::InvalidInput)?
             .map(|query| self.directory(query))
             .transpose()
+    }
+
+    /// An exact replay by the original creator returns the original draft.
+    pub fn create_quotation(&mut self, command: &CreateQuotation) -> Result<Quotation, Error<E>> {
+        check_id(command.id)
+            .and_then(|()| command.offer.validate())
+            .map_err(Error::InvalidInput)?;
+        let response = self.send(
+            Method::Post,
+            QUOTATIONS_PATH.into(),
+            Some(command),
+            &[201, 200],
+        )?;
+        let quote = Self::decode_quotation(response, command.id)?;
+        if quote.state != QuotationState::Draft
+            || quote.revision.get() != 1
+            || !command.offer.matches(&quote.offer)
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
+    }
+
+    /// Reads the current quotation, including any decision and linked order.
+    /// Use this after an uncertain write before choosing a new action.
+    pub fn quotation(&mut self, id: Uuid) -> Result<Quotation, Error<E>> {
+        check_id(id).map_err(Error::InvalidInput)?;
+        let response = self.send(
+            Method::Get,
+            format!("{QUOTATIONS_PATH}/{id}"),
+            None::<&()>,
+            &[200],
+        )?;
+        Self::decode_quotation(response, id)
+    }
+
+    pub fn quotations(&mut self, query: &QuotationQuery) -> Result<QuotationPage, Error<E>> {
+        let response = self.send(Method::Get, QUOTATIONS_PATH.into(), Some(query), &[200])?;
+        let wire = response
+            .response
+            .decode()
+            .map_err(|_| Error::InvalidResponse)?;
+        QuotationPage::validated(self.transport.scope(), query, wire).ok_or(Error::InvalidResponse)
+    }
+
+    pub fn next_quotation_page(
+        &mut self,
+        page: &QuotationPage,
+    ) -> Result<Option<QuotationPage>, Error<E>> {
+        page.next(self.transport.scope())
+            .map_err(Error::InvalidInput)?
+            .map(|query| self.quotations(query))
+            .transpose()
+    }
+
+    /// Replaces the draft offer with owner-resolved snapshots. Read the quotation
+    /// after an uncertain reply; the command is not replayable.
+    pub fn update_quotation(
+        &mut self,
+        id: Uuid,
+        command: &UpdateQuotation,
+    ) -> Result<Quotation, Error<E>> {
+        check_id(id)
+            .and_then(|()| command.offer.validate())
+            .map_err(Error::InvalidInput)?;
+        let response = self.send(
+            Method::Put,
+            format!("{QUOTATIONS_PATH}/{id}"),
+            Some(command),
+            &[200],
+        )?;
+        let quote = Self::decode_quotation_change(response, id, command.expected_revision)?;
+        if quote.state != QuotationState::Draft || !command.offer.matches(&quote.offer) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
+    }
+
+    /// Freezes the draft with an exclusive deadline. On uncertainty, read it back.
+    pub fn issue_quotation(
+        &mut self,
+        id: Uuid,
+        command: &IssueQuotation,
+    ) -> Result<Quotation, Error<E>> {
+        check_id(id).map_err(Error::InvalidInput)?;
+        let deadline = OffsetDateTime::parse(&command.valid_until, &Rfc3339)
+            .map_err(|_| Error::InvalidInput(ValidationError::Timestamp))?;
+        let response = self.send(
+            Method::Post,
+            format!("{QUOTATIONS_PATH}/{id}/issue"),
+            Some(command),
+            &[200],
+        )?;
+        let quote = Self::decode_quotation_change(response, id, command.expected_revision)?;
+        let QuotationState::Issued(issuance) = &quote.state else {
+            return Err(Error::InvalidResponse);
+        };
+        if OffsetDateTime::parse(&issuance.valid_until, &Rfc3339).ok() != Some(deadline) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
+    }
+
+    /// Records a decision on the displayed issued revision. On uncertainty, read it back.
+    pub fn record_decision(
+        &mut self,
+        id: Uuid,
+        expected_revision: NonZeroU32,
+        decision: Decision,
+    ) -> Result<Quotation, Error<E>> {
+        #[derive(Serialize)]
+        struct Command {
+            expected_revision: NonZeroU32,
+        }
+
+        check_id(id).map_err(Error::InvalidInput)?;
+        let action = match decision {
+            Decision::Accepted => "accept",
+            Decision::Declined => "decline",
+        };
+        let response = self.send(
+            Method::Post,
+            format!("{QUOTATIONS_PATH}/{id}/{action}"),
+            Some(&Command { expected_revision }),
+            &[200],
+        )?;
+        let quote = Self::decode_quotation_change(response, id, expected_revision)?;
+        if !matches!(
+            (&quote.state, decision),
+            (
+                QuotationState::Accepted {
+                    conversion: None,
+                    ..
+                },
+                Decision::Accepted
+            ) | (QuotationState::Declined { .. }, Decision::Declined)
+        ) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
+    }
+
+    /// Sends one attempt. On uncertainty, replay the identical command with
+    /// the original quotation ID, scope and verified actor to recover the
+    /// original draft. Alternatively read the quotation's conversion link and
+    /// then `order` for the *current* order, which may already be confirmed.
+    pub fn convert_quotation(
+        &mut self,
+        id: Uuid,
+        command: &ConvertQuotation,
+    ) -> Result<Order, Error<E>> {
+        check_id(id)
+            .and_then(|()| check_id(command.command_id))
+            .and_then(|()| check_id(command.order_id))
+            .map_err(Error::InvalidInput)?;
+        let response = self.send(
+            Method::Post,
+            format!("{QUOTATIONS_PATH}/{id}/conversion"),
+            Some(command),
+            &[201, 200],
+        )?;
+        let order: Order = response
+            .response
+            .decode()
+            .map_err(|_| Error::InvalidResponse)?;
+        if order.id != command.order_id
+            || order.state != OrderState::Draft
+            || !response.order_number_headers.is_empty()
+            || !order.source_quotation.as_ref().is_some_and(|source| {
+                source.id == id && source.accepted_revision == command.expected_revision
+            })
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(order)
+    }
+
+    fn decode_quotation(response: SalesResponse, id: Uuid) -> Result<Quotation, Error<E>> {
+        let quote: Quotation = response
+            .response
+            .decode()
+            .map_err(|_| Error::InvalidResponse)?;
+        if quote.id != id || !quote.consistent() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
+    }
+
+    fn decode_quotation_change(
+        response: SalesResponse,
+        id: Uuid,
+        expected_revision: NonZeroU32,
+    ) -> Result<Quotation, Error<E>> {
+        let quote = Self::decode_quotation(response, id)?;
+        if expected_revision.get().checked_add(1) != Some(quote.revision.get()) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(quote)
     }
 
     fn send(
