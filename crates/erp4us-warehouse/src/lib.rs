@@ -2,6 +2,7 @@
 //!
 //! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/inventory/warehouses-v1.md
 
+mod admission;
 mod browse;
 mod client;
 mod journal;
@@ -9,6 +10,7 @@ mod layout;
 mod reservation;
 mod stock;
 
+pub use admission::{AdmitOrderLine, BinCommitment, OrderAdmission, OrderLine};
 pub use browse::{Browse, LocationPage, Page};
 pub use client::{Client, ClientError, Method, OwnerError, Request, Response, Scope};
 pub use journal::{

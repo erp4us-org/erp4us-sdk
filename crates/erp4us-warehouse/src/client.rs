@@ -1,4 +1,5 @@
 use crate::{
+    AdmitOrderLine, OrderAdmission, OrderLine,
     Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse, LayoutRevision, Location,
     LocationDetail, LocationPage, Movement, MovementOutcome, Page, Placement, PlacementOutcome,
     Reservation, ReservationOutcome, ReserveStock, ReverseTransfer, SettleReservation, Settlement,
@@ -347,6 +348,32 @@ where
             &[200],
         )?;
         self.checked(stock.valid_for(warehouse_id, selection), stock)
+    }
+
+    /// Read the immutable admission of an explicitly identified Sales order line.
+    pub fn order_admission(&mut self, line: OrderLine) -> Result<OrderAdmission, ClientError<E>> {
+        let (_, admission): (_, OrderAdmission) =
+            self.exchange(Method::Get, line.path()?, None::<&()>, &[200])?;
+        self.checked(admission.valid_for(line), admission)
+    }
+
+    /// Send once. Retain the original line, command, scope and verified actor
+    /// for manual replay after an uncertain outcome, including a rejected response.
+    pub fn admit_order_line(
+        &mut self,
+        line: OrderLine,
+        command: &AdmitOrderLine,
+    ) -> Result<ReservationOutcome<OrderAdmission>, ClientError<E>> {
+        check_id(command.warehouse_id)?;
+        let (status, admission): (_, OrderAdmission) =
+            self.exchange(Method::Put, line.path()?, Some(command), &[200, 201])?;
+        self.checked(
+            admission.valid_for(line)
+                && admission.warehouse_id == command.warehouse_id
+                && admission.warehouse_revision == command.expected_warehouse_revision
+                && admission.order_revision == command.expected_order_revision,
+            ReservationOutcome::from_response(status, admission),
+        )
     }
 
     /// Send once. On an uncertain outcome, retain the original command, warehouse,

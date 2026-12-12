@@ -2,6 +2,7 @@
 //! See the crate README and the live Inventory workflow for the exchange protocol.
 
 use erp4us_warehouse::{
+    AdmitOrderLine, OrderLine,
     Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, Placement, Request,
     ReserveStock, Response, ReverseTransfer, Scope, SettleReservation, StockSelection, Transfer,
     UpdateLocation, UpdateWarehouse,
@@ -64,6 +65,13 @@ enum Action {
     Reserve {
         warehouse_id: Uuid,
         command: ReserveStock,
+    },
+    AdmitOrderLine {
+        line: OrderLine,
+        command: AdmitOrderLine,
+    },
+    OrderAdmission {
+        line: OrderLine,
     },
     Reservation {
         warehouse_id: Uuid,
@@ -175,6 +183,8 @@ fn run(
             warehouse_id,
             command,
         } => json!(client.reserve(warehouse_id, &command)?),
+        Action::AdmitOrderLine { line, command } => json!(client.admit_order_line(line, &command)?),
+        Action::OrderAdmission { line } => json!(client.order_admission(line)?),
         Action::Reservation {
             warehouse_id,
             reservation_id,
