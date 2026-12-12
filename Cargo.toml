@@ -3,6 +3,7 @@ members = [
     "crates/erp4us-article-catalog",
     "crates/erp4us-identity",
     "crates/erp4us-messaging",
+    "crates/erp4us-partner-catalog",
 ]
 exclude = ["third-party/nkeys-compat"]
 resolver = "3"

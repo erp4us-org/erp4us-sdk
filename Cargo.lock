@@ -369,6 +369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-partner-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
