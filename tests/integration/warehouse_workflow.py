@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import select
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -43,16 +44,18 @@ def replica_set():
         deadline = monotonic() + 40
         while True:
             probe = subprocess.run(
-                shell, input=f'quit(new Mongo("{SHELL_URI}").getDB("admin").runCommand({{ping:1}}).ok !== 1)',
-                text=True, capture_output=True, timeout=10,
+                COMPOSE + ["exec", "-T", "mongo", "mongosh", "--quiet", SHELL_URI, "--eval",
+                           "quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)"],
+                capture_output=True, timeout=10,
             )
             if probe.returncode == 0:
                 break
             if monotonic() >= deadline:
                 raise RuntimeError("Mongo fixture did not start")
             sleep(0.25)
-        port = subprocess.check_output(COMPOSE + ["port", "mongo", "27017"], text=True, timeout=10).strip()
-        assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", port), "fixture must be published on loopback"
+        address = subprocess.check_output(COMPOSE + ["port", "mongo", "27017"], text=True, timeout=10).strip()
+        assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "fixture must be published on loopback"
+        port = int(address.rsplit(":", 1)[1])
         bootstrap, password = secrets.token_hex(32), secrets.token_hex(32)
         mongo(f'''
             const admin = new Mongo("{SHELL_URI}").getDB("admin");
@@ -67,13 +70,13 @@ def replica_set():
             admin.auth("bootstrap","{bootstrap}");
             admin.createUser({{user:"fixture",pwd:"{password}",roles:[{{role:"readWrite",db:"inventory"}}]}});
         ''')
-        uri = f"mongodb://fixture:{password}@{port}/?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000"
-        inside = uri.replace(port, "127.0.0.1:27017", 1)
+        uri = f"mongodb://fixture:{password}@{address}/?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000"
+        inside = uri.replace(address, "127.0.0.1:27017", 1)
 
         def db(script):
             return mongo(f'const dbi = new Mongo("{inside}").getDB("inventory");\n' + script)
 
-        yield uri, db
+        yield port, uri, db
     finally:
         subprocess.run(COMPOSE + ["down", "--volumes"], check=True, timeout=60)
 
@@ -292,7 +295,13 @@ def main():
     import identity_fixture
     from inventory_stock_threshold import inventory_http
 
-    with replica_set() as (uri, db):
+    with replica_set() as (port, uri, db):
+        # A remote Docker daemon can publish a port in a different loopback namespace.
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=3):
+                pass
+        except OSError:
+            parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
         exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http, uri, db)
 
 
