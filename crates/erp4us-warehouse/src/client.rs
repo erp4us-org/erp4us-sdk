@@ -583,7 +583,7 @@ where
         warehouse_id: Uuid,
         command: &Transfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        command.validate()?;
+        command.validate(warehouse_id, warehouse_id)?;
         self.post_movement(
             format!("{}/stock-transfers", warehouse_path(warehouse_id)?),
             command.movement_id,
@@ -599,7 +599,9 @@ where
         source_warehouse_id: Uuid,
         command: &CrossWarehouseTransfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        command.transfer.validate()?;
+        command
+            .transfer
+            .validate(source_warehouse_id, command.destination_warehouse_id)?;
         check_id(command.destination_warehouse_id)?;
         check(
             source_warehouse_id != command.destination_warehouse_id,

@@ -281,12 +281,17 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    pub(crate) fn validate(&self) -> Result<(), ValidationError> {
+    pub(crate) fn validate(
+        &self,
+        source_warehouse: Uuid,
+        destination_warehouse: Uuid,
+    ) -> Result<(), ValidationError> {
         check_id(self.movement_id)?;
         check_id(self.source_location_id)?;
         check_id(self.destination_location_id)?;
         check(
-            self.source_location_id != self.destination_location_id,
+            (source_warehouse, self.source_location_id)
+                != (destination_warehouse, self.destination_location_id),
             ValidationError::Locations,
         )?;
         check(

@@ -157,8 +157,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: erp4us-org/erp4us
-          # Backend #533: located Sales order admission.
-          ref: 9706b6a908406eb625e684ba43706588baa69ed7
+          # Backend #548: stock directory and cross-warehouse transfers.
+          ref: 08811e72c56f73c3037f2bd8bd8cb2f7cf596532
           path: backend-warehouse-owner
           persist-credentials: false
       - name: Build the locked SDK examples

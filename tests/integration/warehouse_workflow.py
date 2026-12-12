@@ -1,4 +1,4 @@
-"""Verify the Rust example against the immutable Backend #533 or #535 HTTP owners."""
+"""Verify the Rust example against the immutable Backend #548 or #535 HTTP owners."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +20,7 @@ from time import monotonic, sleep
 from urllib.parse import urlencode
 from uuid import uuid4
 
-OWNER = "9706b6a908406eb625e684ba43706588baa69ed7"
+OWNER = "08811e72c56f73c3037f2bd8bd8cb2f7cf596532"
 SETTLEMENT_OWNER = "96678f4781ea083cb949204e1f2794a987fdbb50"
 COMPOSE = ["docker", "compose", "-f", str(Path(__file__).with_name("compose.warehouse.yaml").resolve())]
 SHELL_URI = "mongodb://127.0.0.1/?directConnection=true&serverSelectionTimeoutMS=1000"
@@ -32,11 +32,13 @@ REVERSE = ["inventory.warehouse-stock.reverse"]
 RESERVE = ["inventory.warehouse-stock.reserve"]
 RESERVATION_READ = ["inventory.warehouse-stock.reservation.read"]
 SETTLE = ["inventory.warehouse-stock.settle"]
+DIRECTORY = ["inventory.warehouse-stock.directory.read"]
 ADMISSION_READ = ["inventory.reservation.read"]
 SALES_READ = ["sales.order.read"]
 ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
           404: "NotFound", 409: "Conflict", 503: "Unavailable"}
 WAREHOUSES = "/v1/inventory/warehouses"
+STOCK_DIRECTORY = "/v1/inventory/stock"
 ADMISSIONS = "/v1/inventory/order-admissions/"
 SALES = "/v1/sales/orders/"
 QUOTATIONS = "/v1/sales/quotations"
@@ -114,12 +116,15 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     path = outgoing["path"]
-    assert path in (WAREHOUSES, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory",
+    assert path in (WAREHOUSES, STOCK_DIRECTORY, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory",
                     QUOTATIONS) or path.startswith(
         (WAREHOUSES + "/", ADMISSIONS, SALES, QUOTATIONS + "/")
     )
     if outgoing.get("query"):
-        path += "?" + urlencode(outgoing["query"])
+        path += "?" + urlencode({
+            key: str(value).lower() if isinstance(value, bool) else value
+            for key, value in outgoing["query"].items()
+        })
     data = None
     if "body" in outgoing:
         headers["Content-Type"] = "application/json"
@@ -148,7 +153,8 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
         conn.close()
 
 
-def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False, **options):
+def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False,
+                observe=None, **options):
     tenant, organization = scope
     operation = {"scope": {"tenant_id": tenant, "organization_id": organization},
                  "action": action, **options}
@@ -170,7 +176,9 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
                     result = message["result"]
                     break
                 assert dict(message["headers"]) == expected_headers and len(message["headers"]) == 2
-                reply = exchange(port, message["request"], expected_headers, bearer)
+                reply = exchange(port, message["request"], expected_headers, bearer, raw_body=observe is not None)
+                if observe is not None:
+                    observe(message["request"], reply)
                 statuses.append(reply["status"])
                 if drop_commit:
                     assert statuses == [201]
@@ -179,7 +187,8 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
                     stderr.seek(0)
                     assert stderr.read() == "warehouse transport failed\n"
                     assert process.stdout.read() == ""
-                    return reply["body"]  # Fixture observation only; the SDK received no reply.
+                    # Fixture observation only; the SDK received no reply.
+                    return json.loads(reply["body"]) if observe is not None else reply["body"]
                 process.stdin.write(json.dumps(reply) + "\n")
                 process.stdin.flush()
             assert statuses == expected, (action, statuses, expected)
@@ -322,7 +331,7 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
                 for tenant, organization in scopes
             ]}
 
-        all_grants = READ + WRITE + JOURNAL + TRANSFER + REVERSE + RESERVE + RESERVATION_READ + SETTLE
+        all_grants = READ + WRITE + JOURNAL + TRANSFER + REVERSE + RESERVE + RESERVATION_READ + SETTLE + DIRECTORY
         settler = str(uuid4())
         policy["principals"] = {
             "synthetic-writer": principal(identity.ACTOR, [scope], all_grants),
@@ -618,6 +627,7 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
             assert compensated["references"] == {"movement_id": correction["movement_id"], "reverses": original,
                                                  "business_reference": "MOVE-14", "reason": "Wrong bin"}
             assert internal[movement["movement_id"]]["kind"] == "location-placement"
+            exercise_stock_directory(run, db, port, scope, foreign_org, foreign_tenant, identity)
 
     located = dict(base, locationId=location, item=dict(catalogSku="BOOK-1", productRevision="A", unit="EA"))
     db(f'''
@@ -639,6 +649,143 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
     print("Pinned Inventory proof passed: scoped layout, stock, placement, journal paging across legacy rows, "
           "transfer, linked reversal, independent holds, terminal settlements, scoped denials, "
           "actor-bound replay and Inventory restart.")
+
+
+def exercise_stock_directory(run, db, port, scope, foreign_org, foreign_tenant, identity):
+    def create_site(code, **identity):
+        warehouse = run("create_warehouse", (201,), command={"code": code, "name": code.title()}, **identity)
+        layout = run("locations", warehouse_id=warehouse["id"], **identity)
+        general, = layout["rows"]
+        return warehouse["id"], general["id"], layout["warehouse_revision"]
+
+    north, parent, north_revision = create_site("NORTH")
+    south, dock, south_revision = create_site("SOUTH")
+    foreign, foreign_bin, foreign_revision = create_site(
+        "FOREIGN", selected=foreign_org, actor="synthetic-foreign",
+    )
+    location = run("create_location", (201,), warehouse_id=north, command={
+        "code": "A-01", "name": "Aisle A", "parent_id": parent, "expected_revision": north_revision,
+    })
+    aisle, north_revision = location["id"], location["warehouse_revision"]
+    item = {"sku": "BOLT-8", "revision": "A"}
+
+    def balance_key(warehouse, selected):
+        return dict(tenantId=selected[0], organizationId=selected[1], warehouseId=warehouse)
+
+    def located(warehouse, location_id, selected):
+        return dict(balance_key(warehouse, selected), locationId=location_id,
+                    item={"catalogSku": item["sku"], "productRevision": item["revision"], "unit": "EA"})
+
+    pool = dict(balance_key(north, scope), catalogSku="NUT-8", productRevision=None, unit="EA")
+    db(f'''
+        dbi.balances.insertMany([
+            {{_id:{json.dumps(located(north, aisle, scope))}, schemaVersion:NumberInt(1),
+              onHand:NumberInt(100), available:NumberInt(100)}},
+            {{_id:{json.dumps(located(foreign, foreign_bin, foreign_org))}, schemaVersion:NumberInt(1),
+              onHand:NumberInt(9), available:NumberInt(9)}},
+            {{_id:{json.dumps(pool)}, schemaVersion:NumberInt(1), available:NumberInt(5)}}
+        ]);
+    ''')
+    exchanges = []
+
+    def observe(request, reply):
+        exchanges.append((request, reply["body"]))
+
+    def directory(query, expected=(200,), **options):
+        return run("stock_directory", expected, query=query, **options)
+
+    query = dict(item, placement="located", sort="physical", order="desc", limit=1)
+    directory(query, (401,), actor=None)
+    directory(query, (403,), actor="synthetic-reader")
+    for selected in (foreign_org, foreign_tenant):
+        directory(query, (403,), selected=selected)
+        assert directory(dict(query, warehouse_id=north), selected=selected, actor="synthetic-foreign") == []
+    foreign_rows = directory(query, selected=foreign_org, actor="synthetic-foreign")
+    foreign_row, = foreign_rows
+    assert foreign_row["warehouse_id"] == foreign and foreign_row["physical"] == "9"
+    initial, = directory(query)
+    assert (initial["physical"], initial["reserved"], initial["available"]) == ("100", "0", "100")
+
+    movement_id = str(uuid4())
+    command = dict(item, movement_id=movement_id, source_location_id=aisle, destination_location_id=dock,
+                   expected_revision=north_revision, destination_warehouse_id=south,
+                   destination_expected_revision=south_revision, quantity="30", business_reference="REBALANCE")
+
+    def transfer(expected, *, intent=command, **options):
+        return run("transfer_between_warehouses", (expected,), warehouse_id=north, command=intent, **options)
+
+    transfer(403, actor="synthetic-reader")
+    transfer(404, intent=dict(command, destination_warehouse_id=foreign, destination_location_id=foreign_bin,
+                              destination_expected_revision=foreign_revision))
+    transfer(404, selected=foreign_org, actor="synthetic-foreign")
+    for field in ("expected_revision", "destination_expected_revision"):
+        transfer(409, intent={**command, field: command[field] + 1})
+    assert directory(query) == [initial]
+
+    assert transfer(201, observe=observe, drop_commit=True) == {"movement_id": movement_id}
+    assert transfer(200, observe=observe) == {"outcome": "replayed", "movement_id": movement_id}
+    assert exchanges[0] == exchanges[1]
+    request, raw = exchanges.pop()
+    assert request == {"method": "POST", "path": f"{WAREHOUSES}/{north}/stock-transfers", "body": command}
+    assert json.loads(raw) == {"movement_id": movement_id}
+    transfer(409, intent=dict(command, quantity="31"))
+
+    exchanges.clear()
+    result = directory(query, (200, 200), observe=observe)
+    (first_request, first_raw), (second_request, second_raw) = exchanges
+    first, second = json.loads(first_raw), json.loads(second_raw)
+    assert first_request == {"method": "GET", "path": STOCK_DIRECTORY, "query": query}
+    assert first["next_after"] and second["next_after"] is None
+    assert second_request == dict(first_request, query=dict(query, after=first["next_after"]))
+    expected_north = dict(initial, physical="70", available="70")
+    expected_south = dict(initial, warehouse_id=south, warehouse_code="SOUTH", warehouse_name="South",
+                          location_id=dock, location_code="GENERAL", location_name="General",
+                          location_path=["GENERAL"], physical="30", available="30")
+    assert result == first["rows"] + second["rows"] == [expected_north, expected_south]
+    assert sum(int(row["physical"]) for row in result) == 100
+    assert initial["location_path"] == ["GENERAL", "A-01"]
+    assert directory(dict(item, location_id=aisle)) == [expected_north]
+    # The typed browse prevents callers from changing order mid-traversal.
+    # Exercise the owner's mismatch error directly using the real cursor.
+    mismatched_cursor = dict(first_request, query=dict(second_request["query"], order="asc"))
+    headers = {"X-Erp4us-Tenant": scope[0], "X-Erp4us-Organization": scope[1]}
+    rejected = exchange(port, mismatched_cursor, headers, identity.token(), raw_body=True)
+    assert rejected == {"status": 400, "body": ""}
+
+    uncounted, = directory({"sku_prefix": "NUT", "warehouse_id": north, "placement": "pool",
+                            "include_empty": True})
+    assert uncounted == dict(expected_north, sku="NUT-8", revision=None, location_id=None,
+                             location_code=None, location_name=None, location_path=None,
+                             physical=None, reserved=None, available="5")
+
+    endpoints = {"source": {"warehouse_id": north, "location_id": aisle},
+                 "destination": {"warehouse_id": south, "location_id": dock}}
+    evidence = dict(endpoints, actor=identity.ACTOR, item=item, unit="EA", quantity="30",
+                    references={"movement_id": movement_id, "business_reference": "REBALANCE"})
+    journal = []
+    for warehouse, kind, delta in ((north, "location-transfer", "-30"),
+                                   (south, "location-transfer-receipt", "30")):
+        exchanges.clear()
+        rows = run("journal", warehouse_id=warehouse, observe=observe)
+        row, = rows
+        assert rows == json.loads(exchanges[0][1])["rows"]
+        assert row == dict(evidence, kind=kind, warehouse_delta=delta, recorded_at=row["recorded_at"])
+        journal.append(row)
+    assert journal[0]["recorded_at"] == journal[1]["recorded_at"]
+    run("reverse_transfer", (409,), warehouse_id=north, transfer_id=movement_id, command={
+        "movement_id": str(uuid4()), "expected_revision": north_revision, "reason": "Wrong site",
+    })
+
+    hold = run("reserve", (201,), warehouse_id=north, command=dict(
+        item, reservation_id=str(uuid4()), location_id=aisle, expected_revision=north_revision,
+        quantity="60", business_reference="ORDER-1",
+    ))
+    assert hold["result"]["allocated"] == "60"
+    transfer(409, intent=dict(command, movement_id=str(uuid4()), quantity="11"))
+    assert directory(query, (200, 200)) == [dict(expected_north, reserved="60", available="10"), expected_south]
+    assert directory(query, selected=foreign_org, actor="synthetic-foreign") == foreign_rows
+    print("Pinned #548 stock directory and inter-warehouse proof passed: 100 -> 70/30, opaque paging, "
+          "pool unknowns, signed journal pair, denied/foreign scopes, stale revisions, holds and replay.")
 
 
 def exercise_admission(example, inventory, sales, identity, uris, db, *, settlement=False):

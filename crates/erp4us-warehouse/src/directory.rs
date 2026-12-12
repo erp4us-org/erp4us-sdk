@@ -1,7 +1,7 @@
 use crate::{
     Item, Page, Quantities, Scope, Unit, ValidationError,
     browse::{WirePage, check_limit, valid_stock_cursor},
-    check, check_id, id, nullable_id,
+    check, check_id, id, nullable_id, valid_code, valid_name,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -160,12 +160,15 @@ pub struct StockDirectoryRow {
 
 impl StockDirectoryRow {
     fn valid_for(&self, query: &StockDirectoryQuery) -> bool {
+        let quantities = self.quantities;
         Item::validate_identity(&self.sku, self.revision.as_deref()).is_ok()
-            && self.quantities.valid()
+            && quantities.valid()
+            && quantities.physical.unwrap_or(quantities.available).get() <= 9_999_999_999
+            && self.warehouse_code.as_deref().is_none_or(valid_code)
+            && self.warehouse_name.as_deref().is_none_or(valid_name)
             && match self.location_id {
                 Some(_) => {
-                    self.quantities.physical.is_some()
-                        && query.placement != Some(StockPlacement::Pool)
+                    quantities.physical.is_some() && query.placement != Some(StockPlacement::Pool)
                 }
                 None => {
                     self.location_code.is_none()
