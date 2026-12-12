@@ -664,7 +664,7 @@ def exercise_admission(example, inventory, sales, identity, uris, db):
                         "code": code, "name": code, "parent_id": None, "expected_revision": revision,
                     })
                     revision = location["warehouse_revision"]
-                    bins[code] = location["location"]["id"]
+                    bins[code] = location["id"]
                     run("place", 201, warehouse_id=warehouse, command={
                         "movement_id": str(uuid4()), "location_id": bins[code], "expected_revision": revision,
                         "sku": "BOOK-1", "revision": "A", "direction": "put_away", "quantity": quantity,
