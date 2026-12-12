@@ -379,16 +379,19 @@ fn cursor_binds_scope_route_filter_and_revision() {
         client.locations(BIN, &second),
         Err(ClientError::WarehouseMismatch)
     ));
-    let foreign = Scope {
-        organization_id: BIN,
-        ..SCOPE
-    };
-    let mut client = Client::new(foreign, |_, _| -> Result<Response, Infallible> {
-        panic!("foreign cursor reached the transport")
-    })
-    .unwrap();
+    let mut foreign = erp4us_owner_http::ScopedTransport::new(
+        erp4us_owner_http::Scope {
+            tenant_id: SCOPE.tenant_id,
+            organization_id: BIN,
+        },
+        |_, _| -> Result<erp4us_owner_http::Response, Infallible> {
+            panic!("foreign cursor reached the transport")
+        },
+    );
     assert!(matches!(
-        client.locations(WAREHOUSE, &second),
+        Client::with_transport(&mut foreign)
+            .unwrap()
+            .locations(WAREHOUSE, &second),
         Err(ClientError::ScopeMismatch)
     ));
 }

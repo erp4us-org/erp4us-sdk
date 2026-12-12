@@ -148,7 +148,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Check out the exact Inventory and Sales owners
+      - name: Check out the exact Inventory, Sales and Master Data owners
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: erp4us-org/erp4us
@@ -156,12 +156,12 @@ jobs:
           ref: 9706b6a908406eb625e684ba43706588baa69ed7
           path: backend-warehouse-owner
           persist-credentials: false
-      - name: Build the locked SDK example
-        run: cargo build --locked -p erp4us-warehouse --example warehouse_workflow
-      - name: Build the locked Inventory and Sales owners
+      - name: Build the locked SDK examples
+        run: cargo build --locked -p erp4us-warehouse --example warehouse_workflow --example scoped_owner_reads
+      - name: Build the locked Inventory, Sales and Master Data owners
         working-directory: backend-warehouse-owner
-        run: cargo build --locked -p inventory -p sales
-      - name: Exercise the SDK through real Inventory, Sales, scoped identity and MongoDB
+        run: cargo build --locked -p inventory -p sales -p master-data
+      - name: Exercise the SDK through real owners, scoped identity and MongoDB
         env:
           COMPOSE_PROJECT_NAME: sdk-warehouse-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
@@ -169,7 +169,9 @@ jobs:
             --owner-root backend-warehouse-owner \
             --inventory backend-warehouse-owner/target/debug/inventory \
             --sales backend-warehouse-owner/target/debug/sales \
-            --example target/debug/examples/warehouse_workflow
+            --example target/debug/examples/warehouse_workflow \
+            --master-data backend-warehouse-owner/target/debug/master-data \
+            --scoped-example target/debug/examples/scoped_owner_reads
       - name: Verify both standalone locks
         if: always()
         run: |

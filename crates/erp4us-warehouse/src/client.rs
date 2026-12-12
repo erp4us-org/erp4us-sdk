@@ -127,11 +127,13 @@ pub struct Client<T> {
     send: T,
 }
 
+type ClientInit<T> = Result<Client<T>, ValidationError>;
+
 impl Client<()> {
     /// Borrow an existing scoped adapter, with Inventory's scope validation.
     pub fn with_transport<T, E>(
         transport: &mut ScopedTransport<T>,
-    ) -> Result<Client<impl FnMut(Scope, Request) -> Result<Response, E>>, ValidationError>
+    ) -> ClientInit<impl FnMut(Scope, Request) -> Result<Response, E>>
     where
         T: FnMut(http::Scope, Request) -> Result<http::Response, E>,
     {

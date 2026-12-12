@@ -1,3 +1,4 @@
+use erp4us_owner_http::ScopedTransport;
 use erp4us_partner_catalog::{
     Browse, BrowseOptions, Client, ClientError, Edit, EditPartner, OwnerError, Partner,
     RegisterPartner, Request, Response, Role, Scope, Sort, ValidationError, partner_path,
@@ -63,7 +64,7 @@ fn cursor_keeps_exact_owner_name_filters_and_scope() {
         Err(ClientError::InvalidPosition)
     ));
 
-    let mut foreign = Client::new(
+    let mut foreign = ScopedTransport::new(
         Scope {
             organization_id: Uuid::from_u128(5),
             ..SCOPE
@@ -71,7 +72,7 @@ fn cursor_keeps_exact_owner_name_filters_and_scope() {
         |_, _| -> Result<Response, Infallible> { panic!("foreign continuation must not be sent") },
     );
     assert!(matches!(
-        foreign.browse(&next),
+        Client::with_transport(&mut foreign).browse(&next),
         Err(ClientError::ScopeMismatch)
     ));
 }

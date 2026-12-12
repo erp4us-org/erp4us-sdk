@@ -6,17 +6,26 @@ use erp4us_article_catalog::{
     RegisterArticle, RenameArticle, SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort,
     article_path,
 };
+use erp4us_owner_http::{ExchangeError, Method, Request, Response, exchange};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     error::Error,
     io::{self, BufRead, Write},
 };
 
 #[derive(Deserialize)]
-struct Response {
+struct Reply {
     status: u16,
     body: Value,
+}
+
+#[derive(Serialize)]
+struct Outgoing<'a> {
+    #[serde(flatten)]
+    request: Request,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opt_in_header: Option<Option<(&'a str, &'a str)>>,
 }
 
 struct Transport<R, W> {
@@ -27,21 +36,47 @@ struct Transport<R, W> {
 impl<R: BufRead, W: Write> Transport<R, W> {
     fn exchange<T: DeserializeOwned>(
         &mut self,
-        request: Value,
+        request: Request,
+        header: Option<(&str, &str)>,
         success: u16,
     ) -> Result<T, Box<dyn Error>> {
-        writeln!(self.output, "{request}")?;
+        let outgoing = Outgoing {
+            opt_in_header: (request.method == Method::Post).then_some(header),
+            request,
+        };
+        let response =
+            exchange(|| self.send(outgoing), &[success]).map_err(|error| -> Box<dyn Error> {
+                match error {
+                    ExchangeError::Status(status) => OwnerError::from_status(status).into(),
+                    error => error.into(),
+                }
+            })?;
+        Ok(response.decode()?)
+    }
+
+    fn send(&mut self, outgoing: Outgoing<'_>) -> Result<Response, Box<dyn Error>> {
+        serde_json::to_writer(&mut self.output, &outgoing)?;
+        writeln!(self.output)?;
         self.output.flush()?;
         let line = self.input.next().ok_or("missing owner response")??;
-        let response: Response = serde_json::from_str(&line)?;
-        if response.status != success {
-            return Err(OwnerError::from_status(response.status).into());
-        }
-        Ok(serde_json::from_value(response.body)?)
+        let reply: Reply = serde_json::from_str(&line)?;
+        Ok(Response {
+            status: reply.status,
+            location: None,
+            body: serde_json::to_vec(&reply.body)?,
+        })
+    }
+
+    fn get<T: DeserializeOwned>(
+        &mut self,
+        path: String,
+        query: Option<&impl Serialize>,
+    ) -> Result<T, Box<dyn Error>> {
+        self.exchange(Request::encode(Method::Get, path, query)?, None, 200)
     }
 
     fn detail(&mut self, article_path: String) -> Result<ArticleDetail, Box<dyn Error>> {
-        self.exchange(json!({"method": "GET", "path": article_path}), 200)
+        self.get(article_path, None::<&()>)
     }
 
     fn post<T: DeserializeOwned>(
@@ -52,7 +87,8 @@ impl<R: BufRead, W: Write> Transport<R, W> {
         success: u16,
     ) -> Result<T, Box<dyn Error>> {
         self.exchange(
-            json!({"method": "POST", "path": path, "body": body, "opt_in_header": header}),
+            Request::encode(Method::Post, path.into(), Some(body))?,
+            header,
             success,
         )
     }
@@ -118,10 +154,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let mut display = io::stderr().lock();
 
-    let page: BrowsePage = transport.exchange(
-        json!({"method": "GET", "path": BROWSE_PATH, "query": browse}),
-        200,
-    )?;
+    let page: BrowsePage = transport.get(BROWSE_PATH.into(), Some(&browse))?;
     for row in &page.items {
         writeln!(display, "Browse: {}\t{}", row.sku, row.name)?;
     }

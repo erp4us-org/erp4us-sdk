@@ -12,5 +12,9 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+erp4us-article-catalog = { path = "../erp4us-article-catalog" }
+erp4us-partner-catalog = { path = "../erp4us-partner-catalog" }
+
 [lints]
 workspace = true

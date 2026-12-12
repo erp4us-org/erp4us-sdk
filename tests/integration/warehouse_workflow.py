@@ -38,6 +38,8 @@ ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
 WAREHOUSES = "/v1/inventory/warehouses"
 ADMISSIONS = "/v1/inventory/order-admissions/"
 SALES = "/v1/sales/orders/"
+ARTICLES = "/v1/articles"
+PARTNERS = "/v1/partners"
 
 
 @contextmanager
@@ -69,7 +71,9 @@ def replica_set():
         address = subprocess.check_output(COMPOSE + ["port", "mongo", "27017"], text=True, timeout=10).strip()
         assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "fixture must be published on loopback"
         port = int(address.rsplit(":", 1)[1])
-        bootstrap, inventory_password, sales_password = (secrets.token_hex(32) for _ in range(3))
+        bootstrap, inventory_password, sales_password, master_data_password = (
+            secrets.token_hex(32) for _ in range(4)
+        )
         mongo(f'''
             const admin = new Mongo("{SHELL_URI}").getDB("admin");
             if (!admin.runCommand({{replSetInitiate:{{_id:"fixture",members:[{{_id:0,host:"localhost:27017"}}]}}}}).ok)
@@ -85,11 +89,14 @@ def replica_set():
                               roles:[{{role:"readWrite",db:"inventory"}}]}});
             admin.createUser({{user:"fixture-sales",pwd:"{sales_password}",
                               roles:[{{role:"readWrite",db:"sales"}}]}});
+            admin.createUser({{user:"fixture-master_data",pwd:"{master_data_password}",
+                              roles:[{{role:"readWrite",db:"master_data"}}]}});
         ''')
         uris = {
             owner: (f"mongodb://fixture-{owner}:{password}@{address}/"
                     "?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000")
-            for owner, password in [("inventory", inventory_password), ("sales", sales_password)]
+            for owner, password in [("inventory", inventory_password), ("sales", sales_password),
+                                    ("master_data", master_data_password)]
         }
 
         def db(script, owner="inventory"):
@@ -101,12 +108,14 @@ def replica_set():
         subprocess.run(COMPOSE + ["down", "--volumes"], check=True, timeout=60)
 
 
-def exchange(port, outgoing, headers, bearer):
+def exchange(port, outgoing, headers, bearer, *, raw_body=False):
     headers = {"Accept": "application/json", **headers}
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     path = outgoing["path"]
-    assert path == WAREHOUSES or path.startswith((WAREHOUSES + "/", ADMISSIONS, SALES))
+    assert path in (WAREHOUSES, ARTICLES, PARTNERS) or path.startswith(
+        (WAREHOUSES + "/", ADMISSIONS, SALES)
+    )
     if outgoing.get("query"):
         path += "?" + urlencode(outgoing["query"])
     data = None
@@ -123,7 +132,10 @@ def exchange(port, outgoing, headers, bearer):
         assert reply.getheader("Cache-Control") == "no-store"
         if reply.status in (200, 201):
             assert reply.getheader("Content-Type").split(";")[0] == "application/json"
-        return {"status": reply.status, "body": json.loads(raw) if raw else None}
+        if raw_body:
+            return {"status": reply.status, "body": raw.decode("utf-8")}
+        body = json.loads(raw) if raw else None
+        return {"status": reply.status, "body": body}
     finally:
         conn.close()
 
@@ -194,7 +206,67 @@ def owner_http(command, env):
                 process.kill()
 
 
-def exercise(example, inventory, identity, inventory_http, uri, db):
+def scoped_reads(example, master_data, root, env, uris, inventory_port, identity, warehouse_codes):
+    seed_env = {
+        **env, "MASTER_DATA_MONGODB_URI": uris["master_data"],
+        "ERP4US_DISPOSABLE_CATALOG_SEED": "1", "ERP4US_NOVAMOTION_PROFILE": "v1",
+        "ERP4US_SEED_TENANT": identity.TENANT, "ERP4US_SEED_ORGANIZATION": identity.ORGANIZATION,
+        "ERP4US_SEED_ACTOR": identity.ACTOR,
+    }
+    for seed in ("seed-preview-catalog-v1", "seed-preview-partners"):
+        run = subprocess.run([master_data, seed], env=seed_env, capture_output=True, timeout=35)
+        assert run.returncode == 0, "Master Data fixture seed failed"
+
+    source = root / "services/master-data/src"
+    articles = json.loads((source / "novamotion-articles-v1.json").read_text())["articles"]
+    partners = json.loads((source / "novamotion-partners.json").read_text())
+    expected = {
+        "article_skus": sorted(row["sku"] for row in articles)[:5],
+        "partner_codes": sorted(row["code"] for row in partners)[:5],
+        "warehouse_codes": warehouse_codes,
+    }
+    bearer = identity.token(subject="synthetic-scoped-reader")
+
+    def run(organization, routes, status):
+        headers = {"X-Erp4us-Tenant": identity.TENANT, "X-Erp4us-Organization": organization}
+        with subprocess.Popen(
+            [example], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                process.stdin.write(json.dumps({
+                    "tenant_id": identity.TENANT, "organization_id": organization,
+                }) + "\n")
+                process.stdin.flush()
+                for path, port in routes:
+                    assert select.select([process.stdout], [], [], 17)[0], "SDK scoped reads stalled"
+                    message = json.loads(process.stdout.readline())
+                    assert len(message["headers"]) == 2 and dict(message["headers"]) == headers
+                    outgoing = message["request"]
+                    assert outgoing["method"] == "GET" and outgoing["path"] == path
+                    assert "body" not in outgoing and outgoing["query"]["limit"] == 5
+                    reply = exchange(port, outgoing, headers, bearer, raw_body=True)
+                    assert reply["status"] == status
+                    process.stdin.write(json.dumps(reply) + "\n")
+                    process.stdin.flush()
+                stdout, stderr = process.communicate(timeout=5)
+                if status == 403:
+                    assert process.returncode == 1 and not stdout
+                    assert stderr == "the Article owner denied the request in the selected scope\n"
+                else:
+                    assert process.returncode == 0 and not stderr
+                    assert json.loads(stdout) == expected
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+    with owner_http([master_data], seed_env) as port:
+        routes = [(ARTICLES, port), (PARTNERS, port), (WAREHOUSES, inventory_port)]
+        run(identity.ORGANIZATION, routes, 200)
+        run(identity.OTHER_ORGANIZATION, routes[:1], 403)
+    print("Shared scoped adapter read the pinned Article, Partner and Warehouse pages.")
+
+
+def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=None):
     warehouse = str(uuid4())
     scope = identity.TENANT, identity.ORGANIZATION
     foreign_org = identity.TENANT, identity.OTHER_ORGANIZATION
@@ -245,6 +317,9 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
         policy["principals"] = {
             "synthetic-writer": principal(identity.ACTOR, [scope], all_grants),
             "synthetic-reader": principal(str(uuid4()), [scope], READ),
+            "synthetic-scoped-reader": principal(str(uuid4()), [scope], [
+                "master-data.article.read", "master-data.partner.read", "inventory.warehouse.read",
+            ]),
             "synthetic-journal-reader": principal(str(uuid4()), [scope], JOURNAL),
             "synthetic-foreign": principal(str(uuid4()), [foreign_org, foreign_tenant], all_grants),
             "synthetic-other-steward": principal(str(uuid4()), [scope], WRITE + TRANSFER + RESERVE),
@@ -253,7 +328,7 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
         policy_path.write_text(json.dumps(policy))
         env = {**os.environ, "ERP4US_IDENTITY_POLICY": str(policy_path),
                "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
-               "INVENTORY_MONGO_URI": uri, "INVENTORY_TENANT_ID": scope[0],
+               "INVENTORY_MONGO_URI": uris["inventory"], "INVENTORY_TENANT_ID": scope[0],
                "INVENTORY_ORGANIZATION_ID": scope[1], "INVENTORY_WAREHOUSE_ID": warehouse}
         with inventory_http(inventory, env) as port:
             run_example(example, port, scope, identity.token(), "create_warehouse",
@@ -307,6 +382,8 @@ def exercise(example, inventory, identity, inventory_http, uri, db):
                 run("warehouse", (404,), selected=foreign, warehouse_id=warehouse, actor="synthetic-foreign")
             empty = run("create_warehouse", (201,), command={"code": "MAIN-2", "name": "Empty"})
             assert run("warehouses", (200, 200), prefix="MAIN", limit=1) == [adopted, empty]
+            if shared is not None:
+                scoped_reads(*shared, env, uris, port, identity, [adopted["code"], empty["code"]])
             general, = run("locations", warehouse_id=warehouse)["rows"]
             assert general["code"] == "GENERAL" and general["parent_id"] is None
             foreign_location, = run("locations", warehouse_id=empty["id"])["rows"]
@@ -743,7 +820,11 @@ def main():
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--sales", type=Path, required=True)
     parser.add_argument("--example", type=Path, required=True)
+    parser.add_argument("--master-data", type=Path)
+    parser.add_argument("--scoped-example", type=Path)
     args = parser.parse_args()
+    if bool(args.master_data) != bool(args.scoped_example):
+        parser.error("--master-data and --scoped-example must be supplied together")
     root = args.owner_root.resolve()
     head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
     if head != OWNER or subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD"]).returncode:
@@ -759,8 +840,9 @@ def main():
                 pass
         except OSError:
             parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
+        shared = (args.scoped_example.resolve(), args.master_data.resolve(), root) if args.master_data else None
         exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http,
-                 uris["inventory"], db)
+                 uris, db, shared=shared)
         exercise_admission(args.example.resolve(), args.inventory.resolve(), args.sales.resolve(),
                            identity_fixture, uris, db)
 
