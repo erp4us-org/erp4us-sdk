@@ -337,6 +337,7 @@ dependencies = [
 name = "erp4us-article-catalog"
 version = "0.1.0"
 dependencies = [
+ "erp4us-owner-http",
  "serde",
  "serde_json",
  "uuid",
@@ -369,9 +370,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-owner-http"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "erp4us-partner-catalog"
 version = "0.1.0"
 dependencies = [
+ "erp4us-owner-http",
  "serde",
  "serde_json",
  "uuid",
@@ -381,6 +392,9 @@ dependencies = [
 name = "erp4us-warehouse"
 version = "0.1.0"
 dependencies = [
+ "erp4us-article-catalog",
+ "erp4us-owner-http",
+ "erp4us-partner-catalog",
  "serde",
  "serde_json",
  "uuid",

@@ -6,6 +6,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 
 - `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
+- `crates/erp4us-owner-http`: shared scoped HTTP request, response and adapter primitives for owner clients.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog types](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
 - `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md) for Rust consumers.
@@ -34,6 +35,49 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 - The backend adoption in [erp4us#264](https://github.com/erp4us-org/erp4us/pull/264) pins both crates as Cargo Git dependencies to `4a70a6cd851de3d85a718b986c188ae4adea794f` with a committed lockfile. Evaluate any new immutable SDK revision in a disposable downstream workspace before changing the pin; do not use a floating branch or invent a published package.
 - Cargo patches are applied by the consuming workspace root. The existing `third-party/nkeys-compat` patch must be available and reconciled with the consumer's lockfile before switching to an external SDK revision. A passing standalone SDK lock does not prove consumer resolution.
 - Verify owner service builds and the public Platform's real NATS integration using the exact candidate revision. Preserve historical fixtures and source paths until that evidence and the rollback are accepted under [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190).
+
+## Scoped owner reads
+
+The [`scoped_owner_reads` example](crates/erp4us-warehouse/examples/scoped_owner_reads.rs)
+uses one `ScopedTransport` for the Article catalog, Partner catalog and
+Warehouse list. Article uses its existing request and response types;
+Partner and Warehouse can borrow the adapter with `Client::with_transport`.
+The existing closure-based `Client::new` entry points also work.
+
+The example reads one JSON line with `tenant_id` and `organization_id`, then
+emits one `{"headers":[...],"request":{...}}` line per read. An HTTP driver
+returns `{"status":200,"body":"<raw UTF-8 response body>"}` for each request.
+The final line contains the returned SKUs and codes. Errors go to stderr as
+categories; do not log bearer credentials, raw owner failures or adapter errors.
+
+The driver supplies identity and sends the two scope headers exactly once.
+Route only to configured owner endpoints, URL-encode query parameters once,
+bound connect and total exchange deadlines and response sizes, disable redirects
+and caching, and never retry writes automatically. The owner verifies the
+identity and grants for the selected scope.
+
+Run the example against the synthetic fixtures in the existing `warehouse-owner`
+CI job. With the clean Backend checkout at `9706b6a908406eb625e684ba43706588baa69ed7`
+and the disposable Docker prerequisites:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+cargo build --locked -p erp4us-warehouse --example warehouse_workflow --example scoped_owner_reads
+(
+  cd "$OWNER_CHECKOUT"
+  CARGO_TARGET_DIR="$TMPDIR/owner-target" cargo build --locked -p inventory -p sales -p master-data
+)
+python3 -B tests/integration/warehouse_workflow.py \
+  --owner-root "$OWNER_CHECKOUT" \
+  --inventory "$TMPDIR/owner-target/debug/inventory" \
+  --sales "$TMPDIR/owner-target/debug/sales" \
+  --master-data "$TMPDIR/owner-target/debug/master-data" \
+  --example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow" \
+  --scoped-example "$CARGO_TARGET_DIR/debug/examples/scoped_owner_reads"
+```
+
+The fixture uses the assigned `COMPOSE_PROJECT_NAME`, checks all three live
+pages and a foreign-organization denial, and tears down its Compose volumes.
 
 ## Standalone development and checks
 

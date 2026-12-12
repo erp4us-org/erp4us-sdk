@@ -11,5 +11,8 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+erp4us-owner-http.workspace = true
+
 [lints]
 workspace = true
