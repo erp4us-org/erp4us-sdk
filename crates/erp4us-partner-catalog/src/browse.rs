@@ -1,7 +1,7 @@
-use crate::{Partner, Role, ValidationError, valid_code, valid_text};
+use crate::{Partner, Role, Scope, ValidationError, valid_code, valid_text};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
     #[default]
@@ -9,7 +9,8 @@ pub enum Sort {
     Name,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct BrowseOptions {
     pub role: Option<Role>,
     pub query: Option<String>,
@@ -20,6 +21,8 @@ pub struct BrowseOptions {
 /// GET query parameters, including the owner position on a continuation.
 #[derive(Clone, Debug, Serialize)]
 pub struct Browse {
+    #[serde(skip)]
+    pub(crate) continuation_scope: Option<Scope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +72,7 @@ impl Browse {
             return Err(ValidationError::Query);
         }
         Ok(Self {
+            continuation_scope: None,
             role: options.role,
             query: options.query,
             sort: options.sort,
@@ -97,6 +101,7 @@ impl Browse {
             return Err(InvalidPosition);
         }
         Ok(Some(Self {
+            continuation_scope: Some(last.scope()),
             after: Some(after.clone()),
             after_name: name.cloned(),
             ..self.clone()

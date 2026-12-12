@@ -1,4 +1,4 @@
-use crate::{BROWSE_PATH, Role, ValidationError, valid_code, valid_text};
+use crate::{BROWSE_PATH, Role, Scope, ValidationError, valid_code, valid_text};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -21,6 +21,15 @@ pub struct Partner {
     pub profile: Option<Profile>,
     pub addresses: Option<Addresses>,
     pub updated_by: Option<Uuid>,
+}
+
+impl Partner {
+    pub(crate) fn scope(&self) -> Scope {
+        Scope {
+            tenant_id: self.tenant_id,
+            organization_id: self.organization_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -127,8 +136,8 @@ impl RegisterPartner {
 
 /// Supported writes to an existing partner. Submit against the revision read
 /// before editing. The owner decides if a role or profile change is allowed.
-#[derive(Clone, Debug, Serialize)]
-#[serde(untagged)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Edit {
     Details {
         name: String,
@@ -146,6 +155,8 @@ pub enum Edit {
 /// A write built from the partner's last read revision.
 #[derive(Clone, Debug, Serialize)]
 pub struct EditPartner {
+    #[serde(skip)]
+    pub(crate) scope: Scope,
     #[serde(skip)]
     id: Uuid,
     expected_revision: u32,
@@ -177,6 +188,7 @@ impl EditPartner {
             Edit::AssignRole { .. } => {}
         }
         Ok(Self {
+            scope: partner.scope(),
             id: partner.id,
             expected_revision: partner.revision,
             edit,

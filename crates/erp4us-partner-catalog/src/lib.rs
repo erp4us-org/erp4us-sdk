@@ -3,9 +3,11 @@
 //! [partner catalog HTTP v1]: https://github.com/erp4us-org/erp4us/blob/8b5351a7900d542a41fc4c6503615ba8a8aa1f6e/services/master-data/partner-catalog.md
 
 mod browse;
+mod client;
 mod partner;
 
 pub use browse::*;
+pub use client::*;
 pub use partner::*;
 use serde::{Deserialize, Serialize};
 use std::fmt;
