@@ -1,0 +1,10 @@
+//! Opt-in bootstrap and lifecycle primitives for ERP4US Rust services.
+
+pub mod config;
+pub mod lifecycle;
+
+#[cfg(feature = "mongo")]
+pub mod mongo;
+
+#[cfg(feature = "json-tracing")]
+pub mod telemetry;

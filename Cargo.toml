@@ -7,6 +7,7 @@ members = [
     "crates/erp4us-owner-http",
     "crates/erp4us-partner-catalog",
     "crates/erp4us-sales",
+    "crates/erp4us-service-runtime",
     "crates/erp4us-warehouse",
 ]
 exclude = ["third-party/nkeys-compat"]
