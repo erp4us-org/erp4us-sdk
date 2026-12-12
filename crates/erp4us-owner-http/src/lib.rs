@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{fmt, marker::PhantomData};
+use std::{fmt, future::Future, marker::PhantomData};
 use uuid::Uuid;
 
 /// Scope selectors. Only the owner can verify the caller's identity and grants.
@@ -116,6 +116,70 @@ impl Response {
     }
 }
 
+/// Collected response and selected raw initial header values. Preserve each
+/// occurrence separately (case-insensitive names); do not split, combine or
+/// normalize the values. An empty vector means the header was absent.
+#[derive(Debug)]
+pub struct ResponseWithMetadata {
+    pub response: Response,
+    pub metadata: ResponseMetadata,
+}
+
+#[derive(Default)]
+pub struct ResponseMetadata {
+    pub content_type: Vec<Vec<u8>>,
+    pub cache_control: Vec<Vec<u8>>,
+}
+
+impl fmt::Debug for ResponseMetadata {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ResponseMetadata")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MetadataError {
+    MissingContentType,
+    InvalidContentType,
+    MissingCacheControl,
+    InvalidCacheControl,
+}
+
+impl fmt::Display for MetadataError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::MissingContentType => "owner response is missing Content-Type",
+            Self::InvalidContentType => "owner response has invalid Content-Type",
+            Self::MissingCacheControl => "owner response is missing Cache-Control",
+            Self::InvalidCacheControl => "owner response has invalid Cache-Control",
+        })
+    }
+}
+
+impl std::error::Error for MetadataError {}
+
+impl ResponseMetadata {
+    /// Require exactly one literal `application/json` value.
+    pub fn require_json(&self) -> Result<(), MetadataError> {
+        match self.content_type.as_slice() {
+            [] => Err(MetadataError::MissingContentType),
+            [value] if value == b"application/json" => Ok(()),
+            _ => Err(MetadataError::InvalidContentType),
+        }
+    }
+
+    /// Require exactly one literal `no-store` value.
+    pub fn require_no_store(&self) -> Result<(), MetadataError> {
+        match self.cache_control.as_slice() {
+            [] => Err(MetadataError::MissingCacheControl),
+            [value] if value == b"no-store" => Ok(()),
+            _ => Err(MetadataError::InvalidCacheControl),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecodeError {
     TooLarge,
@@ -182,7 +246,16 @@ pub fn exchange_with<R, E>(
     status: impl FnOnce(&R) -> u16,
     expected: &[u16],
 ) -> Result<R, ExchangeError<E>> {
-    let response = send().map_err(ExchangeError::Transport)?;
+    check_exchange(send(), status, expected)
+}
+
+/// Check the result of a single exchange, including one already awaited.
+pub fn check_exchange<R, E>(
+    result: Result<R, E>,
+    status: impl FnOnce(&R) -> u16,
+    expected: &[u16],
+) -> Result<R, ExchangeError<E>> {
+    let response = result.map_err(ExchangeError::Transport)?;
     let status = status(&response);
     if !expected.contains(&status) {
         return Err(ExchangeError::Status(status));
@@ -234,5 +307,41 @@ impl<T, R> ScopedTransport<T, R> {
         T: FnMut(Scope, R) -> Result<O, E>,
     {
         (self.send)(self.scope, request)
+    }
+}
+
+/// Awaitable exchange bound to one scope, using the caller's HTTP adapter.
+///
+/// The adapter must route only to a configured trusted owner, forward the same
+/// verified bearer and send both scope headers exactly once. It must apply a
+/// total deadline (including connect and body collection), stop its work when
+/// the future is dropped, enforce `max_response_bytes` during collection
+/// (also after any decompression), and disable redirects, caching and automatic
+/// retries. Non-success bodies may be discarded, retaining the actual status.
+/// The SDK does not spawn tasks or supply network policy.
+pub struct AsyncScopedTransport<T> {
+    scope: Scope,
+    send: T,
+}
+
+impl<T, F, E> AsyncScopedTransport<T>
+where
+    T: Fn(Scope, Request, usize) -> F,
+    F: Future<Output = Result<ResponseWithMetadata, E>>,
+{
+    pub fn new(scope: Scope, send: T) -> Self {
+        Self { scope, send }
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    pub async fn send(
+        &self,
+        request: Request,
+        max_response_bytes: usize,
+    ) -> Result<ResponseWithMetadata, E> {
+        (self.send)(self.scope, request, max_response_bytes).await
     }
 }

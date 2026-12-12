@@ -6,9 +6,11 @@ mod issued;
 mod receipt;
 mod values;
 
-pub use client::{Client, Error, OwnerError, PURCHASE_READ_MAX_BYTES, ReadError};
+pub use client::{AsyncClient, Client, Error, OwnerError, PURCHASE_READ_MAX_BYTES, ReadError};
 pub use directory::{DirectoryBrowse, DirectoryEntry, DirectoryOptions, DirectoryPage};
-pub use erp4us_owner_http::{Method, Request, Response, Scope, ScopedTransport};
+pub use erp4us_owner_http::{
+    AsyncScopedTransport, Method, Request, Response, Scope, ScopedTransport,
+};
 pub use issued::{IssuedPurchaseBatch, IssuedPurchaseLine, IssuedPurchaseOrder, SupplierSnapshot};
 pub use receipt::{
     Delivery, ExpectedPurchaseSupply, ExpectedSupplyLine, PurchaseReceiptSource,

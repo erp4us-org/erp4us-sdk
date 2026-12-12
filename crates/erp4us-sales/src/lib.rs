@@ -6,9 +6,11 @@ mod order;
 mod quotation;
 mod values;
 
-pub use client::{Client, Error, SalesResponse};
+pub use client::{AsyncClient, Client, Error, ORDER_READ_MAX_BYTES, SalesResponse};
 pub use directory::{DirectoryEntry, DirectoryFilter, DirectoryPage, DirectoryQuery};
-pub use erp4us_owner_http::{Method, Request, Response, Scope, ScopedTransport};
+pub use erp4us_owner_http::{
+    AsyncScopedTransport, Method, Request, Response, Scope, ScopedTransport,
+};
 pub use erp4us_partner_catalog::Profile;
 pub use order::{
     ConfirmOrder, Confirmation, CreateDraft, Currency, CustomerSnapshot, LineSnapshot, Order,

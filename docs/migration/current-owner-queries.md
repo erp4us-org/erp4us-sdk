@@ -9,6 +9,10 @@ PR, coordinated with [Backend #553](https://github.com/erp4us-org/erp4us/issues/
 
 ## Inventory: replace the v1 receipt-source wire DTO first
 
+For the newer awaitable client and exact response metadata, use the
+[Inventory migration recipe](async-inventory-owner-reads.md).
+The following describes the earlier body-only compatibility path.
+
 In [`receipt/source.rs`][inventory] and [`receipt/source/owner.rs`][receiver],
 replace the local v1 wire `Source`, `Line`, `Each` and UUID/quantity decoding
 with `erp4us_procurement::PurchaseReceiptSource`. Keep `Receiver::verify`,

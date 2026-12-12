@@ -20,6 +20,18 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing -- -D warnings
       - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing
+      - name: Exercise awaitable owner reads with pinned Inventory HTTP dependencies
+        env:
+          BACKEND_OWNER_HTTP_REVISION: dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888
+          SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$PWD/target"
+          owner="$RUNNER_TEMP/inventory-owner-http"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_OWNER_HTTP_REVISION"
+          python3 -B tests/integration/async_owner_reads.py "$owner" "$SDK_REVISION"
       - name: Exercise service runtime against disposable MongoDB
         env:
           COMPOSE_PROJECT_NAME: sdk-runtime-${{ github.run_id }}-${{ github.run_attempt }}
