@@ -285,6 +285,36 @@ async fn rejects_wrong_metadata_and_wrong_owner_identities() {
 }
 
 #[tokio::test]
+async fn keeps_initial_metadata_occurrences_separate_and_ignores_trailers() {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\n{JSON}{NO_STORE}\
+         content-type: application/problem+json\r\nCache-Control: private, max-age=0\r\n\
+         Transfer-Encoding: chunked\r\nTrailer: Cache-Control\r\n\r\n\
+         2\r\n{{}}\r\n0\r\nCache-Control: public\r\n\r\n"
+    );
+    let (address, task) = owner(order_path(), response.into_bytes(), SCOPE).await;
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let request = Request::encode(Method::Get, order_path(), None::<&Value>).unwrap();
+    let response = peer
+        .send(&BEARER_VALUE, SCOPE, request, 2, READ_BODY)
+        .await
+        .unwrap();
+    assert_eq!(response.response.body, b"{}");
+    assert_eq!(
+        response.metadata.content_type,
+        [
+            b"application/json".to_vec(),
+            b"application/problem+json".to_vec(),
+        ]
+    );
+    assert_eq!(
+        response.metadata.cache_control,
+        [b"no-store".to_vec(), b"private, max-age=0".to_vec()]
+    );
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn forwards_scope_without_fallback_and_never_follows_location() {
     for foreign in [
         Scope {

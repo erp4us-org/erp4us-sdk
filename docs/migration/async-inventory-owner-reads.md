@@ -34,21 +34,22 @@ doesn't expose `Location` or trailers. Pass `&[200]` for Inventory so other
 statuses are returned without waiting for their bodies.
 
 ```rust
-// Inside the existing async handler, after Inventory authorization:
+// In Receiver::fetch, after Inventory authorization:
 let peer = erp4us_owner_http::hyper_transport::Peer::new(
     procurement_address, "procurement", std::time::Duration::from_secs(3),
-)?;
-let scope = erp4us_owner_http::Scope {
-    tenant_id: identity.tenant,
-    organization_id: identity.organization,
-};
+).map_err(|_| UNAVAILABLE)?;
 let transport = erp4us_owner_http::AsyncScopedTransport::new(
-    scope,
-    |scope, request, max_bytes| peer.send(&verified_bearer, scope, request, max_bytes, &[200]),
+    self.owner_scope(),
+    |scope, request, max_bytes| peer.send(&self.bearer, scope, request, max_bytes, &[200]),
 );
 let source = erp4us_procurement::AsyncClient::with_transport(transport)
-    .receipt_source(stored_plan_id)
-    .await?;
+    .receipt_source(plan)
+    .await
+    .map_err(|error| match error {
+        Error::Read(ReadError::Owner(OwnerError::Forbidden)) => StatusCode::FORBIDDEN,
+        Error::Read(ReadError::Owner(OwnerError::NotFound)) => StatusCode::NOT_FOUND,
+        _ => UNAVAILABLE,
+    })?;
 ```
 
 ## Replace the wire calls at their existing boundaries
@@ -67,8 +68,9 @@ let source = erp4us_procurement::AsyncClient::with_transport(transport)
   [`Owner::fetch`][application]): preserve `Receiver::verify`/`verify_read`,
   including the verified actor, Inventory grant and canonical scope headers.
   Use the stored plan and `AsyncClient::receipt_source` with the existing
-  configured Procurement peer (retain `Host: procurement`). The SDK supplies a 16 KiB collection limit and
-  requires exactly one `Content-Type: application/json` and one
+  `procurement:8094` peer in `Owner::fetch` (retain `Host: procurement`).
+  The SDK supplies a 16 KiB collection limit and requires one
+  `Content-Type: application/json` and one
   `Cache-Control: no-store` on 200, per the [v1 owner contract][procurement].
   Missing, wrong, repeated or combined values fail closed with distinct
   missing versus invalid metadata errors. The synchronous body-only
@@ -83,7 +85,7 @@ let source = erp4us_procurement::AsyncClient::with_transport(transport)
   failure remains 503 after Inventory authentication. The owner still checks
   its source grant and separation of duties. This issuance snapshot provides
   neither permission to post nor a balance. Re-run receipt posting, intent,
-  checkpoint and timing proofs. `fetch_exact` for the different Procurement
+  checkpoint and timing proofs. The test-only `fetch_exact` for the Procurement
   **v3** exact-unit source keeps its own contract and metadata check.
 - **Manufacturing gross preview** ([`fetch_pinned`][material-plan]): build the
   request with `Request::encode(Method::Post, GROSS_REQUIREMENTS_PATH.into(),
@@ -108,19 +110,19 @@ retain structured owner problems.
 
 The focused rehearsal uses real loopback sockets with synthetic responses and
 Inventory's Hyper/Tokio declarations from [the #554 fixture pin][fixture],
-which match #558. It verifies
-the original Backend lock digest, permits only a subset of its locked registry
-packages and checks the exact SDK Git source for all SDK crates in the fixture.
+which match #558. It verifies the original Backend lock digest, permits only a
+subset of its locked registry packages and checks the exact SDK Git source for
+all SDK crates in the fixture.
 The synthetic responder also enables Tokio's `io-util` for its wire I/O.
 It exercises same-bearer and exact-scope forwarding, absence and invalid
 response metadata, status preservation, redirects, byte ceilings during
 streaming, deadlines and caller cancellation. It also checks the JSON preview
-POST, BOM cursor encoding and bounded conflict evidence using the [same test][adapter].
-It does not start business
-owners or prove their authorization or Inventory's storage behavior.
+POST, BOM cursor encoding and bounded conflict evidence using the
+[same test][adapter]. The responder does not start business owners or prove
+their authorization or Inventory's storage behavior.
 
 ```sh
-# Local Git repository containing the public Backend merge above.
+# Local Git repository containing the exact #554 fixture pin.
 export CARGO_TARGET_DIR="$TMPDIR/sdk-owner-http-target"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
 python3 -B tests/integration/async_owner_reads.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"
