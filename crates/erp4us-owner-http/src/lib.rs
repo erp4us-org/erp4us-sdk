@@ -1,4 +1,7 @@
-//! Transport-independent primitives for scoped owner HTTP calls.
+//! Primitives for scoped owner HTTP calls, with an opt-in Hyper adapter.
+
+#[cfg(feature = "hyper-transport")]
+pub mod hyper_transport;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -318,7 +321,7 @@ impl<T, R> ScopedTransport<T, R> {
 /// the future is dropped, enforce `max_response_bytes` during collection
 /// (also after any decompression), and disable redirects, caching and automatic
 /// retries. Non-success bodies may be discarded, retaining the actual status.
-/// The SDK does not spawn tasks or supply network policy.
+/// This wrapper delegates all I/O and network policy to the adapter.
 pub struct AsyncScopedTransport<T> {
     scope: Scope,
     send: T,
