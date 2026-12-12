@@ -4,14 +4,16 @@
 //! tenant and organization selection across pages. Decode page types only for
 //! HTTP 200; an unavailable owner is not an empty catalog. Pages are live reads.
 //!
-//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/19d2ab059294a1abd67e6c1fa65ac80789ad0237/contracts/openapi/master-data-v1.yaml
+//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
 mod classified;
+mod pageable;
 pub use classified::*;
+pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
 
 pub const BROWSE_PATH: &str = "/v1/articles";
 pub const SEARCH_PATH: &str = "/v1/articles:search";
