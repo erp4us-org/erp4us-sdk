@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -65,6 +66,11 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
     identity.DIRECTORY = scratch / "identity"
     identity.KEY = identity.DIRECTORY / "issuer-test.key"
     identity.initialize()
+    policy_path = identity.DIRECTORY / "identity-policy.json"
+    policy = json.loads(policy_path.read_text())
+    for grant in policy["principals"]["synthetic-admission-operator"]["grants"]:
+        grant["permissions"].append("sales.order.confirm")
+    policy_path.write_text(json.dumps(policy))
     aliases = scratch / "catalog-hosts"
     # The pinned Sales binary uses the owner's Compose names and ports.
     # Resolve both to loopback in this process only, without modifying system hosts.
@@ -72,7 +78,7 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
     env = {
         **os.environ,
         "HOSTALIASES": str(aliases),
-        "ERP4US_IDENTITY_POLICY": str(identity.DIRECTORY / "identity-policy.json"),
+        "ERP4US_IDENTITY_POLICY": str(policy_path),
         "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
         "SALES_MONGODB_URI": uris["sales"],
         "MASTER_DATA_MONGODB_URI": uris["master_data"],
@@ -87,7 +93,7 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
 
     writer = identity.token()
     observer = identity.token(subject="synthetic-sales-observer")
-    foreign_reader = identity.token(subject="synthetic-admission-operator")
+    other_operator = identity.token(subject="synthetic-admission-operator")
     headers = dict(zip(("X-Erp4us-Tenant", "X-Erp4us-Organization"), scope))
 
     def run(action, *statuses, selected=scope, actor=writer, lose_reply=False, **fields):
@@ -149,6 +155,7 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
         assert confirmed["total"] == "24900.00" and "order_number" not in confirmed
         expected = {"order": confirmed, "order_number": number_headers[0]}
         assert run("confirm", 200, id=order_id, command=command) == expected
+        run("confirm", 409, id=order_id, command=command, actor=other_operator)
         run("confirm", 409, id=order_id, command={**command, "command_id": str(uuid4())})
 
         # Reproduce the pre-numbering document shape with the fixture's own Mongo user.
@@ -169,9 +176,10 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
         assert directory({"order_id": order_id}) == [expected]
         assert directory({"order_number": expected["order_number"]}, actor=observer) == [expected]
         for foreign in ((scope[0], identity.OTHER_ORGANIZATION), (identity.OTHER_TENANT, scope[1])):
-            assert directory({"order_id": order_id}, selected=foreign, actor=foreign_reader) == []
-            assert directory({"order_number": expected["order_number"]}, selected=foreign, actor=foreign_reader) == []
-            run("read", 404, id=order_id, selected=foreign, actor=foreign_reader)
+            assert directory({"order_id": order_id}, selected=foreign, actor=other_operator) == []
+            assert directory({"order_number": expected["order_number"]}, selected=foreign, actor=other_operator) == []
+            run("read", 404, id=order_id, selected=foreign, actor=other_operator)
+            run("confirm", 404, id=order_id, command=command, selected=foreign, actor=other_operator)
             run("confirm", 403, id=order_id, command=command, selected=foreign)
 
     print("Sales SDK: live catalog snapshots, lost replies, exact replay, directory, scope and restart passed.")
@@ -189,7 +197,12 @@ def main():
     sys.path.insert(0, str(root / "tests/integration"))
     import identity_fixture
 
-    with TemporaryDirectory() as scratch, replica_set(("manufacturing",)) as (_, uris, db):
+    with TemporaryDirectory() as scratch, replica_set(("manufacturing",)) as (mongo_port, uris, db):
+        try:
+            with socket.create_connection(("127.0.0.1", mongo_port), timeout=3):
+                pass
+        except OSError:
+            parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
         exercise(identity_fixture, args.example.resolve(), args.sales.resolve(), args.master_data.resolve(),
                  args.manufacturing.resolve(), uris, db, Path(scratch))
         exercise_admission(args.warehouse_example.resolve(), args.inventory.resolve(), args.sales.resolve(),
