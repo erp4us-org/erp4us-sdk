@@ -18,8 +18,14 @@ jobs:
       - name: Verify standalone dependency resolution
         run: cargo metadata --locked --format-version 1 > /dev/null
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing -- -D warnings
+      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing
+      - name: Exercise service runtime against disposable MongoDB
+        env:
+          COMPOSE_PROJECT_NAME: sdk-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          cargo build --locked -p erp4us-service-runtime --features mongo,json-tracing --example mongo_service
+          python3 -B tests/integration/service_runtime.py --example target/debug/examples/mongo_service
       - name: Check out the exact Backend #332 evaluator
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -2,3 +2,9 @@
 
 pub mod config;
 pub mod lifecycle;
+
+#[cfg(feature = "mongo")]
+pub mod mongo;
+
+#[cfg(feature = "json-tracing")]
+pub mod telemetry;

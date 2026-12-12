@@ -1,24 +1,16 @@
 //! Read operator configuration without retaining input in errors.
 
-use std::{env, error::Error, fmt, str::FromStr};
+use std::{env, str::FromStr};
+use thiserror::Error;
 
 /// The variable name must be a static, valid environment key, never user input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
+    #[error("{0} is required")]
     Missing(&'static str),
+    #[error("{0} is invalid")]
     Invalid(&'static str),
 }
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing(key) => write!(formatter, "{key} is required"),
-            Self::Invalid(key) => write!(formatter, "{key} is invalid"),
-        }
-    }
-}
-
-impl Error for ConfigError {}
 
 /// Read a required nonempty Unicode value, preserving whitespace.
 pub fn required(key: &'static str) -> Result<String, ConfigError> {
@@ -52,6 +44,7 @@ fn parse_value<T: FromStr>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error as _;
 
     #[test]
     fn absent_and_invalid_values_are_distinct() {

@@ -1,6 +1,7 @@
 //! Coordinate startup, live dependency probes, and graceful shutdown.
 
 use std::time::Duration;
+use thiserror::Error;
 use tokio::{signal, sync::watch, time::timeout};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,11 +89,15 @@ impl Lifecycle {
 }
 
 /// Safe readiness outcomes for status mapping or structured diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum ReadinessError {
+    #[error("service is starting")]
     Starting,
+    #[error("service is stopping")]
     Stopping,
+    #[error("a required dependency is unavailable")]
     Unavailable,
+    #[error("readiness check timed out")]
     TimedOut,
 }
 
@@ -134,5 +139,89 @@ impl ShutdownSignal {
         }
         #[cfg(windows)]
         let _ = self.interrupt.recv().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{convert::Infallible, future::pending};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn startup_gates_probes_and_readiness_can_recover() {
+        let lifecycle = Lifecycle::default();
+        let deadline = Duration::from_secs(2);
+        assert_eq!(
+            lifecycle
+                .readiness::<Infallible>(deadline, async || panic!("startup ran the probe"))
+                .await,
+            Err(ReadinessError::Starting)
+        );
+        assert!(lifecycle.mark_started());
+        assert!(!lifecycle.mark_started());
+
+        assert_eq!(
+            lifecycle
+                .readiness(deadline, async || Ok::<_, Infallible>(()))
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            lifecycle
+                .readiness(deadline, async || Err("synthetic private detail"))
+                .await,
+            Err(ReadinessError::Unavailable)
+        );
+        assert_eq!(
+            lifecycle
+                .readiness(deadline, async || Ok::<_, Infallible>(()))
+                .await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_never_completing_probe_times_out() {
+        let lifecycle = Lifecycle::default();
+        assert!(lifecycle.mark_started());
+        assert_eq!(
+            lifecycle
+                .readiness(Duration::from_millis(5), pending::<Result<(), Infallible>>)
+                .await,
+            Err(ReadinessError::TimedOut)
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_pending_readiness_and_cannot_restart() {
+        let lifecycle = Lifecycle::default();
+        assert!(lifecycle.mark_started());
+        let probe_lifecycle = lifecycle.clone();
+        let (entered, probe_started) = oneshot::channel();
+        let probe = tokio::spawn(async move {
+            probe_lifecycle
+                .readiness(Duration::from_secs(30), async || {
+                    entered.send(()).unwrap();
+                    pending::<Result<(), Infallible>>().await
+                })
+                .await
+        });
+
+        let deadline = Duration::from_secs(2);
+        timeout(deadline, probe_started).await.unwrap().unwrap();
+        lifecycle.begin_shutdown();
+        assert_eq!(
+            timeout(deadline, probe).await.unwrap().unwrap(),
+            Err(ReadinessError::Stopping)
+        );
+        assert!(!lifecycle.mark_started());
+        timeout(deadline, lifecycle.stopping()).await.unwrap();
+        assert_eq!(
+            lifecycle
+                .readiness::<Infallible>(deadline, async || panic!("shutdown ran the probe"))
+                .await,
+            Err(ReadinessError::Stopping)
+        );
     }
 }

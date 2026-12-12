@@ -6,8 +6,24 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+mongo = ["dep:mongodb", "tokio/rt"]
+json-tracing = ["dep:tracing-subscriber"]
+
 [dependencies]
+mongodb = { version = "=3.10.2", optional = true }
+thiserror = "=2.0.21"
 tokio = { version = "=1.54.1", features = ["macros", "signal", "sync", "time"] }
+tracing-subscriber = { version = "=0.3.23", features = ["json"], optional = true }
+
+[dev-dependencies]
+axum = "=0.8.9"
+tokio = { version = "=1.54.1", features = ["net", "rt"] }
+tracing = "=0.1.44"
+
+[[example]]
+name = "mongo_service"
+required-features = ["mongo", "json-tracing"]
 
 [lints]
 workspace = true
