@@ -1,33 +1,47 @@
 use crate::{
-    ArticleDetail, BROWSE_PATH, Browse, BrowsePage, ClassifiedBrowse, ClassifiedPage,
-    ClassifiedSearch, ClassifiedSearchPage, ContinuationScope, OwnerError, REGISTER_PATH,
-    RegisterArticle, RenameArticle, SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage,
-    SearchPageRequest, SearchResults, ValidationError, article_path, valid_sku,
+    ArticleDetail, BROWSE_PATH, Browse, BrowsePage, CATALOG_PATH, CatalogPage, CatalogRequest,
+    ClassifiedBrowse, ClassifiedPage, ClassifiedSearch, ClassifiedSearchPage, ContinuationScope,
+    ImageHttp, InitialLifecycle, OwnerError, REGISTER_PATH, RegisterArticle, RenameArticle,
+    SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage, SearchPageRequest, SearchResults,
+    ValidationError, article_path, valid_sku,
 };
 use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
 use serde::{Serialize, de::DeserializeOwned};
-use std::fmt;
+use std::{fmt, ops::Deref};
 use uuid::Uuid;
 
 pub use erp4us_owner_http::{Method, Response, Scope};
 
-/// An SDK-built Article request. The only optional operation header is the
-/// classification opt-in selected by the request builder.
+mod images;
+mod management;
+mod substitutions;
+
+/// An SDK-built Article request. Image-aware adapters must inspect
+/// [`Self::image_http`] before sending the request.
 #[derive(Debug, Serialize)]
 pub struct Request {
     #[serde(flatten)]
     http: http::Request,
     #[serde(skip_serializing_if = "Option::is_none")]
     opt_in_header: Option<(&'static str, &'static str)>,
+    #[serde(skip)]
+    image_http: Option<ImageHttp>,
 }
 
 impl Request {
+    /// Path, JSON body and query data. For an [`ImageHttp::Delete`] request,
+    /// send DELETE instead of the GET used to encode its query parameters.
     pub fn http(&self) -> &http::Request {
         &self.http
     }
 
     pub fn opt_in_header(&self) -> Option<(&'static str, &'static str)> {
         self.opt_in_header
+    }
+
+    /// In-process adapter instructions, intentionally absent from Serde output.
+    pub fn image_http(&self) -> Option<&ImageHttp> {
+        self.image_http.as_ref()
     }
 }
 
@@ -41,6 +55,7 @@ pub enum ClientError<E> {
     InvalidRequest(ValidationError),
     ScopeMismatch,
     UnboundContinuation,
+    ImageHttpUnsupported,
 }
 
 impl<E> fmt::Display for ClientError<E> {
@@ -54,6 +69,9 @@ impl<E> fmt::Display for ClientError<E> {
             Self::InvalidRequest(error) => error.fmt(formatter),
             Self::ScopeMismatch => formatter.write_str("Article operation has a different scope"),
             Self::UnboundContinuation => formatter.write_str("Article continuation has no scope"),
+            Self::ImageHttpUnsupported => {
+                formatter.write_str("Article adapter has not opted into image HTTP")
+            }
         }
     }
 }
@@ -110,6 +128,28 @@ pub struct Registration {
     pub location: String,
 }
 
+/// An owner read or acknowledgement bound to the client's selected scope.
+/// The contained snapshot is read-only so an edit cannot be retargeted.
+#[derive(Clone, Debug)]
+pub struct Scoped<R> {
+    scope: Scope,
+    value: R,
+}
+
+impl<R> Scoped<R> {
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+}
+
+impl<R> Deref for Scoped<R> {
+    type Target = R;
+
+    fn deref(&self) -> &R {
+        &self.value
+    }
+}
+
 /// A Master Data client using a caller-supplied scoped transport. The adapter
 /// selects a trusted owner endpoint, supplies identity and both scope headers,
 /// URL-encodes the query once, sends JSON bodies, and applies the optional
@@ -117,6 +157,7 @@ pub struct Registration {
 /// response sizes, without redirects, caching or automatic write retries.
 pub struct Client<T> {
     transport: ScopedTransport<T, Request>,
+    image_http: bool,
 }
 
 impl<T, E> Client<T>
@@ -128,7 +169,19 @@ where
     }
 
     pub fn with_transport(transport: ScopedTransport<T, Request>) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            image_http: false,
+        }
+    }
+
+    /// Opt in after implementing all [`ImageHttp`] instructions in the same
+    /// authenticated adapter. JSON-only adapters can still list and edit
+    /// metadata, reorder images and make an image primary.
+    #[must_use]
+    pub fn with_image_http(mut self) -> Self {
+        self.image_http = true;
+        self
     }
 
     pub fn scope(&self) -> Scope {
@@ -198,6 +251,24 @@ where
         )
     }
 
+    pub fn catalog(
+        &mut self,
+        request: &CatalogRequest,
+    ) -> Result<Page<CatalogPage, CatalogRequest>, ClientError<E>> {
+        self.check_continuation(request.continuation)?;
+        let page = self.read(
+            Method::Post,
+            CATALOG_PATH.into(),
+            Some(request),
+            request.opt_in_header(),
+        )?;
+        self.page(
+            page,
+            |page| request.next(page),
+            |next| &mut next.continuation,
+        )
+    }
+
     pub fn detail(&mut self, id: Uuid) -> Result<ArticleDetail, ClientError<E>> {
         let detail: ArticleDetail = self.read(Method::Get, article_path(id), None::<&()>, None)?;
         self.check_detail(&detail)?;
@@ -231,7 +302,35 @@ where
     }
 
     pub fn register(&mut self, command: &RegisterArticle) -> Result<Registration, WriteError<E>> {
-        let response = self.write(REGISTER_PATH.into(), command, 201)?;
+        self.register_payload(command, command)
+    }
+
+    pub fn register_with_lifecycle(
+        &mut self,
+        command: &RegisterArticle,
+        lifecycle: InitialLifecycle,
+    ) -> Result<Registration, WriteError<E>> {
+        #[derive(Serialize)]
+        struct Command<'a> {
+            #[serde(flatten)]
+            article: &'a RegisterArticle,
+            lifecycle: InitialLifecycle,
+        }
+        self.register_payload(
+            command,
+            &Command {
+                article: command,
+                lifecycle,
+            },
+        )
+    }
+
+    fn register_payload(
+        &mut self,
+        command: &RegisterArticle,
+        payload: &impl Serialize,
+    ) -> Result<Registration, WriteError<E>> {
+        let response = self.write(Method::Post, REGISTER_PATH.into(), payload, 201)?;
         let detail = self.write_detail(&response)?;
         let location = article_path(detail.article.id);
         if response.location.as_deref() != Some(location.as_str())
@@ -250,7 +349,7 @@ where
     pub fn rename(&mut self, command: &RenameArticle) -> Result<ArticleDetail, WriteError<E>> {
         self.check_scope(command.scope)
             .map_err(WriteError::NotSent)?;
-        let response = self.write(command.path(), command, 200)?;
+        let response = self.write(Method::Post, command.path(), command, 200)?;
         let detail = self.write_detail(&response)?;
         if detail.article.id != command.id
             || detail.article.sku != command.sku
@@ -306,6 +405,13 @@ where
         Ok(())
     }
 
+    fn scoped<R>(&self, value: R) -> Scoped<R> {
+        Scoped {
+            value,
+            scope: self.scope(),
+        }
+    }
+
     fn check_detail(&self, detail: &ArticleDetail) -> Result<(), ClientError<E>> {
         self.check_scope(detail.scope())?;
         if detail.schema_version != 1 || detail.article.revision == 0 {
@@ -326,6 +432,7 @@ where
             Request {
                 http,
                 opt_in_header,
+                image_http: None,
             },
             200,
         )?
@@ -335,20 +442,25 @@ where
 
     fn write(
         &mut self,
+        method: Method,
         path: String,
         payload: &impl Serialize,
         status: u16,
     ) -> Result<Response, WriteError<E>> {
-        let http = http::Request::encode(Method::Post, path, Some(payload))
+        let http = http::Request::encode(method, path, Some(payload))
             .map_err(|_| WriteError::NotSent(ClientError::Encode))?;
-        self.exchange(
+        self.send_write(
             Request {
                 http,
                 opt_in_header: None,
+                image_http: None,
             },
             status,
         )
-        .map_err(|error| match error {
+    }
+
+    fn send_write(&mut self, request: Request, status: u16) -> Result<Response, WriteError<E>> {
+        self.exchange(request, status).map_err(|error| match error {
             ClientError::Owner(
                 owner @ (OwnerError::MalformedRequest
                 | OwnerError::Unauthorized
@@ -361,6 +473,18 @@ where
             ) => WriteError::Rejected(owner),
             error => WriteError::Uncertain(error),
         })
+    }
+
+    fn write_json<R: DeserializeOwned>(
+        &mut self,
+        method: Method,
+        path: String,
+        payload: &impl Serialize,
+        status: u16,
+    ) -> Result<R, WriteError<E>> {
+        self.write(method, path, payload, status)?
+            .decode()
+            .map_err(|_| WriteError::Uncertain(ClientError::InvalidResponse))
     }
 
     fn write_detail(&self, response: &Response) -> Result<ArticleDetail, WriteError<E>> {
@@ -377,4 +501,12 @@ where
             ExchangeError::Transport(error) => ClientError::Transport(error),
         })
     }
+}
+
+fn next_revision<E>(current: u32) -> Result<u32, WriteError<E>> {
+    current
+        .checked_add(1)
+        .ok_or(WriteError::NotSent(ClientError::InvalidRequest(
+            ValidationError::Revision,
+        )))
 }

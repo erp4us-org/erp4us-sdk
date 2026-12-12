@@ -201,6 +201,47 @@ jobs:
           python -B tests/integration/article_catalog_workflow.py "$owner" \
             --master-data "$TMPDIR/article-owner-target/debug/master-data" \
             --example target/debug/examples/catalog_workflow
+  article-pim-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: sdk-pim-${{ github.run_id }}-${{ github.run_attempt }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out Master Data at Backend #539
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: 429dc7a0f373a97023bf438a94647bad9e1c77c7
+          path: backend-article-pim-owner
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Build the locked SDK Article examples
+        run: cargo build --locked -p erp4us-article-catalog --example pim_workflow --example catalog_workflow
+      - name: Build the locked Master Data owner
+        working-directory: backend-article-pim-owner
+        run: cargo build --locked -p master-data
+      - name: Exercise typed and legacy Article consumers against MongoDB and private S3
+        run: |
+          python -m pip install -r tests/contracts/requirements.txt
+          python -B tests/integration/article_pim_workflow.py \
+            --owner-root backend-article-pim-owner \
+            --master-data backend-article-pim-owner/target/debug/master-data \
+            --example target/debug/examples/pim_workflow \
+            --catalog-example target/debug/examples/catalog_workflow
+      - name: Verify the SDK and owner locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-article-pim-owner diff --exit-code -- Cargo.lock
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -321,22 +362,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
+    needs: [rust, contracts, warehouse-owner, article-pim-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
           RUST_RESULT: ${{ needs.rust.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
+          PIM_RESULT: ${{ needs.article-pim-owner.result }}
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
           QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
+          test "$PIM_RESULT" = success
           test "$SETTLEMENT_RESULT" = success
           test "$SALES_RESULT" = success
           test "$QUOTATION_RESULT" = success

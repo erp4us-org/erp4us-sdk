@@ -1,25 +1,35 @@
-//! A scoped client and transport-independent types for the Master Data Article HTTP v1 catalog.
+//! A scoped client and transport-independent types for Master Data Article HTTP v1.
 //!
-//! Master Data owns the [wire contract]. Send requests with the same verified
-//! tenant and organization selection across pages. Decode page types only for
-//! HTTP 200; an unavailable owner is not an empty catalog. Pages are live reads.
+//! Master Data owns the [catalog contract] and its additive [PIM contract].
+//! Send requests with the same verified tenant and organization selection
+//! across pages. Decode page types only for HTTP 200; an unavailable owner
+//! is not an empty catalog. Pages are live reads.
 //!
-//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
+//! [catalog contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
+//! [PIM contract]: https://github.com/erp4us-org/erp4us/blob/429dc7a0f373a97023bf438a94647bad9e1c77c7/contracts/openapi/master-data-v1.yaml
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+mod catalog;
 mod classified;
 mod client;
 mod detail;
+mod images;
+mod management;
 mod pageable;
+mod substitutions;
+pub use catalog::*;
 pub use classified::*;
 pub use client::{
-    Client, ClientError, Method, Page, Registration, Request, Response, Scope, WriteError,
+    Client, ClientError, Method, Page, Registration, Request, Response, Scope, Scoped, WriteError,
 };
 pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
+pub use images::*;
+pub use management::*;
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
+pub use substitutions::*;
 
 pub const BROWSE_PATH: &str = "/v1/articles";
 pub const SEARCH_PATH: &str = "/v1/articles:search";
@@ -42,6 +52,7 @@ pub enum ValidationError {
     Decimal,
     Unit,
     Revision,
+    ImageSize,
 }
 
 impl fmt::Display for ValidationError {
@@ -52,7 +63,8 @@ impl fmt::Display for ValidationError {
             Self::Name => "invalid Article catalog name",
             Self::SearchText => "invalid Article catalog search text",
             Self::Position => "invalid or repeated Article catalog continuation",
-            Self::Revision => "the Article revision cannot be used for a rename",
+            Self::Revision => "the revision cannot be used for this Article write",
+            Self::ImageSize => "the Article image is empty or exceeds the owner's advertised limit",
             Self::ClassRevision => "invalid exact class revision",
             Self::AttributeId => "invalid or repeated attribute ID",
             Self::Criteria => "too many Article catalog criteria",
@@ -80,6 +92,7 @@ pub enum OwnerError {
     PayloadTooLarge,
     UnsupportedMediaType,
     Validation,
+    InvalidImageContent,
     Unavailable,
     UnexpectedStatus(u16),
 }
@@ -110,8 +123,9 @@ impl fmt::Display for OwnerError {
             Self::NotFound => "the requested resource was not found in the selected scope",
             Self::Conflict => "the Article write conflicted; read back before retrying",
             Self::PayloadTooLarge => "the Article request body is too large",
-            Self::UnsupportedMediaType => "the Article owner requires a JSON body",
+            Self::UnsupportedMediaType => "the Article owner rejected the request media type",
             Self::Validation => "the Article owner rejected the request values",
+            Self::InvalidImageContent => "the Article owner could not verify stored image content",
             Self::Unavailable => "the Article owner is unavailable",
             Self::UnexpectedStatus(status) => {
                 return write!(formatter, "unexpected Article owner HTTP status {status}");

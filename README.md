@@ -7,7 +7,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP request, response and adapter primitives for owner clients.
-- `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog types](crates/erp4us-article-catalog/README.md) for Rust consumers.
+- `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog and article management client](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
 - `crates/erp4us-sales`: [opt-in Sales HTTP v1 order directory and confirmation client](crates/erp4us-sales/README.md) for Rust consumers.
 - `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md) for Rust consumers.
