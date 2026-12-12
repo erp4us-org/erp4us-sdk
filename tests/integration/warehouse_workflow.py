@@ -154,7 +154,7 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
 
 
 def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False,
-                observe=None, **options):
+                observe=None, sdk_error=None, **options):
     tenant, organization = scope
     operation = {"scope": {"tenant_id": tenant, "organization_id": organization},
                  "action": action, **options}
@@ -195,9 +195,13 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
             error = ERRORS.get(expected[-1])
             if action == "order_settlement" and expected[-1] == 409:
                 error = "LegacyReservation"
-            assert process.wait(timeout=5) == (1 if error else 0)
+            expected_stderr = f"warehouse owner: {error}\n" if error else ""
+            if sdk_error is not None:
+                assert result is None and not expected_stderr
+                expected_stderr = sdk_error + "\n"
+            assert process.wait(timeout=5) == (1 if expected_stderr else 0)
             stderr.seek(0)
-            assert stderr.read() == (f"warehouse owner: {error}\n" if error else "")
+            assert stderr.read() == expected_stderr
             return result
         finally:
             if process.poll() is None:
@@ -766,11 +770,13 @@ def exercise_stock_directory(run, db, port, scope, foreign_org, foreign_tenant, 
     for warehouse, kind, delta in ((north, "location-transfer", "-30"),
                                    (south, "location-transfer-receipt", "30")):
         exchanges.clear()
-        rows = run("journal", warehouse_id=warehouse, observe=observe)
+        rows = run("extended_journal", warehouse_id=warehouse, observe=observe)
         row, = rows
         assert rows == json.loads(exchanges[0][1])["rows"]
         assert row == dict(evidence, kind=kind, warehouse_delta=delta, recorded_at=row["recorded_at"])
         journal.append(row)
+        run("journal", warehouse_id=warehouse,
+            sdk_error="warehouse journal contains a cross-warehouse transfer")
     assert journal[0]["recorded_at"] == journal[1]["recorded_at"]
     run("reverse_transfer", (409,), warehouse_id=north, transfer_id=movement_id, command={
         "movement_id": str(uuid4()), "expected_revision": north_revision, "reason": "Wrong site",

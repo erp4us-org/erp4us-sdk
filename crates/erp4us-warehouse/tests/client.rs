@@ -1,8 +1,9 @@
 use erp4us_warehouse::{
     Browse, BusinessReference, Client, ClientError, Each, JournalBrowse, LayoutRevision, Method,
-    MovementItem, MovementKind, MovementOutcome, OwnerError, Placement, PlacementOutcome, Request,
-    ReservationOutcome, ReserveStock, Response, ReverseTransfer, Scope, SettleReservation,
-    SettlementAction, SettlementReason, StockSelection, Transfer, ValidationError,
+    Movement, MovementEndpoint, MovementItem, MovementKind, MovementOutcome, OwnerError, Page,
+    Placement, PlacementOutcome, Request, ReservationOutcome, ReserveStock, Response,
+    ReverseTransfer, Scope, SettleReservation, SettlementAction, SettlementReason, StockSelection,
+    Transfer, ValidationError,
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, convert::Infallible};
@@ -542,6 +543,30 @@ fn legacy_dispatch() -> Value {
         "quantity":"-2", "warehouse_delta":"-2", "source":{"location_id":null},
         "destination":null, "references":{"dispatch_id":MOVEMENT}
     })
+}
+
+// Downstream-style compile fixture: old endpoint literals, exhaustive kind
+// matches, and the original journal return type must remain usable together.
+#[test]
+fn original_journal_types_are_source_compatible() {
+    let response_body = json!({"rows":[legacy_dispatch()], "next_after":null});
+    let mut client = Client::new(SCOPE, |_, _| response(200, response_body.clone())).unwrap();
+    let page: Page<Movement, JournalBrowse> = client
+        .journal(WAREHOUSE, &JournalBrowse::default())
+        .unwrap();
+    let row = &page.rows[0];
+    let is_internal = match row.kind {
+        MovementKind::PreviewOpening
+        | MovementKind::PurchaseReceipt
+        | MovementKind::ProductionPosting
+        | MovementKind::DispatchPosting => false,
+        MovementKind::LocationPlacement
+        | MovementKind::LocationTransfer
+        | MovementKind::LocationTransferReversal => true,
+    };
+    assert!(!is_internal);
+    assert_eq!(row.source, Some(MovementEndpoint { location_id: None }));
+    assert_eq!(serde_json::to_value(row).unwrap(), legacy_dispatch());
 }
 
 #[test]

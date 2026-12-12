@@ -1,7 +1,7 @@
 use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
-    Client, ClientError, CrossWarehouseTransfer, JournalBrowse, Method, MovementKind,
-    MovementOutcome, OwnerError, Request, StockDirectoryBrowse, StockDirectoryQuery,
+    Client, ClientError, CrossWarehouseTransfer, ExtendedMovementKind, JournalBrowse, Method,
+    MovementKind, MovementOutcome, OwnerError, Request, StockDirectoryBrowse, StockDirectoryQuery,
     StockPlacement, ValidationError,
 };
 use serde_json::{Value, json};
@@ -300,12 +300,17 @@ fn crossing_journal_keeps_both_endpoints_and_validates_the_signed_side() {
         });
         Client::with_transport(&mut transport)
             .unwrap()
-            .journal(warehouse, &JournalBrowse::default())
+            .extended_journal(warehouse, &JournalBrowse::default())
     };
     let outgoing = read(NORTH, &issue).unwrap().rows.remove(0);
     let incoming = read(SOUTH, &receipt).unwrap().rows.remove(0);
-    assert_eq!(outgoing.kind, MovementKind::LocationTransfer);
-    assert_eq!(incoming.kind, MovementKind::LocationTransferReceipt);
+    assert_eq!(
+        outgoing.kind,
+        ExtendedMovementKind::Standard(MovementKind::LocationTransfer)
+    );
+    assert_eq!(incoming.kind, ExtendedMovementKind::LocationTransferReceipt);
+    assert_eq!(incoming.source.unwrap().warehouse_id, Some(NORTH));
+    assert_eq!(incoming.destination.unwrap().warehouse_id, Some(SOUTH));
     assert_eq!(incoming.references.movement_id, Some(MOVEMENT));
     assert_eq!(serde_json::to_value(outgoing).unwrap(), issue);
     assert_eq!(serde_json::to_value(incoming).unwrap(), receipt);
@@ -331,5 +336,26 @@ fn crossing_journal_keeps_both_endpoints_and_validates_the_signed_side() {
             read(NORTH, &invalid_issue),
             Err(ClientError::InvalidResponse)
         ));
+    }
+
+    let mut same_warehouse = issue.clone();
+    same_warehouse["source"] = json!({"location_id": AISLE});
+    same_warehouse["destination"] = json!({"location_id": DOCK});
+    same_warehouse["warehouse_delta"] = json!("0");
+    same_warehouse["references"]["movement_id"] = json!(Uuid::from_u128(106));
+    for (warehouse, crossing) in [(NORTH, issue), (SOUTH, receipt)] {
+        let rows = json!([same_warehouse, crossing]);
+        let mut transport = ScopedTransport::new(SCOPE, |_, _| {
+            reply(200, &json!({"rows": rows, "next_after": CURSOR}))
+        });
+        let mut client = Client::with_transport(&mut transport).unwrap();
+        let browse = JournalBrowse::new(Some(2)).unwrap();
+        assert!(matches!(
+            client.journal(warehouse, &browse),
+            Err(ClientError::UnsupportedJournalMovement)
+        ));
+        let page = client.extended_journal(warehouse, &browse).unwrap();
+        assert_eq!(serde_json::to_value(page.rows).unwrap(), rows);
+        assert!(page.next.is_some());
     }
 }

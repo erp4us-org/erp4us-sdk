@@ -1,7 +1,7 @@
 use crate::{
     AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
-    JournalBrowse, LayoutRevision, Location, LocationDetail, LocationPage, Movement,
-    MovementOutcome, OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest,
+    ExtendedMovement, JournalBrowse, LayoutRevision, Location, LocationDetail, LocationPage,
+    Movement, MovementOutcome, OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest,
     OrderSettlementStatus, Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
     ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockDirectoryBrowse,
     StockDirectoryRow, StockSelection, Transfer, UpdateLocation, UpdateWarehouse, ValidationError,
@@ -89,6 +89,8 @@ pub enum ClientError<E> {
     WarehouseMismatch,
     /// Discard the partial traversal and start again from the first page.
     LayoutChanged,
+    /// This journal page contains a cross-warehouse transfer. Use `Client::extended_journal`.
+    UnsupportedJournalMovement,
 }
 
 impl<E> From<ValidationError> for ClientError<E> {
@@ -110,6 +112,9 @@ impl<E> fmt::Display for ClientError<E> {
                 formatter.write_str("warehouse cursor has a different resource")
             }
             Self::LayoutChanged => formatter.write_str("layout changed during location browse"),
+            Self::UnsupportedJournalMovement => {
+                formatter.write_str("warehouse journal contains a cross-warehouse transfer")
+            }
         }
     }
 }
@@ -550,13 +555,35 @@ where
         )
     }
 
-    /// Read one page of committed movements. Refresh from the start to see
-    /// new postings. Inventory verifies the scope; rows carry no scope echo.
+    /// Read one page of committed movements using the original journal types.
+    /// A page containing a cross-warehouse transfer returns
+    /// [`ClientError::UnsupportedJournalMovement`] without returning any rows.
     pub fn journal(
         &mut self,
         warehouse_id: Uuid,
         browse: &JournalBrowse,
     ) -> Result<Page<Movement, JournalBrowse>, ClientError<E>> {
+        let page = self.extended_journal(warehouse_id, browse)?;
+        let rows = page
+            .rows
+            .into_iter()
+            .map(ExtendedMovement::into_legacy)
+            .collect::<Option<_>>()
+            .ok_or(ClientError::UnsupportedJournalMovement)?;
+        Ok(Page {
+            rows,
+            next: page.next,
+        })
+    }
+
+    /// Read one page of committed movements, including cross-warehouse issues
+    /// and receipts. Refresh from the start for new postings. Inventory verifies
+    /// the scope; rows carry no scope echo.
+    pub fn extended_journal(
+        &mut self,
+        warehouse_id: Uuid,
+        browse: &JournalBrowse,
+    ) -> Result<Page<ExtendedMovement, JournalBrowse>, ClientError<E>> {
         self.check_continuation(browse.continuation.as_ref(), Some(warehouse_id))?;
         let (_, wire) = self.exchange(
             Method::Get,

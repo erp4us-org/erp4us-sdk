@@ -20,8 +20,9 @@ pub use directory::{
     StockSort,
 };
 pub use journal::{
-    CrossWarehouseTransfer, JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind,
-    MovementQuantity, MovementReferences, ReverseTransfer, Transfer,
+    CrossWarehouseTransfer, ExtendedMovement, ExtendedMovementEndpoint, ExtendedMovementKind,
+    JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
+    MovementReferences, ReverseTransfer, Transfer,
 };
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,

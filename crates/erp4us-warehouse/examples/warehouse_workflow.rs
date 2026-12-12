@@ -96,6 +96,10 @@ enum Action {
         warehouse_id: Uuid,
         limit: Option<u8>,
     },
+    ExtendedJournal {
+        warehouse_id: Uuid,
+        limit: Option<u8>,
+    },
     Transfer {
         warehouse_id: Uuid,
         command: Transfer,
@@ -233,6 +237,19 @@ fn run(
             let mut next = Some(JournalBrowse::new(limit)?);
             while let Some(browse) = next {
                 let page = client.journal(warehouse_id, &browse)?;
+                rows.extend(page.rows);
+                next = page.next;
+            }
+            json!(rows)
+        }
+        Action::ExtendedJournal {
+            warehouse_id,
+            limit,
+        } => {
+            let mut rows = Vec::new();
+            let mut next = Some(JournalBrowse::new(limit)?);
+            while let Some(browse) = next {
+                let page = client.extended_journal(warehouse_id, &browse)?;
                 rows.extend(page.rows);
                 next = page.next;
             }
