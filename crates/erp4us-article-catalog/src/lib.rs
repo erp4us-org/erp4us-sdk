@@ -11,8 +11,10 @@ use std::fmt;
 use uuid::Uuid;
 
 mod classified;
+mod detail;
 mod pageable;
 pub use classified::*;
+pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
 
 pub const BROWSE_PATH: &str = "/v1/articles";
@@ -58,6 +60,61 @@ impl fmt::Display for ValidationError {
 }
 
 impl std::error::Error for ValidationError {}
+
+/// An unexpected HTTP status from the owner. Check the operation's expected
+/// success status before decoding its body. Network errors belong to the transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum OwnerError {
+    MalformedRequest,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Conflict,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    Validation,
+    Unavailable,
+    UnexpectedStatus(u16),
+}
+
+impl OwnerError {
+    pub fn from_status(status: u16) -> Self {
+        match status {
+            400 => Self::MalformedRequest,
+            401 => Self::Unauthorized,
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            409 => Self::Conflict,
+            413 => Self::PayloadTooLarge,
+            415 => Self::UnsupportedMediaType,
+            422 => Self::Validation,
+            503 => Self::Unavailable,
+            _ => Self::UnexpectedStatus(status),
+        }
+    }
+}
+
+impl fmt::Display for OwnerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::MalformedRequest => "the Article owner rejected the request format or cursor",
+            Self::Unauthorized => "the Article owner requires valid identity",
+            Self::Forbidden => "the Article owner denied the request in the selected scope",
+            Self::NotFound => "the requested resource was not found in the selected scope",
+            Self::Conflict => "the Article write conflicted; read back before retrying",
+            Self::PayloadTooLarge => "the Article request body is too large",
+            Self::UnsupportedMediaType => "the Article owner requires a JSON body",
+            Self::Validation => "the Article owner rejected the request values",
+            Self::Unavailable => "the Article owner is unavailable",
+            Self::UnexpectedStatus(status) => {
+                return write!(formatter, "unexpected Article owner HTTP status {status}");
+            }
+        })
+    }
+}
+
+impl std::error::Error for OwnerError {}
 
 /// Article master record revision, independent of any classification revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

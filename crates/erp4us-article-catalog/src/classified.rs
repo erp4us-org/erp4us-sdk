@@ -390,7 +390,10 @@ impl ClassifiedSearch {
         let Some(after) = &page.next_after else {
             return Ok(None);
         };
-        after.validate(self.after.as_ref(), page.items.last().map(|row| &row.article))?;
+        after.validate(
+            self.after.as_ref(),
+            page.items.last().map(|row| &row.article),
+        )?;
         Ok(Some(Self {
             after: Some(after.clone()),
             ..self.clone()

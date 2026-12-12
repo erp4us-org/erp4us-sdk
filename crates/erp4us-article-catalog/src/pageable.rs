@@ -59,7 +59,9 @@ pub struct SearchPage {
 
 fn complete<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     if bool::deserialize(deserializer)? {
-        return Err(serde::de::Error::custom("pageable Article search is not truncated"));
+        return Err(serde::de::Error::custom(
+            "pageable Article search is not truncated",
+        ));
     }
     Ok(false)
 }
