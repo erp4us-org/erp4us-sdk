@@ -1,0 +1,459 @@
+use crate::{
+    Browse, CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail,
+    LocationPage, Page, Placement, PlacementOutcome, Stock, StockSelection, UpdateLocation,
+    UpdateWarehouse, ValidationError, Warehouse,
+    browse::{Continuation, WirePage},
+    check, check_id, id,
+    layout::check_layout_input,
+    valid_code, valid_name,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::fmt;
+use uuid::Uuid;
+
+const WAREHOUSES: &str = "/v1/inventory/warehouses";
+
+/// Scope selectors. The Inventory owner verifies identity and grants.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Scope {
+    #[serde(deserialize_with = "id")]
+    pub tenant_id: Uuid,
+    #[serde(deserialize_with = "id")]
+    pub organization_id: Uuid,
+}
+
+impl Scope {
+    pub fn headers(self) -> [(&'static str, String); 2] {
+        [
+            ("X-Erp4us-Tenant", self.tenant_id.to_string()),
+            ("X-Erp4us-Organization", self.organization_id.to_string()),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+}
+
+#[derive(Serialize)]
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<Value>,
+}
+
+pub struct Response {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum OwnerError {
+    InvalidRequest,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    /// The owner does not distinguish reasons such as stale layout or insufficient stock.
+    Conflict,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    Unavailable,
+    UnexpectedStatus(u16),
+}
+
+impl From<u16> for OwnerError {
+    fn from(status: u16) -> Self {
+        match status {
+            400 => Self::InvalidRequest,
+            401 => Self::Unauthorized,
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            409 => Self::Conflict,
+            413 => Self::PayloadTooLarge,
+            415 => Self::UnsupportedMediaType,
+            503 => Self::Unavailable,
+            _ => Self::UnexpectedStatus(status),
+        }
+    }
+}
+
+#[non_exhaustive]
+pub enum ClientError<E> {
+    Input(ValidationError),
+    Owner(OwnerError),
+    Transport(E),
+    Encode,
+    InvalidResponse,
+    ScopeMismatch,
+    WarehouseMismatch,
+    /// Discard the partial traversal and start again from the first page.
+    LayoutChanged,
+}
+
+impl<E> From<ValidationError> for ClientError<E> {
+    fn from(error: ValidationError) -> Self {
+        Self::Input(error)
+    }
+}
+
+impl<E> fmt::Display for ClientError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(error) => error.fmt(formatter),
+            Self::Owner(error) => write!(formatter, "warehouse owner: {error:?}"),
+            Self::Transport(_) => formatter.write_str("warehouse transport failed"),
+            Self::Encode => formatter.write_str("could not encode warehouse request"),
+            Self::InvalidResponse => formatter.write_str("invalid warehouse owner response"),
+            Self::ScopeMismatch => formatter.write_str("warehouse cursor has a different scope"),
+            Self::WarehouseMismatch => {
+                formatter.write_str("warehouse cursor has a different resource")
+            }
+            Self::LayoutChanged => formatter.write_str("layout changed during location browse"),
+        }
+    }
+}
+
+impl<E> fmt::Debug for ClientError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
+    }
+}
+
+impl<E> std::error::Error for ClientError<E> {}
+
+/// One adapter bound to one scope. The adapter sends the scope headers exactly once,
+/// supplies the bearer identity, URL-encodes query parameters and sends write bodies
+/// as JSON. It must use bounded requests, avoid redirects and caching, and never
+/// automatically retry writes. The client calls the adapter once per operation.
+pub struct Client<T> {
+    scope: Scope,
+    send: T,
+}
+
+impl<T, E> Client<T>
+where
+    T: FnMut(Scope, Request) -> Result<Response, E>,
+{
+    pub fn new(scope: Scope, send: T) -> Result<Self, ValidationError> {
+        check_id(scope.tenant_id)?;
+        check_id(scope.organization_id)?;
+        Ok(Self { scope, send })
+    }
+
+    pub fn warehouses(&mut self, browse: &Browse) -> Result<Page<Warehouse>, ClientError<E>> {
+        self.check_continuation(browse, None)?;
+        let (_, wire): (_, WirePage<Warehouse>) =
+            self.exchange(Method::Get, WAREHOUSES.into(), Some(browse), &[200])?;
+        if !wire.rows.iter().all(valid_warehouse) {
+            return Err(ClientError::InvalidResponse);
+        }
+        browse
+            .page(
+                wire,
+                Continuation {
+                    scope: self.scope,
+                    warehouse_id: None,
+                    warehouse_revision: None,
+                },
+                |row| &row.code,
+            )
+            .ok_or(ClientError::InvalidResponse)
+    }
+
+    pub fn warehouse(&mut self, warehouse_id: Uuid) -> Result<Warehouse, ClientError<E>> {
+        let (_, row): (_, Warehouse) = self.exchange(
+            Method::Get,
+            warehouse_path(warehouse_id)?,
+            None::<&()>,
+            &[200],
+        )?;
+        self.checked(row.id == warehouse_id && valid_warehouse(&row), row)
+    }
+
+    pub fn create_warehouse(
+        &mut self,
+        command: &CreateWarehouse,
+    ) -> Result<Warehouse, ClientError<E>> {
+        check_layout_input(
+            Some(&command.code),
+            &command.name,
+            command.adopt_warehouse_id,
+        )?;
+        let (_, row): (_, Warehouse) =
+            self.exchange(Method::Post, WAREHOUSES.into(), Some(command), &[201])?;
+        self.checked(
+            row.code == command.code
+                && row.name == command.name
+                && row.active
+                && row.revision.get() == 1
+                && row.linked_existing == command.adopt_warehouse_id.is_some()
+                && command.adopt_warehouse_id.is_none_or(|id| id == row.id),
+            row,
+        )
+    }
+
+    pub fn update_warehouse(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &UpdateWarehouse,
+    ) -> Result<Warehouse, ClientError<E>> {
+        check_layout_input(None, &command.name, None)?;
+        let (_, row): (_, Warehouse) = self.exchange(
+            Method::Put,
+            warehouse_path(warehouse_id)?,
+            Some(command),
+            &[200],
+        )?;
+        self.checked(
+            valid_warehouse(&row)
+                && row.id == warehouse_id
+                && row.name == command.name
+                && row.active == command.active
+                && row.revision.follows(command.expected_revision),
+            row,
+        )
+    }
+
+    pub fn locations(
+        &mut self,
+        warehouse_id: Uuid,
+        browse: &Browse,
+    ) -> Result<LocationPage, ClientError<E>> {
+        #[derive(Deserialize)]
+        struct Wire {
+            warehouse_revision: LayoutRevision,
+            #[serde(flatten)]
+            page: WirePage<Location>,
+        }
+        self.check_continuation(browse, Some(warehouse_id))?;
+        let (_, wire): (_, Wire) = self.exchange(
+            Method::Get,
+            format!("{}/locations", warehouse_path(warehouse_id)?),
+            Some(browse),
+            &[200],
+        )?;
+        if let Some(position) = &browse.continuation
+            && position.warehouse_revision != Some(wire.warehouse_revision)
+        {
+            return Err(ClientError::LayoutChanged);
+        }
+        if !wire.page.rows.iter().all(valid_location) {
+            return Err(ClientError::InvalidResponse);
+        }
+        let page = browse
+            .page(
+                wire.page,
+                Continuation {
+                    scope: self.scope,
+                    warehouse_id: Some(warehouse_id),
+                    warehouse_revision: Some(wire.warehouse_revision),
+                },
+                |row| &row.code,
+            )
+            .ok_or(ClientError::InvalidResponse)?;
+        Ok(LocationPage {
+            page,
+            warehouse_revision: wire.warehouse_revision,
+        })
+    }
+
+    pub fn location(
+        &mut self,
+        warehouse_id: Uuid,
+        location_id: Uuid,
+    ) -> Result<LocationDetail, ClientError<E>> {
+        let (_, row): (_, LocationDetail) = self.exchange(
+            Method::Get,
+            location_path(warehouse_id, location_id)?,
+            None::<&()>,
+            &[200],
+        )?;
+        self.checked(
+            row.location.id == location_id && valid_location(&row.location),
+            row,
+        )
+    }
+
+    pub fn create_location(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &CreateLocation,
+    ) -> Result<LocationDetail, ClientError<E>> {
+        check_layout_input(Some(&command.code), &command.name, command.parent_id)?;
+        let (_, row): (_, LocationDetail) = self.exchange(
+            Method::Post,
+            format!("{}/locations", warehouse_path(warehouse_id)?),
+            Some(command),
+            &[201],
+        )?;
+        self.checked(
+            valid_location(&row.location)
+                && row.location.code == command.code
+                && row.location.name == command.name
+                && row.location.parent_id == command.parent_id
+                && row.location.active
+                && row.warehouse_revision.follows(command.expected_revision),
+            row,
+        )
+    }
+
+    pub fn update_location(
+        &mut self,
+        warehouse_id: Uuid,
+        location_id: Uuid,
+        command: &UpdateLocation,
+    ) -> Result<LocationDetail, ClientError<E>> {
+        check_layout_input(None, &command.name, command.parent_id)?;
+        let (_, row): (_, LocationDetail) = self.exchange(
+            Method::Put,
+            location_path(warehouse_id, location_id)?,
+            Some(command),
+            &[200],
+        )?;
+        self.checked(
+            valid_location(&row.location)
+                && row.location.id == location_id
+                && row.location.name == command.name
+                && row.location.parent_id == command.parent_id
+                && row.location.active == command.active
+                && row.warehouse_revision.follows(command.expected_revision),
+            row,
+        )
+    }
+
+    pub fn stock(
+        &mut self,
+        warehouse_id: Uuid,
+        selection: &StockSelection,
+    ) -> Result<Stock, ClientError<E>> {
+        selection.item.validate()?;
+        if let Some(location_id) = selection.location_id {
+            check_id(location_id)?;
+        }
+        let (_, stock): (_, Stock) = self.exchange(
+            Method::Get,
+            format!("{}/stock", warehouse_path(warehouse_id)?),
+            Some(selection),
+            &[200],
+        )?;
+        self.checked(stock.valid_for(warehouse_id, selection), stock)
+    }
+
+    /// Send once, including on an uncertain outcome. A caller choosing to replay must
+    /// use the original warehouse, intent, scope and verified actor.
+    pub fn place(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &Placement,
+    ) -> Result<PlacementOutcome, ClientError<E>> {
+        #[derive(Deserialize)]
+        struct Acknowledgment {
+            #[serde(deserialize_with = "id")]
+            movement_id: Uuid,
+        }
+        check_id(command.movement_id)?;
+        check_id(command.location_id)?;
+        command.item.validate()?;
+        check(
+            (1..=1_000_000).contains(&command.quantity.get()),
+            ValidationError::Quantity,
+        )?;
+        let (status, ack): (_, Acknowledgment) = self.exchange(
+            Method::Post,
+            format!("{}/stock-placements", warehouse_path(warehouse_id)?),
+            Some(command),
+            &[200, 201],
+        )?;
+        let movement_id = ack.movement_id;
+        let outcome = if status == 201 {
+            PlacementOutcome::Committed { movement_id }
+        } else {
+            PlacementOutcome::Replayed { movement_id }
+        };
+        self.checked(movement_id == command.movement_id, outcome)
+    }
+
+    fn exchange<R: DeserializeOwned>(
+        &mut self,
+        method: Method,
+        path: String,
+        payload: Option<&impl Serialize>,
+        expected: &[u16],
+    ) -> Result<(u16, R), ClientError<E>> {
+        let payload = payload
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|_| ClientError::Encode)?;
+        let (query, body) = if method == Method::Get {
+            (payload, None)
+        } else {
+            (None, payload)
+        };
+        let response = (self.send)(
+            self.scope,
+            Request {
+                method,
+                path,
+                query,
+                body,
+            },
+        )
+        .map_err(ClientError::Transport)?;
+        if !expected.contains(&response.status) {
+            return Err(ClientError::Owner(response.status.into()));
+        }
+        let value =
+            serde_json::from_slice(&response.body).map_err(|_| ClientError::InvalidResponse)?;
+        Ok((response.status, value))
+    }
+
+    fn checked<R>(&self, valid: bool, value: R) -> Result<R, ClientError<E>> {
+        valid.then_some(value).ok_or(ClientError::InvalidResponse)
+    }
+
+    fn check_continuation(
+        &self,
+        browse: &Browse,
+        warehouse_id: Option<Uuid>,
+    ) -> Result<(), ClientError<E>> {
+        if let Some(position) = &browse.continuation {
+            if position.scope != self.scope {
+                return Err(ClientError::ScopeMismatch);
+            }
+            if position.warehouse_id != warehouse_id {
+                return Err(ClientError::WarehouseMismatch);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn warehouse_path(warehouse: Uuid) -> Result<String, ValidationError> {
+    check_id(warehouse)?;
+    Ok(format!("{WAREHOUSES}/{warehouse}"))
+}
+
+fn location_path(warehouse: Uuid, location: Uuid) -> Result<String, ValidationError> {
+    check_id(location)?;
+    Ok(format!(
+        "{}/locations/{location}",
+        warehouse_path(warehouse)?
+    ))
+}
+
+fn valid_warehouse(row: &Warehouse) -> bool {
+    valid_code(&row.code) && valid_name(&row.name)
+}
+
+fn valid_location(row: &Location) -> bool {
+    valid_code(&row.code) && valid_name(&row.name) && row.parent_id != Some(row.id)
+}
