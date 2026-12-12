@@ -212,11 +212,24 @@ pub struct Explosion {
     pub edges: u32,
     pub depth: u32,
     /// Absent in summary view.
+    #[serde(default, deserialize_with = "present_array")]
     pub tree: Option<Vec<StructureNode>>,
     /// Absent in tree view.
+    #[serde(default, deserialize_with = "present_array")]
     pub materials: Option<Vec<StructureTotal>>,
     /// Absent in tree view.
+    #[serde(default, deserialize_with = "present_array")]
     pub assemblies: Option<Vec<StructureTotal>>,
+}
+
+// A projected-out field is omitted; a returned field must be an array, even
+// if empty. An explicit JSON null is not a projection.
+fn present_array<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
