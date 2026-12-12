@@ -355,6 +355,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-manufacturing"
+version = "0.1.0"
+dependencies = [
+ "erp4us-owner-http",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "erp4us-messaging"
 version = "0.1.0"
 dependencies = [

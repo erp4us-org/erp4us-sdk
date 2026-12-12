@@ -133,6 +133,11 @@ jobs:
           # Backend #349 is an offline contract pin, independent of the runtime rehearsal.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 8a0b421a786b5fbae61402ad72ebb86bb2874b57
           python -B tests/contracts/test_manufacturing_bom_revision.py --owner-root backend-preview-owner -v
+      - name: Verify Manufacturing v1.1 BOM structure exchanges
+        run: |
+          # Backend #546 is an offline contract pin; retain the separate legacy pin.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 5960c766a05e2732095e2a0a5d996a8a58a6ffbf
+          python -B tests/contracts/test_manufacturing_bom_structure.py --owner-root backend-preview-owner -v
       - name: Verify versioned synthetic job forecast interchange
         shell: bash
         run: |
