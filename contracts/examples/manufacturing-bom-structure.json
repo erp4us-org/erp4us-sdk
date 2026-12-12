@@ -143,6 +143,20 @@
         "assemblies":[{"sku":"DRIVE","revision":"A","name":"Drive module","quantity":"20","unit":"EA"},{"sku":"FRAME","revision":"A","name":"Base frame","quantity":"10","unit":"EA"},{"sku":"GRIPPER","revision":"A","name":"Gripper module","quantity":"10","unit":"EA"}]
       }
     },
+    "explode_effectivity": {
+      "operation": "explodeBom",
+      "request": {"method":"GET","path":"/v1/manufacturing/explosions","query":{"sku":"KIT","revision":"B","view":"tree","as_of":"2026-12-12"}},
+      "status": 200,
+      "response": {
+        "basis":"gross","root":{"sku":"KIT","revision":"B","identifier":"KIT/B","name":"Kit","source":"authored"},
+        "quantity":"1","unit":"EA","as_of":"2026-12-12","edges":2,"depth":2,
+        "tree":[
+          {"sku":"TRAY","name":"Tray","revision":"Rev.01","kind":"assembly","level":1,"path":"KIT/B>TRAY/Rev.01","pieces_per_parent":2,"quantity":"2","unit":"EA","effective":false,"children":[
+            {"sku":"CLIP","name":"Clip","kind":"component","level":2,"path":"KIT/B>TRAY/Rev.01>CLIP","pieces_per_parent":4,"quantity":"8","unit":"EA","children":[]}
+          ]}
+        ]
+      }
+    },
     "ambiguous": {
       "operation": "explodeBom",
       "request": {"method":"GET","path":"/v1/manufacturing/explosions","query":{"sku":"MACHINE-A"}},

@@ -1,9 +1,8 @@
 use crate::{
     AsyncScopedTransport, BomDetail, BomStatus, CreateDraft, DetailInclude, DirectoryCursor,
-    DirectoryPage, DirectoryQuery, DirectorySort, DraftProperties, Error, Explosion,
-    ExplosionQuery, ExplosionView, InputError, LineChange, Response, Scope, ScopedTransport,
-    UsageRelation, ValidationReport, VersionToken, WhereUsedItem, WhereUsedMode, WhereUsedPage,
-    WhereUsedQuery,
+    DirectoryPage, DirectoryQuery, DraftProperties, Error, Explosion, ExplosionQuery,
+    ExplosionView, InputError, LineChange, Response, Scope, ScopedTransport, UsageRelation,
+    ValidationReport, VersionToken, WhereUsedItem, WhereUsedMode, WhereUsedPage, WhereUsedQuery,
 };
 use erp4us_owner_http::{Method as HttpMethod, Request as HttpRequest, ResponseWithMetadata};
 use serde::{Serialize, de::DeserializeOwned};
@@ -370,13 +369,7 @@ fn directory_query<'a, E>(
                 after != Some(next)
                     && valid_directory_cursor(next)
                     && page.items.last().is_some_and(|last| {
-                        let key = match query.sort {
-                            Some(DirectorySort::Name) => &last.summary.name,
-                            _ => &last.summary.sku,
-                        };
-                        next.key == *key
-                            && next.sku == last.summary.sku
-                            && next.revision == last.summary.revision
+                        next.sku == last.summary.sku && next.revision == last.summary.revision
                     })
             })
     })
@@ -502,7 +495,6 @@ fn valid_usage_item(mode: WhereUsedMode, item: &WhereUsedItem) -> bool {
             },
         ) => {
             *relation == UsageRelation::Direct
-                && item.cursor() == parent.identifier
                 && label_matches(&parent.sku, &parent.revision, &parent.identifier)
         }
         (
@@ -526,10 +518,6 @@ fn valid_usage_item(mode: WhereUsedMode, item: &WhereUsedItem) -> bool {
                     let assembly = &step.assembly;
                     label_matches(&assembly.sku, &assembly.revision, &assembly.identifier)
                 })
-                && item
-                    .cursor()
-                    .split('>')
-                    .eq(steps.iter().map(|step| step.assembly.identifier.as_str()))
                 && steps.iter().try_fold(1u64, |total, step| {
                     total.checked_mul(u64::from(step.pieces.get()))
                 }) == Some(quantity_per_top_level_piece.get())
@@ -543,7 +531,6 @@ fn valid_usage_item(mode: WhereUsedMode, item: &WhereUsedItem) -> bool {
             },
         ) => {
             *path_count > 0
-                && item.cursor() == top_level.identifier
                 && label_matches(&top_level.sku, &top_level.revision, &top_level.identifier)
         }
         _ => false,

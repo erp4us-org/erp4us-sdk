@@ -540,6 +540,22 @@ fn async_bom_reads_use_the_same_pinned_exchanges() {
         })))
     ));
 
+    let dated = complete(
+        async_exchange("explode_effectivity").explode(&ExplosionQuery {
+            sku: "KIT".into(),
+            revision: Some("B".into()),
+            quantity: None,
+            view: Some(ExplosionView::Tree),
+            as_of: Some("2026-12-12".into()),
+        }),
+    )
+    .unwrap();
+    assert!(dated.materials.is_none() && dated.assemblies.is_none());
+    let tree = dated.tree.unwrap();
+    assert_eq!(tree[0].revision.as_deref(), Some("Rev.01"));
+    assert_eq!(tree[0].effective, Some(false));
+    assert_eq!(tree[0].children[0].quantity.get(), 8);
+
     let mut usage = WhereUsedQuery {
         mode: Some(WhereUsedMode::Paths),
         limit: Some(1),
