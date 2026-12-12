@@ -1,10 +1,12 @@
 //! A scoped client and transport-independent types for Master Data Article HTTP v1.
 //!
-//! Master Data owns the [wire contract]. Send requests with the same verified
-//! tenant and organization selection across pages. Decode page types only for
-//! HTTP 200; an unavailable owner is not an empty catalog. Pages are live reads.
+//! Master Data owns the [catalog contract] and its additive [PIM contract].
+//! Send requests with the same verified tenant and organization selection
+//! across pages. Decode page types only for HTTP 200; an unavailable owner
+//! is not an empty catalog. Pages are live reads.
 //!
-//! [wire contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
+//! [catalog contract]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
+//! [PIM contract]: https://github.com/erp4us-org/erp4us/blob/429dc7a0f373a97023bf438a94647bad9e1c77c7/contracts/openapi/master-data-v1.yaml
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;

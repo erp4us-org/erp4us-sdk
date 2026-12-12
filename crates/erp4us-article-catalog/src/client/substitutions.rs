@@ -116,6 +116,7 @@ where
             || updated.replacement_article_id != replacement
             || updated.revision != next
             || updated.status != change.status
+            || updated.preferred != change.preferred
         {
             return Err(WriteError::Uncertain(ClientError::InvalidResponse));
         }

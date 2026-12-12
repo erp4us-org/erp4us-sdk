@@ -1,4 +1,4 @@
-# Master Data Article catalog for Rust
+# Master Data Article catalog and management for Rust
 
 Opt into `erp4us-article-catalog` as a Cargo Git dependency at a reviewed
 immutable SDK revision. This crate uses the workspace's Serde, JSON and UUID
@@ -98,6 +98,101 @@ When using classified search against the earlier #521 owner, accumulate
 when the last page is empty. Restart from the first page after upgrading if you
 previously started a traversal on a truncated owner.
 
+## Opt into v0.9 article management and PIM
+
+These methods use the same `Client` and scope, against
+[Master Data #539, OpenAPI v0.9.0][pim-openapi] (`/v1` routes). The owner
+checks the operation grant and both scope selectors on every exchange.
+Existing `Article`, `ArticleDetail`, catalog, search and classification
+types, constructors and method signatures are unchanged; callers can keep
+using an exhaustive match on `Method`. The existing `register` still omits
+the lifecycle field. Use `register_with_lifecycle` for an explicit `Draft`
+or `Active`. Do not interpret a missing endpoint on an older deployment
+as empty management data.
+
+| Workflow | Client methods and revision source |
+|---|---|
+| Combined catalog | `catalog` with `CatalogRequest` and `CatalogOptions`. Text, sort, lifecycle, preferred, standard kind/reference, image and replacement flags, and an exact class revision with typed criteria are additive. Render `CatalogItem`'s management and optional primary-image projection. Use the returned `Page::next` with the same scope and deployment. Sorting, exact-match priority and keys are owner-defined; pages are live. |
+| Management and history | `management` returns the Article revision used by `change_lifecycle` and `set_policy`. `management_history` pages newest first using the owner's `next_before_revision`. Use the owner-supplied `new_document_use`, reason and history; the SDK does not decide eligibility or transitions. |
+| Substitutions | `substitutions` returns directional relations, the owner recommendation and the `replaces_truncated` flag. `create_substitution` sends revision `0`; `revise_substitution` uses the independently versioned relation from the acknowledgement or `Scoped<ArticleSubstitutions>::substitution`. To find a withdrawn relation, read with `include_withdrawn: true`. Validity dates use `YYYY-MM-DD`; the owner validates dates, direction and eligibility. |
+| Images | `images` returns metadata, the storage declaration and the independent image-list revision (initially `0`). `describe_image`, `reorder_images` and `make_image_primary` work with the JSON adapter. `upload_image` and `remove_image` take the same scoped revision source with an image-aware adapter. `image_bytes` fetches an original or thumbnail by Article and image UUID. |
+
+Use the scoped snapshot you edited from for each mutation. A mutation can
+accept the preceding acknowledgement or a fresh read. Pass a new image
+order containing all current IDs; Master Data checks that the set matches
+and uses the first as primary. `409` means an explicit rejection; after
+that or an uncertain result read the relevant management, relation or
+image snapshot again before deciding on a new write. The SDK cannot infer
+that a write rolled back from a timeout, `503`, or an invalid
+acknowledgement. It does not retry.
+
+### Image-aware adapter
+
+Legacy adapters keep the same `Request`, `Response`, and `Scope` interface.
+To enable byte operations and DELETE, handle `request.image_http()` inside
+the existing adapter, then construct the client with `.with_image_http()`.
+The extension is available by reference; it is deliberately omitted from
+`Request`'s JSON serialization and must be carried explicitly by an IPC
+adapter. For every request select the configured Master Data origin, send
+the caller's authorized identity and the two scope headers exactly once,
+URL-encode any query once, and use bounded timeouts without redirects,
+caching, or automatic write retries.
+
+- `ImageHttp::Upload`: use `request.http()`'s POST path and query;
+  send the supplied raw `bytes` with `content_type.as_str()`. The SDK
+  refuses empty bytes and bodies above the metadata snapshot's advertised
+  limit; the owner still checks type, size, content, and current revision.
+- `ImageHttp::Download`: on status `200`, require a media type from
+  `variant.accepted_content_types()` and enforce `max_bytes` **while reading**
+  the response. Return the raw body in `Response` (the SDK checks the size
+  again). For other statuses return the status without trying to decode
+  image data. Choose a caller-appropriate cap even when using owner metadata.
+- `ImageHttp::Delete`: use DELETE with `request.http()`'s path and query
+  and no body. The shared `Method` still uses GET to represent the query
+  carrier for this operation. Without an explicit opt-in the SDK returns
+  `ImageHttpUnsupported` before invoking the adapter.
+
+Use the UUID-based byte operations rather than following response URLs or
+redirects. With no storage, metadata and management remain available, but
+image uploads and existing image content may receive `503`. An older
+image can have no `thumbnail`, and its thumbnail request can return `404`.
+If acceptable to the caller, fetch the original separately with an explicit
+byte bound. `404` also represents an absent or foreign resource; the SDK
+does not auto-fallback. A content `502` maps to `InvalidImageContent`.
+
+### Pinned PIM rehearsal
+
+The `article-pim-owner` CI job builds the unchanged owner lock at #539 and
+runs both the new [PIM workflow](examples/pim_workflow.rs) and the existing
+catalog workflow with scoped synthetic identity and disposable MongoDB.
+The [driver](../../tests/integration/article_pim_workflow.py) reuses the
+owner's private Garage fixture and validates successful JSON exchanges
+against its pinned OpenAPI. It covers byte round trips and media types,
+independent revisions, management history, withdrawn substitutions, stale
+writes, role and scope denial, and restart without storage with legacy image metadata.
+With the same pinned clean owner checkout and a disposable Docker runner:
+
+```sh
+# Install tests/contracts/requirements.txt in a disposable Python environment.
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+cargo build --locked -p erp4us-article-catalog --example pim_workflow --example catalog_workflow
+(
+  cd "$OWNER_CHECKOUT"
+  CARGO_TARGET_DIR="$TMPDIR/pim-owner-target" CARGO_PROFILE_DEV_DEBUG=0 \
+    CARGO_INCREMENTAL=0 cargo build --locked -p master-data
+)
+python3 -B tests/integration/article_pim_workflow.py \
+  --owner-root "$OWNER_CHECKOUT" \
+  --master-data "$TMPDIR/pim-owner-target/debug/master-data" \
+  --example "$CARGO_TARGET_DIR/debug/examples/pim_workflow" \
+  --catalog-example "$CARGO_TARGET_DIR/debug/examples/catalog_workflow"
+```
+
+Keep the assigned `COMPOSE_PROJECT_NAME` set. The MongoDB harness tears
+down its project and volumes; the owner fixture removes the Garage
+container. This exercises the loopback adapter with synthetic identity,
+not provider-specific S3 behavior, OIDC, or a deployed consumer.
+
 ## Run the consumer integration
 
 The [catalog workflow example](examples/catalog_workflow.rs) opens the catalog,
@@ -171,6 +266,7 @@ Rust test has no network or credentials. The existing pinned consumer
 rehearsal and historical #66 fixture retain their original scope.
 
 [openapi]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/contracts/openapi/master-data-v1.yaml
+[pim-openapi]: https://github.com/erp4us-org/erp4us/blob/429dc7a0f373a97023bf438a94647bad9e1c77c7/contracts/openapi/master-data-v1.yaml
 [paging]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/docs/development/article-classification.md#page-through-article-text-and-facets
 [guide]: https://github.com/erp4us-org/erp4us/blob/19d2ab059294a1abd67e6c1fa65ac80789ad0237/services/master-data/article-catalog.md
 [owner-development]: https://github.com/erp4us-org/erp4us/blob/a1530dae840a4179a56f95d75068d1a50d22074a/README.md#run-the-first-slice
