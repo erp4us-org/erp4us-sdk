@@ -2,26 +2,12 @@ use crate::{
     BROWSE_PATH, Browse, BrowsePage, EditPartner, Partner, REGISTER_PATH, RegisterPartner,
     partner_path,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
+use serde::{Serialize, de::DeserializeOwned};
 use std::fmt;
 use uuid::Uuid;
 
-/// Scope selectors, not authorization. The owner checks the caller's grants.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Scope {
-    pub tenant_id: Uuid,
-    pub organization_id: Uuid,
-}
-
-impl Scope {
-    pub fn headers(self) -> [(&'static str, String); 2] {
-        [
-            ("X-Erp4us-Tenant", self.tenant_id.to_string()),
-            ("X-Erp4us-Organization", self.organization_id.to_string()),
-        ]
-    }
-}
+pub use erp4us_owner_http::{Response, Scope};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -30,22 +16,7 @@ pub enum Method {
     Post,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Request {
-    pub method: Method,
-    pub path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub query: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub body: Option<Value>,
-}
-
-#[derive(Debug)]
-pub struct Response {
-    pub status: u16,
-    pub location: Option<String>,
-    pub body: Vec<u8>,
-}
+pub type Request = http::Request<Method>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -134,6 +105,24 @@ pub struct Registration {
     pub location: String,
 }
 
+impl Client<()> {
+    /// Borrow an existing scoped adapter. The client uses its selected scope.
+    pub fn with_transport<T, E>(
+        transport: &mut ScopedTransport<T>,
+    ) -> Client<impl FnMut(Scope, Request) -> Result<Response, E>>
+    where
+        T: FnMut(Scope, http::Request) -> Result<Response, E>,
+    {
+        Client::new(transport.scope(), move |_, request: Request| {
+            let method = match request.method {
+                Method::Get => http::Method::Get,
+                Method::Post => http::Method::Post,
+            };
+            transport.send(request.with_method(method))
+        })
+    }
+}
+
 impl<T, E> Client<T>
 where
     T: FnMut(Scope, Request) -> Result<Response, E>,
@@ -149,15 +138,7 @@ where
         {
             return Err(ClientError::ScopeMismatch);
         }
-        let response = self.exchange(
-            Request {
-                method: Method::Get,
-                path: BROWSE_PATH.into(),
-                query: Some(serde_json::to_value(browse).map_err(|_| ClientError::Encode)?),
-                body: None,
-            },
-            200,
-        )?;
+        let response = self.get(BROWSE_PATH.into(), Some(browse))?;
         let page: BrowsePage = self.decode(response)?;
         for partner in &page.items {
             self.check_partner(partner)?;
@@ -172,15 +153,7 @@ where
     }
 
     pub fn detail(&mut self, id: Uuid) -> Result<Partner, ClientError<E>> {
-        let response = self.exchange(
-            Request {
-                method: Method::Get,
-                path: partner_path(id),
-                query: None,
-                body: None,
-            },
-            200,
-        )?;
+        let response = self.get(partner_path(id), None::<&()>)?;
         let partner: Partner = self.decode(response)?;
         self.check_partner(&partner)?;
         if partner.id != id {
@@ -214,33 +187,40 @@ where
         Ok(())
     }
 
+    fn get(
+        &mut self,
+        path: String,
+        query: Option<&impl Serialize>,
+    ) -> Result<Response, ClientError<E>> {
+        let request = http::Request::encode(http::Method::Get, path, query)
+            .map_err(|_| ClientError::Encode)?;
+        self.exchange(request.with_method(Method::Get), 200)
+    }
+
     fn post(
         &mut self,
         path: String,
         body: &impl Serialize,
         status: u16,
     ) -> Result<Response, ClientError<E>> {
-        self.exchange(
-            Request {
-                method: Method::Post,
-                path,
-                query: None,
-                body: Some(serde_json::to_value(body).map_err(|_| ClientError::Encode)?),
-            },
-            status,
-        )
+        let request = http::Request::encode(http::Method::Post, path, Some(body))
+            .map_err(|_| ClientError::Encode)?;
+        self.exchange(request.with_method(Method::Post), status)
     }
 
     fn exchange(&mut self, request: Request, status: u16) -> Result<Response, ClientError<E>> {
-        let response = (self.send)(self.scope, request).map_err(ClientError::Transport)?;
-        if response.status != status {
-            return Err(ClientError::Owner(OwnerError::from_status(response.status)));
-        }
-        Ok(response)
+        http::exchange(|| (self.send)(self.scope, request), &[status]).map_err(
+            |error| match error {
+                ExchangeError::Transport(error) => ClientError::Transport(error),
+                ExchangeError::Status(status) => {
+                    ClientError::Owner(OwnerError::from_status(status))
+                }
+            },
+        )
     }
 
     fn decode<R: DeserializeOwned>(&self, response: Response) -> Result<R, ClientError<E>> {
-        serde_json::from_slice(&response.body).map_err(|_| ClientError::InvalidResponse)
+        response.decode().map_err(|_| ClientError::InvalidResponse)
     }
 
     fn check_partner(&self, partner: &Partner) -> Result<(), ClientError<E>> {

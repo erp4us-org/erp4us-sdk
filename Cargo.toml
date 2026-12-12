@@ -3,6 +3,7 @@ members = [
     "crates/erp4us-article-catalog",
     "crates/erp4us-identity",
     "crates/erp4us-messaging",
+    "crates/erp4us-owner-http",
     "crates/erp4us-partner-catalog",
     "crates/erp4us-warehouse",
 ]
@@ -17,6 +18,7 @@ rust-version = "1.100"
 [workspace.dependencies]
 erp4us-identity = { path = "crates/erp4us-identity", version = "0.1.0" }
 erp4us-messaging = { path = "crates/erp4us-messaging", version = "0.1.0" }
+erp4us-owner-http = { path = "crates/erp4us-owner-http", version = "0.1.0" }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
 uuid = { version = "=1.29.3", features = ["serde"] }

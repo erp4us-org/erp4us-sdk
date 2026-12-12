@@ -9,8 +9,8 @@ use crate::{
     layout::check_layout_input,
     valid_code, valid_name,
 };
+use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
 use std::fmt;
 use uuid::Uuid;
 
@@ -27,30 +27,16 @@ pub struct Scope {
 
 impl Scope {
     pub fn headers(self) -> [(&'static str, String); 2] {
-        [
-            ("X-Erp4us-Tenant", self.tenant_id.to_string()),
-            ("X-Erp4us-Organization", self.organization_id.to_string()),
-        ]
+        http::Scope {
+            tenant_id: self.tenant_id,
+            organization_id: self.organization_id,
+        }
+        .headers()
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Method {
-    Get,
-    Post,
-    Put,
-}
-
-#[derive(Serialize)]
-pub struct Request {
-    pub method: Method,
-    pub path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub query: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub body: Option<Value>,
-}
+pub use erp4us_owner_http::Method;
+pub type Request = http::Request;
 
 pub struct Response {
     pub status: u16,
@@ -139,6 +125,30 @@ impl<E> std::error::Error for ClientError<E> {}
 pub struct Client<T> {
     scope: Scope,
     send: T,
+}
+
+impl Client<()> {
+    /// Borrow an existing scoped adapter, with Inventory's scope validation.
+    pub fn with_transport<T, E>(
+        transport: &mut ScopedTransport<T>,
+    ) -> Result<Client<impl FnMut(Scope, Request) -> Result<Response, E>>, ValidationError>
+    where
+        T: FnMut(http::Scope, Request) -> Result<http::Response, E>,
+    {
+        let scope = transport.scope();
+        Client::new(
+            Scope {
+                tenant_id: scope.tenant_id,
+                organization_id: scope.organization_id,
+            },
+            move |_, request| {
+                transport.send(request).map(|response| Response {
+                    status: response.status,
+                    body: response.body,
+                })
+            },
+        )
+    }
 }
 
 impl<T, E> Client<T>
@@ -571,30 +581,24 @@ where
         payload: Option<&impl Serialize>,
         expected: &[u16],
     ) -> Result<(u16, R), ClientError<E>> {
-        let payload = payload
-            .map(serde_json::to_value)
-            .transpose()
-            .map_err(|_| ClientError::Encode)?;
-        let (query, body) = if method == Method::Get {
-            (payload, None)
-        } else {
-            (None, payload)
-        };
-        let response = (self.send)(
-            self.scope,
-            Request {
-                method,
-                path,
-                query,
-                body,
+        let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
+        let response = http::exchange(
+            || {
+                (self.send)(self.scope, request).map(|response| http::Response {
+                    status: response.status,
+                    location: None,
+                    body: response.body,
+                })
             },
+            expected,
         )
-        .map_err(ClientError::Transport)?;
-        if !expected.contains(&response.status) {
-            return Err(ClientError::Owner(response.status.into()));
-        }
-        let value =
-            serde_json::from_slice(&response.body).map_err(|_| ClientError::InvalidResponse)?;
+        .map_err(|error| match error {
+            ExchangeError::Transport(error) => ClientError::Transport(error),
+            ExchangeError::Status(status) => ClientError::Owner(status.into()),
+        })?;
+        let value = response
+            .decode()
+            .map_err(|_| ClientError::InvalidResponse)?;
         Ok((response.status, value))
     }
 
