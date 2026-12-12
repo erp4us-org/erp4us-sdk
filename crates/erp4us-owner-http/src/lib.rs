@@ -147,9 +147,19 @@ pub fn exchange<E>(
     send: impl FnOnce() -> Result<Response, E>,
     expected: &[u16],
 ) -> Result<Response, ExchangeError<E>> {
+    exchange_with(send, |response| response.status, expected)
+}
+
+/// Like [`exchange`], preserving owner-specific response metadata.
+pub fn exchange_with<R, E>(
+    send: impl FnOnce() -> Result<R, E>,
+    status: impl FnOnce(&R) -> u16,
+    expected: &[u16],
+) -> Result<R, ExchangeError<E>> {
     let response = send().map_err(ExchangeError::Transport)?;
-    if !expected.contains(&response.status) {
-        return Err(ExchangeError::Status(response.status));
+    let status = status(&response);
+    if !expected.contains(&status) {
+        return Err(ExchangeError::Status(status));
     }
     Ok(response)
 }
@@ -175,13 +185,13 @@ where
     }
 }
 
-impl<T, R, E> ScopedTransport<T, R>
-where
-    T: FnMut(Scope, R) -> Result<Response, E>,
-{
+impl<T, R> ScopedTransport<T, R> {
     /// Use an owner-specific request type when the operation needs metadata
     /// beyond the plain HTTP request.
-    pub fn with_requests(scope: Scope, send: T) -> Self {
+    pub fn with_requests<O, E>(scope: Scope, send: T) -> Self
+    where
+        T: FnMut(Scope, R) -> Result<O, E>,
+    {
         Self {
             scope,
             send,
@@ -193,7 +203,10 @@ where
         self.scope
     }
 
-    pub fn send(&mut self, request: R) -> Result<Response, E> {
+    pub fn send<O, E>(&mut self, request: R) -> Result<O, E>
+    where
+        T: FnMut(Scope, R) -> Result<O, E>,
+    {
         (self.send)(self.scope, request)
     }
 }

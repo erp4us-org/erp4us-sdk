@@ -1,0 +1,76 @@
+//! Scoped, transport-independent consumer for the Sales order HTTP v1 API.
+
+mod client;
+mod directory;
+mod order;
+mod values;
+
+pub use client::{Client, Error, SalesResponse};
+pub use directory::{DirectoryEntry, DirectoryFilter, DirectoryPage, DirectoryQuery};
+pub use erp4us_owner_http::{Method, Request, Response, Scope, ScopedTransport};
+pub use erp4us_partner_catalog::Profile;
+pub use order::{
+    ConfirmOrder, Confirmation, CreateDraft, Currency, CustomerSnapshot, LineSnapshot, Order,
+    OrderState, ShipmentTerms, Unit,
+};
+pub use values::{Money, OrderNumber, Pieces};
+
+use serde::{Deserialize, Deserializer, de::Error as _};
+use std::fmt;
+use uuid::Uuid;
+
+pub const ORDERS_PATH: &str = "/v1/sales/orders";
+pub const DIRECTORY_PATH: &str = "/v1/sales/order-directory";
+pub const ORDER_NUMBER_HEADER: &str = "Sales-Order-Number";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ValidationError {
+    Scope,
+    Id,
+    Sku,
+    CustomerCode,
+    ProductRevision,
+    Limit,
+    OrderNumber,
+    Pieces,
+    Money,
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Scope => "invalid or mismatched Sales scope",
+            Self::Id => "invalid Sales identifier",
+            Self::Sku => "invalid Sales SKU",
+            Self::CustomerCode => "invalid Sales customer code",
+            Self::ProductRevision => "invalid Sales product revision",
+            Self::Limit => "Sales directory limit must be between 1 and 50",
+            Self::OrderNumber => "invalid Sales order number",
+            Self::Pieces => "invalid Sales pieces",
+            Self::Money => "invalid Sales money",
+        })
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+fn check_id(id: Uuid) -> Result<(), ValidationError> {
+    if id.is_nil() {
+        return Err(ValidationError::Id);
+    }
+    Ok(())
+}
+
+fn decode_id<'de, D: Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
+    let id = Uuid::deserialize(d)?;
+    check_id(id).map_err(D::Error::custom)?;
+    Ok(id)
+}
+
+fn code(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+}
