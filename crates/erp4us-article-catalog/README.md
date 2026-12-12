@@ -2,14 +2,51 @@
 
 Opt into `erp4us-article-catalog` as a Cargo Git dependency at a reviewed
 immutable SDK revision. This crate uses the workspace's Serde, JSON and UUID
-types. It does not depend on the SDK server identity crate (whose scope
-represents verified grants), NATS, or an HTTP runtime.
+types and the shared `erp4us-owner-http` scoped adapter. It does not depend on
+the SDK server identity crate (whose scope represents verified grants), NATS,
+or an HTTP runtime.
 
 Master Data owns the [HTTP v1 OpenAPI at #523][openapi], the
 [paging semantics][paging] and the [catalog guide for browse and edits][guide].
 Use only operations available on the selected deployment. In particular,
 `POST /v1/articles:search-page` requires the #523 owner or a compatible
 deployment. The old `POST /v1/articles:search` remains a bounded operation.
+
+## Use the scoped client
+
+Construct `Client::new(scope, send)` with a `Scope` and a transport callback
+`FnMut(Scope, Request) -> Result<Response, E>`. The callback chooses a trusted
+Master Data origin, supplies the caller's verified identity and applies the two
+`scope.headers()` selectors. Send `request.http()` with the query URL-encoded
+once and the body as JSON. Apply `request.opt_in_header()` only to that
+operation. The client supplies only the owner-defined classification header
+for boolean criteria or multi-select containment when required. The callback
+returns the status, optional `Location` and body bytes. Use bounded deadlines
+and response sizes; disable redirects, caching and automatic write retries.
+
+Use `browse`, `search` (bounded), `search_page`, `classified_browse` and
+`classified_search` to read lists. With paged operations display `Page::page`
+and pass `Page::next` to the same method for the next page. Only the typed
+client binds its returned continuation to its tenant and organization; a
+different scope or a continuation built manually with `request.next(&page)`
+requires a fresh first page when using the client.
+
+Use `detail(id)` before `RenameArticle::new(&detail, new_name)`. A successful
+`register` validates `201`, its Article body and the relative `Location`; it
+does not follow that header. `rename` sends the expected revision from the
+same scope and validates the `200` acknowledgement. `readback` makes a
+separate fresh detail read for either acknowledgement. A newer revision
+may indicate a concurrent edit. If readback fails, retain the acknowledgement
+and retry only the read if needed.
+
+Errors retain `OwnerError` for owner status failures. For writes,
+`WriteError::NotSent` is local and `WriteError::Rejected` is an explicit
+owner rejection. After `409` or `WriteError::Uncertain` (including a lost or
+invalid acknowledgement), reconcile current state before any further write.
+Use `detail(id)` for rename and `find_by_sku(sku)` for registration. A scoped
+read shows current state and does not prove which request produced it.
+
+## Use the existing types directly
 
 | Request | Send with the caller's HTTP client | Successful response |
 |---|---|---|
@@ -76,12 +113,12 @@ cargo run --locked -p erp4us-article-catalog --example catalog_workflow -- \
 # Optional final arguments: SKU NEW_ARTICLE_NAME RENAMED_NAME
 ```
 
-The example emits one JSON request per line on stdout: `method`, `path`, and
-`query` for browse or `body` and `opt_in_header` for POST. A caller supplies the
-HTTP transport, scope and identity, URL-encodes GET parameters, and sends POST
-bodies as JSON. It feeds back `{"status":200,"body":{...}}` lines on stdin.
-Results and errors go to stderr. The [loopback test driver][workflow-test] is a
-working transport example for synthetic data, including explicit write grants.
+The [loopback test driver][workflow-test] supplies the scope as the first
+JSON line on stdin (`tenant_id`, `organization_id`). The example emits a
+`headers` list and one `request` object per line on stdout. The driver
+translates the requests into HTTP and feeds back
+`{"status":200,"location":null,"body":{...}}` lines on stdin. Registration
+requires the owner's `Location` in the reply. Results and errors go to stderr.
 
 To run it locally, build Master Data at
 `a1530dae840a4179a56f95d75068d1a50d22074a`, initialize its synthetic fixture
@@ -95,11 +132,12 @@ python3 -B tests/integration/article_catalog_workflow.py "$OWNER_CHECKOUT" \
   --port "$OWNER_PORT" --fixture-identity-dir "$SYNTHETIC_IDENTITY_DIR"
 ```
 
-The driver checks the actual SDK requests and responses against the immutable
-OpenAPI schemas. It verifies both searches with more than 128 matches, order
-including exact SKU priority, terminal and empty pages, scope denial, and
-validation errors, plus detail/registration/rename/readback including stale
-revision rejection.
+The existing SDK CI Owner job runs the same driver with `--master-data` and the
+locked #523 binary, the disposable MongoDB Compose fixture, and generated
+synthetic identity. The driver checks the actual SDK requests and responses
+against the pinned OpenAPI. It covers both searches beyond 128 matches, exact
+SKU priority, empty and terminal pages, write/readback grant and scope denials,
+stale revision rejection after a competing edit, and a lost committed reply.
 
 ### Historical #521 replay
 

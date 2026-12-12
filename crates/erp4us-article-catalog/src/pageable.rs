@@ -47,7 +47,7 @@ impl SearchPageRequest {
         };
         after.validate(self.after.as_ref(), page.items.last())?;
         Ok(Some(Self {
-            continuation: self.continuation.next(),
+            continuation: ContinuationScope::Unbound,
             after: Some(after.clone()),
             ..self.clone()
         }))

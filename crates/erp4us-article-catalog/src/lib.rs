@@ -227,7 +227,7 @@ impl Browse {
             return Err(ValidationError::Position);
         }
         Ok(Some(Self {
-            continuation: self.continuation.next(),
+            continuation: ContinuationScope::Unbound,
             after: Some(after.clone()),
             after_name: after_name.cloned(),
             ..self.clone()
@@ -237,21 +237,11 @@ impl Browse {
 
 // Legacy builders can still produce wire-ready positions without a client.
 // Such a position has no scope provenance and cannot enter the scoped client.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 enum ContinuationScope {
-    #[default]
     FirstPage,
     Unbound,
     Bound(Scope),
-}
-
-impl ContinuationScope {
-    fn next(self) -> Self {
-        match self {
-            Self::FirstPage => Self::Unbound,
-            continuation => continuation,
-        }
-    }
 }
 
 /// POST body for plain search. There is no continuation for this operation.

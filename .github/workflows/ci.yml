@@ -177,6 +177,30 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-warehouse-owner diff --exit-code -- Cargo.lock
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Exercise the scoped Article client against pinned Master Data #523
+        env:
+          COMPOSE_PROJECT_NAME: sdk-article-${{ github.run_id }}-${{ github.run_attempt }}
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          owner="$TMPDIR/backend-article-owner"
+          revision=a1530dae840a4179a56f95d75068d1a50d22074a
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$revision"
+          git -C "$owner" switch --detach FETCH_HEAD
+          trap 'git -C "$owner" diff --exit-code -- Cargo.lock && git diff --exit-code -- Cargo.lock' EXIT
+          python -m pip install -r tests/contracts/requirements.txt
+          cargo build --locked -p erp4us-article-catalog --example catalog_workflow
+          CARGO_TARGET_DIR="$TMPDIR/article-owner-target" \
+            cargo build --manifest-path "$owner/Cargo.toml" --locked -p master-data
+          python -B tests/integration/article_catalog_workflow.py "$owner" \
+            --master-data "$TMPDIR/article-owner-target/debug/master-data" \
+            --example target/debug/examples/catalog_workflow
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -303,7 +303,7 @@ impl ClassifiedBrowse {
             return Err(ValidationError::Position);
         }
         let mut next = self.clone();
-        next.continuation = self.continuation.next();
+        next.continuation = ContinuationScope::Unbound;
         next.query.after = Some(after);
         Ok(Some(next))
     }
@@ -404,7 +404,7 @@ impl ClassifiedSearch {
             page.items.last().map(|row| &row.article),
         )?;
         Ok(Some(Self {
-            continuation: self.continuation.next(),
+            continuation: ContinuationScope::Unbound,
             after: Some(after.clone()),
             ..self.clone()
         }))
