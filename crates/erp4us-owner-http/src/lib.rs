@@ -105,7 +105,33 @@ impl Response {
     pub fn decode<T: DeserializeOwned>(&self) -> Result<T, PayloadError> {
         serde_json::from_slice(&self.body).map_err(|_| PayloadError)
     }
+
+    /// Check the collected body before parsing. The adapter must also cap
+    /// bytes during collection (including after any decompression).
+    pub fn decode_bounded<T: DeserializeOwned>(&self, max_bytes: usize) -> Result<T, DecodeError> {
+        if self.body.len() > max_bytes {
+            return Err(DecodeError::TooLarge);
+        }
+        self.decode().map_err(|_| DecodeError::InvalidPayload)
+    }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DecodeError {
+    TooLarge,
+    InvalidPayload,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::TooLarge => "owner HTTP response exceeds the byte limit",
+            Self::InvalidPayload => "invalid owner HTTP payload",
+        })
+    }
+}
+
+impl std::error::Error for DecodeError {}
 
 /// A JSON codec failure with no payload or underlying diagnostic attached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

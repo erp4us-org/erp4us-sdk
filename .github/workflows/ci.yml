@@ -146,6 +146,10 @@ jobs:
           # Backend #546 is an offline contract pin; retain the separate legacy pin.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 5960c766a05e2732095e2a0a5d996a8a58a6ffbf
           python -B tests/contracts/test_manufacturing_bom_structure.py --owner-root backend-preview-owner -v
+      - name: Verify Procurement v1 reads and Master Data facets against current owner OpenAPI
+        run: |
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin caeac7e205d9995e9ab44654e4de652f9b8eba4c
+          python -B tests/contracts/test_current_owner_queries.py --owner-root backend-preview-owner -v
       - name: Verify versioned synthetic job forecast interchange
         shell: bash
         run: |

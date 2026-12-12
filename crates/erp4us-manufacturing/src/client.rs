@@ -1,8 +1,8 @@
 use crate::{
     BomDetail, BomStatus, CreateDraft, DetailInclude, DirectoryCursor, DirectoryPage,
-    DirectoryQuery, DraftProperties, Error, Explosion, ExplosionQuery, InputError, LineChange,
-    Response, Scope, ScopedTransport, ValidationReport, VersionToken, WhereUsedItem, WhereUsedMode,
-    WhereUsedPage, WhereUsedQuery,
+    DirectoryQuery, DraftProperties, Error, Explosion, ExplosionQuery, ExplosionView, InputError,
+    LineChange, Response, Scope, ScopedTransport, ValidationReport, VersionToken, WhereUsedItem,
+    WhereUsedMode, WhereUsedPage, WhereUsedQuery,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::num::NonZeroU64;
@@ -10,6 +10,9 @@ use std::num::NonZeroU64;
 const BOMS: &str = "/v1/manufacturing/boms";
 const EXPLOSIONS: &str = "/v1/manufacturing/explosions";
 const WHERE_USED: &str = "/v1/manufacturing/where-used";
+
+/// Apply this ceiling while collecting an HTTP response as well as at decode.
+pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -74,7 +77,18 @@ where
             after_sku: after.map(|cursor| cursor.sku.as_str()),
             after_revision: after.map(|cursor| cursor.revision.as_str()),
         };
-        self.json(Method::Get, BOMS.into(), Some(&params), 200)
+        let page: DirectoryPage = self.json(Method::Get, BOMS.into(), Some(&params), 200)?;
+        if page.items.len() > query.limit.unwrap_or(25) as usize
+            || page.next_after.as_ref().is_some_and(|next| {
+                after == Some(next)
+                    || page.items.last().is_none_or(|last| {
+                        next.sku != last.summary.sku || next.revision != last.summary.revision
+                    })
+            })
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(page)
     }
 
     pub fn detail(
@@ -198,12 +212,25 @@ where
             return Err(Error::InvalidInput(InputError::Quantity));
         }
         let result: Explosion = self.json(Method::Get, EXPLOSIONS.into(), Some(query), 200)?;
+        let expected = match query.view.unwrap_or(ExplosionView::Full) {
+            ExplosionView::Full => (true, true, true),
+            ExplosionView::Tree => (true, false, false),
+            ExplosionView::Summary => (false, true, true),
+        };
         if result.root.assembly.sku != query.sku
             || query
                 .revision
                 .as_ref()
                 .is_some_and(|revision| *revision != result.root.assembly.revision)
             || result.quantity.get() != query.quantity.map_or(1, crate::WholeEa::get)
+            || result.as_of != query.as_of
+            || (
+                result.tree.is_some(),
+                result.materials.is_some(),
+                result.assemblies.is_some(),
+            ) != expected
+            || result.depth > 16
+            || result.edges > 1024
         {
             return Err(Error::InvalidResponse);
         }
@@ -226,13 +253,35 @@ where
             self.json(Method::Get, format!("{WHERE_USED}/{sku}"), Some(query), 200)?;
         if page.component != component
             || page.mode != query.mode.unwrap_or_default()
+            || page.as_of != query.as_of
+            || page.complete != page.incomplete_reason.is_none()
+            || page
+                .incomplete_reason
+                .as_ref()
+                .is_some_and(String::is_empty)
+            || page.items.len() > query.limit.unwrap_or(25) as usize
+            || page
+                .items
+                .windows(2)
+                .any(|items| items[0].cursor() >= items[1].cursor())
+            || page.items.first().is_some_and(|item| {
+                query
+                    .after
+                    .as_deref()
+                    .is_some_and(|after| item.cursor() <= after)
+            })
+            || page
+                .next_after
+                .as_deref()
+                .is_some_and(|next| page.items.last().map(WhereUsedItem::cursor) != Some(next))
             || !page.items.iter().all(|item| {
-                matches!(
-                    (page.mode, item),
-                    (WhereUsedMode::Paths, WhereUsedItem::Path { .. })
-                        | (WhereUsedMode::Direct, WhereUsedItem::Direct { .. })
-                        | (WhereUsedMode::TopLevel, WhereUsedItem::TopLevel { .. })
-                )
+                !item.cursor().is_empty()
+                    && matches!(
+                        (page.mode, item),
+                        (WhereUsedMode::Paths, WhereUsedItem::Path { .. })
+                            | (WhereUsedMode::Direct, WhereUsedItem::Direct { .. })
+                            | (WhereUsedMode::TopLevel, WhereUsedItem::TopLevel { .. })
+                    )
             })
         {
             return Err(Error::InvalidResponse);
@@ -310,6 +359,9 @@ where
             .map_err(|_| Error::Encode)?
             .with_method(method);
         let response = self.transport.send(request).map_err(Error::Transport)?;
+        if response.body.len() > MAX_RESPONSE_BYTES {
+            return Err(Error::ResponseTooLarge);
+        }
         if response.status != status {
             return Err(Error::from_response(&response));
         }

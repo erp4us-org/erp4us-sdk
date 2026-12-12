@@ -1,9 +1,9 @@
 use crate::{
     ArticleDetail, BROWSE_PATH, Browse, BrowsePage, CATALOG_PATH, CatalogPage, CatalogRequest,
     ClassifiedBrowse, ClassifiedPage, ClassifiedSearch, ClassifiedSearchPage, ContinuationScope,
-    ImageHttp, InitialLifecycle, OwnerError, REGISTER_PATH, RegisterArticle, RenameArticle,
-    SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage, SearchPageRequest, SearchResults,
-    ValidationError, article_path, valid_sku,
+    FACETS_MAX_BYTES, FacetQuery, FacetSummary, ImageHttp, InitialLifecycle, OwnerError,
+    REGISTER_PATH, RegisterArticle, RenameArticle, SEARCH_PAGE_PATH, SEARCH_PATH, Search,
+    SearchPage, SearchPageRequest, SearchResults, ValidationError, article_path, valid_sku,
 };
 use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
 use serde::{Serialize, de::DeserializeOwned};
@@ -24,6 +24,8 @@ pub struct Request {
     http: http::Request,
     #[serde(skip_serializing_if = "Option::is_none")]
     opt_in_header: Option<(&'static str, &'static str)>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    additional_opt_in_headers: &'static [(&'static str, &'static str)],
     #[serde(skip)]
     image_http: Option<ImageHttp>,
 }
@@ -39,6 +41,14 @@ impl Request {
         self.opt_in_header
     }
 
+    /// All classification opt-ins for this request. Facets may require
+    /// multiple independent headers; adapters should use this iterator.
+    pub fn opt_in_headers(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        self.opt_in_header
+            .into_iter()
+            .chain(self.additional_opt_in_headers.iter().copied())
+    }
+
     /// In-process adapter instructions, intentionally absent from Serde output.
     pub fn image_http(&self) -> Option<&ImageHttp> {
         self.image_http.as_ref()
@@ -51,6 +61,7 @@ pub enum ClientError<E> {
     Transport(E),
     Encode,
     InvalidResponse,
+    ResponseTooLarge,
     InvalidPosition,
     InvalidRequest(ValidationError),
     ScopeMismatch,
@@ -65,6 +76,9 @@ impl<E> fmt::Display for ClientError<E> {
             Self::Transport(_) => formatter.write_str("Article transport failed"),
             Self::Encode => formatter.write_str("could not encode Article request"),
             Self::InvalidResponse => formatter.write_str("invalid Article owner response"),
+            Self::ResponseTooLarge => {
+                formatter.write_str("Article owner response exceeds the byte limit")
+            }
             Self::InvalidPosition => ValidationError::Position.fmt(formatter),
             Self::InvalidRequest(error) => error.fmt(formatter),
             Self::ScopeMismatch => formatter.write_str("Article operation has a different scope"),
@@ -269,6 +283,36 @@ where
         )
     }
 
+    /// Requires both classification and Article read grants. The adapter sends
+    /// all three classification opt-ins and caps collection at [`FACETS_MAX_BYTES`].
+    pub fn facets(&mut self, query: &FacetQuery) -> Result<FacetSummary, ClientError<E>> {
+        let scope = self.scope();
+        if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
+            return Err(ClientError::ScopeMismatch);
+        }
+        let http = http::Request::encode(Method::Get, query.path(), Some(query))
+            .map_err(|_| ClientError::Encode)?;
+        let summary = self
+            .exchange(
+                Request {
+                    http,
+                    opt_in_header: Some(crate::classified::BOOLEAN),
+                    additional_opt_in_headers: crate::facets::ADDITIONAL_FACET_HEADERS,
+                    image_http: None,
+                },
+                200,
+            )?
+            .decode_bounded(FACETS_MAX_BYTES)
+            .map_err(|error| match error {
+                http::DecodeError::TooLarge => ClientError::ResponseTooLarge,
+                http::DecodeError::InvalidPayload => ClientError::InvalidResponse,
+            })?;
+        if !query.matches(&summary) {
+            return Err(ClientError::InvalidResponse);
+        }
+        Ok(summary)
+    }
+
     pub fn detail(&mut self, id: Uuid) -> Result<ArticleDetail, ClientError<E>> {
         let detail: ArticleDetail = self.read(Method::Get, article_path(id), None::<&()>, None)?;
         self.check_detail(&detail)?;
@@ -432,6 +476,7 @@ where
             Request {
                 http,
                 opt_in_header,
+                additional_opt_in_headers: &[],
                 image_http: None,
             },
             200,
@@ -453,6 +498,7 @@ where
             Request {
                 http,
                 opt_in_header: None,
+                additional_opt_in_headers: &[],
                 image_http: None,
             },
             status,

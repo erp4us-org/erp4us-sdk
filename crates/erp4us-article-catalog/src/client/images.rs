@@ -53,6 +53,7 @@ where
                 Request {
                     http,
                     opt_in_header: None,
+                    additional_opt_in_headers: &[],
                     image_http: Some(ImageHttp::Download { variant, max_bytes }),
                 },
                 200,
@@ -217,6 +218,7 @@ where
         Ok(Request {
             http,
             opt_in_header: None,
+            additional_opt_in_headers: &[],
             image_http: Some(image_http),
         })
     }
@@ -236,6 +238,7 @@ where
             Request {
                 http,
                 opt_in_header: None,
+                additional_opt_in_headers: &[],
                 image_http: None,
             },
             200,

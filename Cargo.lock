@@ -642,6 +642,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-procurement"
+version = "0.1.0"
+dependencies = [
+ "erp4us-owner-http",
+ "serde",
+ "serde_json",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "erp4us-sales"
 version = "0.1.0"
 dependencies = [

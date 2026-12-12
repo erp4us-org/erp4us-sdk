@@ -328,6 +328,50 @@ fn where_used_cursor_and_completeness_are_independent() {
 }
 
 #[test]
+fn where_used_rejects_malformed_completeness_and_oversized_responses() {
+    let fixture = fixture();
+    let correct = &fixture["exchanges"]["paths"]["response"];
+    let query = WhereUsedQuery {
+        limit: Some(1),
+        ..WhereUsedQuery::default()
+    };
+    for (field, invalid) in [
+        ("complete", json!(false)),
+        ("next_after", json!("not-the-final-position")),
+        ("as_of", json!("2026-01-01")),
+    ] {
+        let mut malformed = correct.clone();
+        malformed[field] = invalid;
+        let mut client = Client::new(scope(&fixture), |_, _| {
+            Ok::<_, Infallible>(Response {
+                status: 200,
+                location: None,
+                body: serde_json::to_vec(&malformed).unwrap(),
+            })
+        });
+        assert!(
+            matches!(
+                client.where_used("SCREW-M8", &query),
+                Err(Error::InvalidResponse)
+            ),
+            "{field}"
+        );
+    }
+
+    let mut client = Client::new(scope(&fixture), |_, _| {
+        Ok::<_, Infallible>(Response {
+            status: 200,
+            location: None,
+            body: vec![b' '; erp4us_manufacturing::MAX_RESPONSE_BYTES + 1],
+        })
+    });
+    assert!(matches!(
+        client.where_used("SCREW-M8", &query),
+        Err(Error::ResponseTooLarge)
+    ));
+}
+
+#[test]
 fn scoped_denials_invalid_paths_and_uncertain_writes_are_explicit() {
     let scope = scope(&fixture());
     let no_send =

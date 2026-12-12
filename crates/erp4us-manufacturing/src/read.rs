@@ -320,6 +320,16 @@ pub enum WhereUsedItem {
     },
 }
 
+impl WhereUsedItem {
+    pub fn cursor(&self) -> &str {
+        match self {
+            Self::Direct { cursor, .. }
+            | Self::Path { cursor, .. }
+            | Self::TopLevel { cursor, .. } => cursor,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageRelation {
