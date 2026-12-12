@@ -1,11 +1,12 @@
 //! Scoped client for the Inventory owner's [warehouse HTTP API].
 //!
-//! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/warehouses-v1.md
+//! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/inventory/warehouses-v1.md
 
 mod browse;
 mod client;
 mod journal;
 mod layout;
+mod reservation;
 mod stock;
 
 pub use browse::{Browse, LocationPage, Page};
@@ -17,6 +18,10 @@ pub use journal::{
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,
     UpdateWarehouse, Warehouse,
+};
+pub use reservation::{
+    Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,
+    SettleReservation, Settlement, SettlementAction, SettlementReason,
 };
 pub use stock::{
     Bucket, Direction, Each, Item, MovementOutcome, Placement, PlacementOutcome, Quantities, Stock,

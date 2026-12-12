@@ -1,7 +1,8 @@
 use erp4us_warehouse::{
-    Browse, Client, ClientError, Each, JournalBrowse, LayoutRevision, Method, MovementItem,
-    MovementKind, MovementOutcome, OwnerError, Placement, PlacementOutcome, Request, Response,
-    ReverseTransfer, Scope, StockSelection, Transfer, ValidationError,
+    Browse, BusinessReference, Client, ClientError, Each, JournalBrowse, LayoutRevision, Method,
+    MovementItem, MovementKind, MovementOutcome, OwnerError, Placement, PlacementOutcome, Request,
+    ReservationOutcome, ReserveStock, Response, ReverseTransfer, Scope, SettleReservation,
+    SettlementAction, SettlementReason, StockSelection, Transfer, ValidationError,
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, convert::Infallible};
@@ -89,6 +90,250 @@ fn stock_preserves_absence_unknown_and_observed_zero() {
         read_stock(body).unwrap().total.unwrap().physical,
         Some(Each::new(0).unwrap())
     );
+}
+
+#[test]
+fn located_stock_accepts_holds_and_requires_complete_balances() {
+    let mut body = json!({
+        "warehouse_id":WAREHOUSE, "location_id":null, "sku":"BOOK-1", "revision":null,
+        "unit":"EA", "total":{"physical":"3","reserved":"2","available":"1"},
+        "buckets":[{"location_id":BIN,"physical":"3","reserved":"2","available":"1"}],
+    });
+    assert_eq!(
+        read_stock(body.clone()).unwrap().buckets[0]
+            .quantities
+            .reserved,
+        Some(Each::new(2).unwrap())
+    );
+    body["buckets"][0]["reserved"] = json!("3");
+    assert!(matches!(
+        read_stock(body.clone()),
+        Err(ClientError::InvalidResponse)
+    ));
+    body["total"] = json!({"physical":null,"reserved":null,"available":"1"});
+    body["buckets"][0] = json!({"location_id":BIN,"physical":null,"reserved":null,"available":"1"});
+    assert!(matches!(
+        read_stock(body),
+        Err(ClientError::InvalidResponse)
+    ));
+}
+
+fn reserve_command() -> Value {
+    json!({
+        "reservation_id":MOVEMENT, "location_id":BIN, "expected_revision":4,
+        "sku":"BOOK-1", "quantity":"3", "business_reference":"PICK-10",
+    })
+}
+
+fn allocation() -> Value {
+    json!({
+        "reservation_id":MOVEMENT, "location_id":BIN, "sku":"BOOK-1", "revision":null, "unit":"EA",
+        "requested":"3", "allocated":"2", "shortage":"1", "business_reference":"PICK-10",
+        "actor":SCOPE.tenant_id, "recorded_at":"2026-01-01T00:00:00Z",
+    })
+}
+
+fn settlement() -> Value {
+    json!({
+        "action":"consume", "reason":"Pick used", "quantity":"2", "physical_delta":"-2",
+        "actor":SCOPE.organization_id, "recorded_at":"2026-01-02T00:00:00Z",
+    })
+}
+
+#[test]
+fn reservations_use_exact_scoped_routes_and_return_immutable_results() {
+    let command = reserve_command();
+    let reserve: ReserveStock = serde_json::from_value(command.clone()).unwrap();
+    let close = SettleReservation {
+        action: SettlementAction::Consume,
+        reason: SettlementReason::new("Pick used").unwrap(),
+    };
+    let collection = format!("/v1/inventory/warehouses/{WAREHOUSE}/stock-reservations");
+    let resource = format!("{collection}/{MOVEMENT}");
+    let calls = Cell::new(0);
+    let mut client = Client::new(SCOPE, |scope, request| {
+        assert_eq!(scope, SCOPE);
+        assert_eq!(request.query, None);
+        let call = calls.get();
+        calls.set(call + 1);
+        match call {
+            0 | 4 => {
+                assert_eq!(
+                    (request.method, request.path),
+                    (Method::Post, collection.clone())
+                );
+                assert_eq!(request.body, Some(command.clone()));
+                response(if call == 0 { 201 } else { 200 }, allocation())
+            }
+            1 | 3 => {
+                assert_eq!(
+                    (request.method, request.path),
+                    (Method::Get, resource.clone())
+                );
+                assert_eq!(request.body, None);
+                let closed = (call == 3).then(settlement);
+                response(200, json!({"allocation":allocation(),"settlement":closed}))
+            }
+            2 | 5 => {
+                assert_eq!(
+                    (request.method, request.path),
+                    (Method::Put, format!("{resource}/settlement"))
+                );
+                assert_eq!(
+                    request.body,
+                    Some(json!({"action":"consume","reason":"Pick used"}))
+                );
+                response(if call == 2 { 201 } else { 200 }, settlement())
+            }
+            _ => panic!("unexpected adapter invocation"),
+        }
+    })
+    .unwrap();
+    let ReservationOutcome::Committed(original) = client.reserve(WAREHOUSE, &reserve).unwrap()
+    else {
+        panic!("201 must commit");
+    };
+    assert_eq!((original.allocated.get(), original.shortage.get()), (2, 1));
+    let pending = client.reservation(WAREHOUSE, MOVEMENT).unwrap();
+    assert_eq!(pending.allocation, original);
+    assert!(pending.settlement.is_none());
+    let ReservationOutcome::Committed(closed) = client.settle(WAREHOUSE, MOVEMENT, &close).unwrap()
+    else {
+        panic!("201 must commit");
+    };
+    assert_eq!(closed.physical_delta.get(), -2);
+    let read = client.reservation(WAREHOUSE, MOVEMENT).unwrap();
+    assert_eq!(read.allocation, original);
+    assert_eq!(read.settlement.as_ref(), Some(&closed));
+    assert_eq!(
+        client.reserve(WAREHOUSE, &reserve).unwrap(),
+        ReservationOutcome::Replayed(original)
+    );
+    assert_eq!(
+        client.settle(WAREHOUSE, MOVEMENT, &close).unwrap(),
+        ReservationOutcome::Replayed(closed)
+    );
+    assert_eq!(calls.get(), 6);
+}
+
+#[test]
+fn reservations_validate_commands_before_io_and_redact_errors() {
+    for (field, invalid) in [
+        ("reservation_id", json!(Uuid::nil())),
+        ("expected_revision", json!(0)),
+        ("quantity", json!("01")),
+        ("quantity", json!(3)),
+        ("business_reference", json!(" padded")),
+    ] {
+        let mut command = reserve_command();
+        command[field] = invalid;
+        assert!(serde_json::from_value::<ReserveStock>(command).is_err());
+    }
+    assert!(BusinessReference::new("a".repeat(120)).is_ok());
+    assert_eq!(
+        BusinessReference::new("a".repeat(121)),
+        Err(ValidationError::BusinessReference)
+    );
+    assert_eq!(SettlementReason::new("a\nb"), Err(ValidationError::Reason));
+
+    let mut command: ReserveStock = serde_json::from_value(reserve_command()).unwrap();
+    let mut client = Client::new(SCOPE, |_, _| -> Result<Response, Infallible> {
+        panic!("invalid command must not reach the adapter")
+    })
+    .unwrap();
+    for quantity in [0, 1_000_001] {
+        command.quantity = Each::new(quantity).unwrap();
+        assert!(matches!(
+            client.reserve(WAREHOUSE, &command),
+            Err(ClientError::Input(ValidationError::Quantity))
+        ));
+    }
+    command.quantity = Each::new(1_000_000).unwrap();
+    command.item.revision = Some("invalid revision".into());
+    assert!(matches!(
+        client.reserve(WAREHOUSE, &command),
+        Err(ClientError::Input(ValidationError::Item))
+    ));
+    command.item.revision = None;
+    for status in [401, 403, 404, 409, 503] {
+        let calls = Cell::new(0);
+        let error = Client::new(SCOPE, |_, _| {
+            calls.set(calls.get() + 1);
+            response(status, json!({"private":"synthetic private detail"}))
+        })
+        .unwrap()
+        .reserve(WAREHOUSE, &command)
+        .unwrap_err();
+        assert!(matches!(error, ClientError::Owner(owner) if owner == OwnerError::from(status)));
+        assert!(!format!("{error} {error:?}").contains("synthetic private detail"));
+        assert_eq!(calls.get(), 1);
+    }
+    let error = Client::new(SCOPE, |_, _| Err("synthetic adapter detail"))
+        .unwrap()
+        .reserve(WAREHOUSE, &command)
+        .unwrap_err();
+    assert!(matches!(error, ClientError::Transport(_)));
+    assert!(!format!("{error} {error:?}").contains("synthetic adapter detail"));
+}
+
+#[test]
+fn reservations_reject_inconsistent_owner_evidence() {
+    let reserve: ReserveStock = serde_json::from_value(reserve_command()).unwrap();
+    for (field, invalid) in [
+        ("reservation_id", json!(BIN)),
+        ("location_id", json!(WAREHOUSE)),
+        ("requested", json!("0")),
+        ("allocated", json!("4")),
+        ("shortage", json!("01")),
+        ("business_reference", json!("OTHER")),
+        ("actor", json!(Uuid::nil())),
+        ("unit", json!("KG")),
+    ] {
+        let mut invalid_allocation = allocation();
+        invalid_allocation[field] = invalid;
+        let mut client =
+            Client::new(SCOPE, |_, _| response(201, invalid_allocation.clone())).unwrap();
+        assert!(matches!(
+            client.reserve(WAREHOUSE, &reserve),
+            Err(ClientError::InvalidResponse)
+        ));
+    }
+    let mut client = Client::new(SCOPE, |_, _| {
+        response(200, json!({"allocation":allocation()}))
+    })
+    .unwrap();
+    assert!(matches!(
+        client.reservation(WAREHOUSE, MOVEMENT),
+        Err(ClientError::InvalidResponse)
+    ));
+    for (quantity, delta) in [("0", "0"), ("1", "-1"), ("2", "2"), ("2", "-02")] {
+        let mut invalid = settlement();
+        invalid["quantity"] = json!(quantity);
+        invalid["physical_delta"] = json!(delta);
+        let mut client = Client::new(SCOPE, |_, _| {
+            response(200, json!({"allocation":allocation(),"settlement":invalid}))
+        })
+        .unwrap();
+        assert!(matches!(
+            client.reservation(WAREHOUSE, MOVEMENT),
+            Err(ClientError::InvalidResponse)
+        ));
+    }
+
+    let mut zero = allocation();
+    zero["allocated"] = json!("0");
+    zero["shortage"] = json!("3");
+    let mut released = settlement();
+    released["action"] = json!("release");
+    released["quantity"] = json!("0");
+    released["physical_delta"] = json!("0");
+    let mut client = Client::new(SCOPE, |_, _| {
+        response(200, json!({"allocation":zero,"settlement":released}))
+    })
+    .unwrap();
+    let read = client.reservation(WAREHOUSE, MOVEMENT).unwrap();
+    assert_eq!(read.allocation.allocated.get(), 0);
+    assert_eq!(read.settlement.unwrap().action, SettlementAction::Release);
 }
 
 fn location(code: &str, id: Uuid) -> Value {
