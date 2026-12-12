@@ -12,13 +12,16 @@ pub struct Item {
 
 impl Item {
     pub(crate) fn validate(&self) -> Result<(), ValidationError> {
+        Self::validate_identity(&self.sku, self.revision.as_deref())
+    }
+
+    pub(crate) fn validate_identity(sku: &str, revision: Option<&str>) -> Result<(), ValidationError> {
         check(
-            (1..=64).contains(&self.sku.len())
-                && self
-                    .sku
+            (1..=64).contains(&sku.len())
+                && sku
                     .bytes()
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
-                && self.revision.as_ref().is_none_or(|revision| {
+                && revision.is_none_or(|revision| {
                     (1..=32).contains(&revision.len())
                         && revision
                             .bytes()
@@ -153,7 +156,7 @@ impl Stock {
                 .any(|pair| pair[0].location_id >= pair[1].location_id)
             || !self.buckets.iter().all(|bucket| {
                 bucket.quantities.valid()
-                    && (bucket.location_id.is_none() || bucket.quantities.reserved == Some(Each(0)))
+                    && (bucket.location_id.is_none() || bucket.quantities.physical.is_some())
                     && self
                         .location_id
                         .is_none_or(|id| bucket.location_id == Some(id))

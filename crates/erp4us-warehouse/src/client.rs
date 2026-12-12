@@ -1,7 +1,8 @@
 use crate::{
-    Browse, CreateLocation, CreateWarehouse, JournalBrowse, LayoutRevision, Location,
+    Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse, LayoutRevision, Location,
     LocationDetail, LocationPage, Movement, MovementOutcome, Page, Placement, PlacementOutcome,
-    ReverseTransfer, Stock, StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
+    Reservation, ReservationOutcome, ReserveStock, ReverseTransfer, SettleReservation, Settlement,
+    Stock, StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
     ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
@@ -349,6 +350,77 @@ where
         self.checked(stock.valid_for(warehouse_id, selection), stock)
     }
 
+    /// Send once. On an uncertain outcome, retain the original command, warehouse,
+    /// scope and verified actor for manual replay. Even zero allocation is recorded.
+    pub fn reserve(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &ReserveStock,
+    ) -> Result<ReservationOutcome<Allocation>, ClientError<E>> {
+        check_id(command.reservation_id)?;
+        check_id(command.location_id)?;
+        command.item.validate()?;
+        command.quantity.validate_posting()?;
+        let (status, allocation): (_, Allocation) = self.exchange(
+            Method::Post,
+            reservations_path(warehouse_id)?,
+            Some(command),
+            &[200, 201],
+        )?;
+        self.checked(
+            allocation.valid(command.reservation_id)
+                && allocation.location_id == command.location_id
+                && allocation.sku == command.item.sku
+                && allocation.revision == command.item.revision
+                && allocation.requested == command.quantity
+                && allocation.business_reference == command.business_reference,
+            ReservationOutcome::from_response(status, allocation),
+        )
+    }
+
+    /// Read the original allocation and its optional terminal settlement.
+    pub fn reservation(
+        &mut self,
+        warehouse_id: Uuid,
+        reservation_id: Uuid,
+    ) -> Result<Reservation, ClientError<E>> {
+        let (_, row): (_, Reservation) = self.exchange(
+            Method::Get,
+            reservation_path(warehouse_id, reservation_id)?,
+            None::<&()>,
+            &[200],
+        )?;
+        self.checked(
+            row.allocation.valid(reservation_id)
+                && row.settlement.as_ref().is_none_or(|settlement| {
+                    settlement.valid() && settlement.quantity == row.allocation.allocated
+                }),
+            row,
+        )
+    }
+
+    /// Send one terminal decision. Inventory derives the bin, item and quantity.
+    /// Retain the original action, reason, warehouse, scope and actor for manual replay.
+    pub fn settle(
+        &mut self,
+        warehouse_id: Uuid,
+        reservation_id: Uuid,
+        command: &SettleReservation,
+    ) -> Result<ReservationOutcome<Settlement>, ClientError<E>> {
+        let (status, settlement): (_, Settlement) = self.exchange(
+            Method::Put,
+            format!("{}/settlement", reservation_path(warehouse_id, reservation_id)?),
+            Some(command),
+            &[200, 201],
+        )?;
+        self.checked(
+            settlement.valid()
+                && settlement.action == command.action
+                && settlement.reason == command.reason,
+            ReservationOutcome::from_response(status, settlement),
+        )
+    }
+
     /// Send once, including on an uncertain outcome. A caller choosing to replay must
     /// use the original warehouse, intent, scope and verified actor.
     pub fn place(
@@ -529,6 +601,15 @@ fn location_path(warehouse: Uuid, location: Uuid) -> Result<String, ValidationEr
         "{}/locations/{location}",
         warehouse_path(warehouse)?
     ))
+}
+
+fn reservations_path(warehouse: Uuid) -> Result<String, ValidationError> {
+    Ok(format!("{}/stock-reservations", warehouse_path(warehouse)?))
+}
+
+fn reservation_path(warehouse: Uuid, reservation: Uuid) -> Result<String, ValidationError> {
+    check_id(reservation)?;
+    Ok(format!("{}/{reservation}", reservations_path(warehouse)?))
 }
 
 fn valid_warehouse(row: &Warehouse) -> bool {
