@@ -22,6 +22,12 @@
         "next_after":null
       }
     },
+    "directory_empty": {
+      "operation": "listBoms",
+      "request": {"method":"GET","path":"/v1/manufacturing/boms","query":{"sku":"NO-SUCH-ASSEMBLY"}},
+      "status": 200,
+      "response": {"items":[],"next_after":null}
+    },
     "detail": {
       "operation": "getBom",
       "request": {"method":"GET","path":"/v1/manufacturing/boms/MACHINE-A/A","query":{"include":"article-status"}},
@@ -176,6 +182,12 @@
         "component":"DRIVE/A","mode":"direct","as_of":"2026-12-12","next_after":null,"complete":true,
         "items":[{"cursor":"MACHINE-A/A","relation":"direct","parent":{"sku":"MACHINE-A","revision":"A","identifier":"MACHINE-A/A","name":"Machine A"},"pieces":2}]
       }
+    },
+    "where_used_empty": {
+      "operation": "whereUsed",
+      "request": {"method":"GET","path":"/v1/manufacturing/where-used/NOT-USED","query":{}},
+      "status": 200,
+      "response": {"component":"NOT-USED","mode":"paths","next_after":null,"complete":true,"items":[]}
     },
     "top_level_incomplete": {
       "operation": "whereUsed",

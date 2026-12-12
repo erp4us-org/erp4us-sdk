@@ -113,6 +113,23 @@ class ManufacturingBomStructureTest(unittest.TestCase):
         self.assertFalse(self.schema("#/components/schemas/WhereUsed").is_valid(
             {"component": "CLIP", "mode": "paths", "items": [], "next_after": None},
         ))
+        explosion = dict(self.fixture["exchanges"]["explode"]["response"], tree=None)
+        self.assertFalse(self.schema("#/components/schemas/Explosion").is_valid(explosion))
+
+    def test_exact_revision_and_quantity_evidence(self):
+        exchanges = self.fixture["exchanges"]
+        detail = exchanges["detail"]["response"]
+        root = exchanges["explode"]["response"]
+        self.assertEqual(root["root"]["identifier"], detail["identifier"])
+        self.assertEqual(root["tree"][0]["revision"], detail["lines"][0]["revision"])
+        self.assertEqual([entry["identifier"] for entry in detail["revisions"]],
+                         ["MACHINE-A/A", "MACHINE-A/B"])
+        screws = next(row for row in root["materials"] if row["sku"] == "SCREW-M8")
+        self.assertEqual(screws["unit"], "EA")
+        self.assertEqual(screws["quantity"], str(10 * (2 * 8 + 4 + 16)))
+        path = exchanges["paths"]["response"]["items"][0]
+        self.assertEqual(path["cursor"], ">".join(step["identifier"] for step in path["steps"]))
+        self.assertEqual(path["quantity_per_top_level_piece"], str(2 * 8))
 
 
 if __name__ == "__main__":

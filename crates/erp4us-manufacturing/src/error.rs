@@ -9,6 +9,8 @@ pub enum InputError {
     Sku,
     Revision,
     Quantity,
+    PageLimit,
+    Cursor,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

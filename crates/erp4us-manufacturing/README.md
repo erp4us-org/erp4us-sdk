@@ -19,6 +19,15 @@ Bound connect and total exchange deadlines and response sizes; disable
 redirects, caching and automatic write retries. Manufacturing enforces grants
 and verifies the scope; the SDK scope is only a selector.
 
+Async callers can use `AsyncClient::with_transport(AsyncScopedTransport::new(
+scope, send))` for the four reads. The adapter receives the shared
+`erp4us_owner_http::Request` and the response byte ceiling before collection.
+It returns `ResponseWithMetadata`; preserve each initial `Content-Type` header
+separately. A successful response must have exactly one `application/json`.
+Preserve non-success status codes and bounded problem bodies so callers can
+read evidence such as the revisions in `ambiguous_revision`. No async writes
+are added; use the existing request DTOs with the owner authoring flow.
+
 | Client operations | Owner grants and behavior |
 | --- | --- |
 | `directory`, `detail`, `explode`, `where_used` | `manufacturing.plan.read`; seeing drafts requires `manufacturing.bom-revision.draft`. `detail` with `ArticleStatus` also needs `master-data.article.read`. |
@@ -28,8 +37,11 @@ and verifies the scope; the SDK scope is only a selector.
 
 Directory search accepts SKU, name, revision or `SKU/REVISION`, with filters,
 sort order and an optional inclusive `as_of` calendar date (`YYYY-MM-DD`).
-Reuse the returned `next_after` in the same scope, with the same filters and
-order. Detail includes owner-visible revision history. The owner returns
+Pages default to 25 and accept 1–100 items. Reuse all three fields of the
+returned directory `next_after` in the same scope, with the same filters and
+order. The async client rejects directory keys over 4 KiB and where-used
+cursors over 1,055 bytes (16 maximum-length pins plus separators).
+Detail includes owner-visible revision history. The owner returns
 `article_status: included` when enrichment succeeds and `unavailable` if it
 cannot contact Master Data; lack of per-line facts does not imply a lifecycle
 state. Legacy reads can return version `0`.
@@ -63,12 +75,51 @@ and one frame per machine produce **20 motors and 360 screws** for the order
 quantity. An explosion is gross BOM demand alone. The result uses exact
 whole-EA decimal strings on the wire, represented by `WholeEa` in Rust. An
 unpinned line is a component; a pinned line is an assembly. With no requested
-revision the owner selects only an unambiguous applicable released revision.
+revision the owner selects only an unambiguous applicable released revision:
+zero candidates is `404`, multiple candidates is `409`. An explicit pin
+selects that released revision even outside its effectivity window. An `as_of`
+date marks nested pin effectivity without replacing pinned children.
+In `tree` and `summary` views, projected-out fields are omitted. An empty
+array is a returned collection; an unexpected `null` or missing requested
+array is an invalid response.
 
 Where-used supports `paths`, `direct` and `top-level`. The cursor continues the
 current query; `complete` and `incomplete_reason` describe traversal coverage
 independently of pagination. An incomplete result can have a null `next_after`
-and its totals may be partial.
+and its totals may be partial. A complete empty page says there are no results
+for this query position; it is distinct from a missing revision or a scope denial.
+
+## Adopt on the existing BOM paths
+
+1. In a Rust consumer for the owner routes, bind a Manufacturing peer to the
+   configured owner origin. Reuse the bounded adapter pattern in the
+   [Inventory owner-read recipe](../../docs/migration/async-inventory-owner-reads.md):
+
+   ```rust
+   let transport = erp4us_manufacturing::AsyncScopedTransport::new(
+       scope,
+       |scope, request, max_bytes| manufacturing_peer.get(scope, request, max_bytes),
+   );
+   let bom = erp4us_manufacturing::AsyncClient::with_transport(transport);
+   let page = bom.directory(&filters, None).await?;
+   if let Some(cursor) = page.next_after.as_ref() {
+       let next = bom.directory(&filters, Some(cursor)).await?;
+       // Render the next page, scoped to the same selection.
+   }
+   ```
+
+2. Keep the selected SKU and revision separate, and pass both to
+   `detail(sku, revision, include)` and to `ExplosionQuery`. Use `where_used`
+   for reverse navigation with the selected mode and `as_of`. The existing
+   [browser BOM API adapter][ui-adapter] uses the legacy revision and preview
+   routes; an explorer can use the same verified scope and the v1.1 owner
+   operations, without changing that planning/preview flow. The Rust client
+   is for Rust callers; browser clients use Manufacturing's OpenAPI directly.
+3. Use the reviewed SDK Git SHA and commit the consumer lockfile. Verify the
+   exact source with `cargo metadata --locked --format-version 1`, then run
+   the adopting consumer's tests against the configured owner, including a
+   scoped denial and an empty result. Roll back the call site and its pin/lock
+   together; there is no data migration.
 
 Shared [synthetic wire fixtures](../../contracts/examples/manufacturing-bom-structure.json)
 exercise the Rust client and are checked against the exact owner blobs by
@@ -76,4 +127,6 @@ exercise the Rust client and are checked against the exact owner blobs by
 [Backend runtime suite](https://github.com/erp4us-org/erp4us/actions/runs/48974178372/job/150631868310)
 covers the owner separately. Consumer coordination is tracked in
 [Backend #438](https://github.com/erp4us-org/erp4us/issues/438) and
-[UI #248](https://github.com/erp4us-org/erp4us-ui/issues/248).
+[Backend #511](https://github.com/erp4us-org/erp4us/issues/511).
+
+[ui-adapter]: https://github.com/erp4us-org/erp4us-ui/blob/main/src/bom-revision-api.ts

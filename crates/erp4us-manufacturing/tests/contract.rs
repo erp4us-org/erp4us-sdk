@@ -1,6 +1,13 @@
 use erp4us_manufacturing::*;
+use erp4us_owner_http::{Request as HttpRequest, ResponseMetadata, ResponseWithMetadata};
 use serde_json::{Value, json};
-use std::convert::Infallible;
+use std::{
+    cell::Cell,
+    convert::Infallible,
+    future::{Future, Ready, ready},
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 
 const FIXTURE: &str = include_str!("../../../contracts/examples/manufacturing-bom-structure.json");
 
@@ -36,14 +43,59 @@ fn exchange(name: &str) -> Client<impl FnMut(Scope, Request) -> Result<Response,
             assert_eq!(fixture["headers"][header], value);
         }
         assert_eq!(serde_json::to_value(request).unwrap(), case["request"]);
-        Ok(Response {
-            status: serde_json::from_value(case["status"].clone()).unwrap(),
-            location: None,
-            body: case
-                .get("response")
-                .map_or_else(Vec::new, |response| serde_json::to_vec(response).unwrap()),
-        })
+        Ok(fixture_response(&case))
     })
+}
+
+fn fixture_response(case: &Value) -> Response {
+    Response {
+        status: serde_json::from_value(case["status"].clone()).unwrap(),
+        location: None,
+        body: case
+            .get("response")
+            .map_or_else(Vec::new, |response| serde_json::to_vec(response).unwrap()),
+    }
+}
+
+fn with_json(response: Response) -> ResponseWithMetadata {
+    ResponseWithMetadata {
+        response,
+        metadata: ResponseMetadata {
+            content_type: vec![b"application/json".to_vec()],
+            ..ResponseMetadata::default()
+        },
+    }
+}
+
+type AsyncFixtureReply = Ready<Result<ResponseWithMetadata, Infallible>>;
+
+fn async_exchange(
+    name: &str,
+) -> AsyncClient<impl Fn(Scope, HttpRequest, usize) -> AsyncFixtureReply> {
+    let fixture = fixture();
+    let scope = scope(&fixture);
+    let case = fixture["exchanges"][name].clone();
+    let sent = Cell::new(false);
+    AsyncClient::with_transport(AsyncScopedTransport::new(
+        scope,
+        move |actual_scope: Scope, request, max_bytes| {
+            assert!(!sent.replace(true), "one exchange per read");
+            assert_eq!(max_bytes, MAX_RESPONSE_BYTES);
+            assert_eq!(actual_scope, scope);
+            for (header, value) in actual_scope.headers() {
+                assert_eq!(fixture["headers"][header], value);
+            }
+            assert_eq!(serde_json::to_value(request).unwrap(), case["request"]);
+            ready(Ok(with_json(fixture_response(&case))))
+        },
+    ))
+}
+
+fn complete<F: Future>(future: F) -> F::Output {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("the in-memory fixture must complete without I/O"),
+    }
 }
 
 fn version(value: u64) -> VersionToken {
@@ -430,4 +482,239 @@ fn scoped_denials_invalid_paths_and_uncertain_writes_are_explicit() {
     assert!(matches!(error, Error::Transport(_)));
     assert_eq!(format!("{error:?}"), "Manufacturing transport failed");
     assert_eq!(calls, 1);
+}
+
+#[test]
+fn async_bom_reads_use_the_same_pinned_exchanges() {
+    let query = DirectoryQuery {
+        q: Some("MACHINE".into()),
+        revision: Some("A".into()),
+        status: Some(StatusFilter::Released),
+        as_of: Some("2026-12-12".into()),
+        sort: Some(DirectorySort::Name),
+        order: Some(SortOrder::Asc),
+        limit: Some(1),
+        ..DirectoryQuery::default()
+    };
+    let page = complete(async_exchange("directory").directory(&query, None)).unwrap();
+    assert_eq!(page.items[0].summary.effective, Some(true));
+    let next =
+        complete(async_exchange("directory_next").directory(&query, page.next_after.as_ref()))
+            .unwrap();
+    assert_eq!(next.items[0].summary.identifier, "MACHINE-B/A");
+    assert!(next.next_after.is_none());
+
+    let detail = complete(async_exchange("detail").detail(
+        "MACHINE-A",
+        "A",
+        Some(DetailInclude::ArticleStatus),
+    ))
+    .unwrap();
+    assert_eq!(detail.summary.identifier, "MACHINE-A/A");
+    assert_eq!(detail.lines[0].revision.as_deref(), Some("A"));
+    assert_eq!(detail.revisions.unwrap()[1].identifier, "MACHINE-A/B");
+
+    let mut explosion = ExplosionQuery {
+        sku: "MACHINE-A".into(),
+        revision: Some("A".into()),
+        quantity: Some(WholeEa::new(10.try_into().unwrap())),
+        view: Some(ExplosionView::Full),
+        as_of: None,
+    };
+    let result = complete(async_exchange("explode").explode(&explosion)).unwrap();
+    let screws = &result.materials.unwrap()[1];
+    assert_eq!(screws.unit, Unit::Each);
+    assert_eq!(screws.quantity.get(), 10 * (2 * 8 + 4 + 16));
+    assert_eq!(
+        result.tree.unwrap()[0].children[1].quantity.get(),
+        10 * 2 * 8
+    );
+    explosion.revision = None;
+    explosion.quantity = None;
+    explosion.view = None;
+    assert!(matches!(
+        complete(async_exchange("ambiguous").explode(&explosion)),
+        Err(Error::Conflict(Some(Problem {
+            code: ProblemCode::AmbiguousRevision,
+            ..
+        })))
+    ));
+
+    let mut usage = WhereUsedQuery {
+        mode: Some(WhereUsedMode::Paths),
+        limit: Some(1),
+        ..WhereUsedQuery::default()
+    };
+    let page = complete(async_exchange("paths").where_used("SCREW-M8", &usage)).unwrap();
+    assert!(page.complete);
+    usage.after = page.next_after;
+    let next = complete(async_exchange("paths_next").where_used("SCREW-M8", &usage)).unwrap();
+    assert_eq!(next.items[0].cursor(), "MACHINE-A/A>FRAME/A");
+}
+
+#[test]
+fn async_scope_and_request_bounds_fail_before_exchange() {
+    let scope = scope(&fixture());
+    let no_send = |_, _, _| -> Ready<Result<ResponseWithMetadata, Infallible>> {
+        panic!("invalid input reached the transport")
+    };
+    for denied in [
+        Scope {
+            tenant_id: Default::default(),
+            ..scope
+        },
+        Scope {
+            organization_id: Default::default(),
+            ..scope
+        },
+    ] {
+        let client = AsyncClient::with_transport(AsyncScopedTransport::new(denied, no_send));
+        assert!(matches!(
+            complete(client.detail("KIT", "Rev.01", None)),
+            Err(Error::InvalidInput(InputError::Scope))
+        ));
+    }
+
+    let client = AsyncClient::with_transport(AsyncScopedTransport::new(scope, no_send));
+    for revision in ["..", "Rev%2F1", "A/B", &"R".repeat(33)] {
+        assert!(matches!(
+            complete(client.detail("KIT", revision, None)),
+            Err(Error::InvalidInput(InputError::Revision))
+        ));
+    }
+    let query = DirectoryQuery {
+        limit: Some(101),
+        ..DirectoryQuery::default()
+    };
+    assert!(matches!(
+        complete(client.directory(&query, None)),
+        Err(Error::InvalidInput(InputError::PageLimit))
+    ));
+    let cursor = DirectoryCursor {
+        key: "x".repeat(4097),
+        sku: "KIT".into(),
+        revision: "A".into(),
+    };
+    assert!(matches!(
+        complete(client.directory(&DirectoryQuery::default(), Some(&cursor))),
+        Err(Error::InvalidInput(InputError::Cursor))
+    ));
+    let max_label = format!("{}/{}", "K".repeat(32), "R".repeat(32));
+    let query = WhereUsedQuery {
+        after: Some(vec![max_label; 17].join(">")),
+        ..WhereUsedQuery::default()
+    };
+    assert!(matches!(
+        complete(client.where_used("CLIP", &query)),
+        Err(Error::InvalidInput(InputError::Cursor))
+    ));
+}
+
+#[test]
+fn async_empty_pages_and_denials_are_distinct() {
+    let query = DirectoryQuery {
+        sku: Some("NO-SUCH-ASSEMBLY".into()),
+        ..DirectoryQuery::default()
+    };
+    let directory = complete(async_exchange("directory_empty").directory(&query, None)).unwrap();
+    assert!(directory.items.is_empty() && directory.next_after.is_none());
+    let usage = complete(
+        async_exchange("where_used_empty").where_used("NOT-USED", &WhereUsedQuery::default()),
+    )
+    .unwrap();
+    assert!(usage.complete && usage.items.is_empty() && usage.next_after.is_none());
+
+    let scope = scope(&fixture());
+    for status in [401, 403, 404, 503] {
+        let transport = AsyncScopedTransport::new(scope, |actual, _, _| {
+            assert_eq!(actual, scope);
+            ready(Ok::<_, Infallible>(ResponseWithMetadata {
+                response: Response {
+                    status,
+                    location: None,
+                    body: Vec::new(),
+                },
+                metadata: ResponseMetadata::default(),
+            }))
+        });
+        let error =
+            complete(AsyncClient::with_transport(transport).detail("KIT", "B", None)).unwrap_err();
+        assert!(matches!(
+            (status, error),
+            (401, Error::Unauthorized)
+                | (403, Error::Forbidden)
+                | (404, Error::NotFound)
+                | (503, Error::Unavailable)
+        ));
+    }
+}
+
+#[test]
+fn async_rejects_missing_or_inconsistent_owner_evidence() {
+    let fixture = fixture();
+    let scope = scope(&fixture);
+    let detail = &fixture["exchanges"]["detail"];
+    let response = |case: &Value| {
+        AsyncClient::with_transport(AsyncScopedTransport::new(scope, {
+            let case = case.clone();
+            move |_, _, _| ready(Ok::<_, Infallible>(with_json(fixture_response(&case))))
+        }))
+    };
+    let mut malformed = detail.clone();
+    malformed["response"]
+        .as_object_mut()
+        .unwrap()
+        .remove("revisions");
+    assert!(matches!(
+        complete(response(&malformed).detail("MACHINE-A", "A", None)),
+        Err(Error::InvalidResponse)
+    ));
+    malformed = detail.clone();
+    malformed["response"]["identifier"] = json!("MACHINE-A/B");
+    assert!(matches!(
+        complete(response(&malformed).detail("MACHINE-A", "A", None)),
+        Err(Error::InvalidResponse)
+    ));
+    let mut path = fixture["exchanges"]["paths"].clone();
+    path["response"]["items"][0]["quantity_per_top_level_piece"] = json!("15");
+    assert!(matches!(
+        complete(response(&path).where_used("SCREW-M8", &WhereUsedQuery::default())),
+        Err(Error::InvalidResponse)
+    ));
+
+    let query = ExplosionQuery {
+        sku: "MACHINE-A".into(),
+        revision: Some("A".into()),
+        quantity: Some(WholeEa::new(10.try_into().unwrap())),
+        view: Some(ExplosionView::Summary),
+        as_of: None,
+    };
+    let mut projected = fixture["exchanges"]["explode"].clone();
+    projected["response"]
+        .as_object_mut()
+        .unwrap()
+        .remove("tree");
+    let summary = complete(response(&projected).explode(&query)).unwrap();
+    assert!(summary.tree.is_none());
+    projected["response"]["tree"] = json!([]);
+    assert!(matches!(
+        complete(response(&projected).explode(&query)),
+        Err(Error::InvalidResponse)
+    ));
+    projected["response"]["tree"] = Value::Null;
+    assert!(matches!(
+        complete(response(&projected).explode(&query)),
+        Err(Error::InvalidResponse)
+    ));
+
+    let transport = AsyncScopedTransport::new(scope, |_, _, _| {
+        ready(Ok::<_, Infallible>(ResponseWithMetadata {
+            response: fixture_response(detail),
+            metadata: ResponseMetadata::default(),
+        }))
+    });
+    assert!(matches!(
+        complete(AsyncClient::with_transport(transport).detail("MACHINE-A", "A", None)),
+        Err(Error::InvalidResponse)
+    ));
 }

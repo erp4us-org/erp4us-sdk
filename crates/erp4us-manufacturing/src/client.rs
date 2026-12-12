@@ -1,8 +1,9 @@
 use crate::{
-    AsyncScopedTransport, BomDetail, BomStatus, CreateDraft, DetailInclude, DirectoryCursor, DirectoryPage,
-    DirectoryQuery, DraftProperties, Error, Explosion, ExplosionQuery, ExplosionView, InputError,
-    LineChange, Response, Scope, ScopedTransport, ValidationReport, VersionToken, WhereUsedItem,
-    WhereUsedMode, WhereUsedPage, WhereUsedQuery,
+    AsyncScopedTransport, BomDetail, BomStatus, CreateDraft, DetailInclude, DirectoryCursor,
+    DirectoryPage, DirectoryQuery, DirectorySort, DraftProperties, Error, Explosion,
+    ExplosionQuery, ExplosionView, InputError, LineChange, Response, Scope, ScopedTransport,
+    UsageRelation, ValidationReport, VersionToken, WhereUsedItem, WhereUsedMode, WhereUsedPage,
+    WhereUsedQuery,
 };
 use erp4us_owner_http::{Method as HttpMethod, Request as HttpRequest, ResponseWithMetadata};
 use serde::{Serialize, de::DeserializeOwned};
@@ -11,6 +12,11 @@ use std::{future::Future, num::NonZeroU64};
 const BOMS: &str = "/v1/manufacturing/boms";
 const EXPLOSIONS: &str = "/v1/manufacturing/explosions";
 const WHERE_USED: &str = "/v1/manufacturing/where-used";
+const MAX_IDENTIFIER_BYTES: usize = 32;
+const MAX_DEPTH: usize = 16;
+const MAX_DIRECTORY_KEY_BYTES: usize = 4096;
+// At most 16 labels of SKU/revision separated by `>`.
+const MAX_WHERE_USED_CURSOR_BYTES: usize = MAX_DEPTH * (2 * MAX_IDENTIFIER_BYTES + 2) - 1;
 
 /// Apply this ceiling while collecting an HTTP response as well as at decode.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -177,7 +183,10 @@ where
         read: Read<impl FnOnce(&R) -> bool>,
     ) -> Result<R, Error<E>> {
         check_scope(self.transport.scope())?;
-        let response = self.transport.send(read.request.with_method(Method::Get));
+        let response = check_response(
+            self.transport.send(read.request.with_method(Method::Get)),
+            200,
+        )?;
         decode_read(response, read.matches)
     }
 
@@ -264,6 +273,10 @@ where
         query: &DirectoryQuery,
         after: Option<&DirectoryCursor>,
     ) -> Result<DirectoryPage, Error<E>> {
+        check_page_limit(query.limit)?;
+        if after.is_some_and(|cursor| !valid_directory_cursor(cursor)) {
+            return Err(Error::InvalidInput(InputError::Cursor));
+        }
         self.read(directory_query(query, after)?).await
     }
 
@@ -285,6 +298,14 @@ where
         sku: &str,
         query: &WhereUsedQuery,
     ) -> Result<WhereUsedPage, Error<E>> {
+        check_page_limit(query.limit)?;
+        if query
+            .after
+            .as_deref()
+            .is_some_and(|cursor| !valid_where_used_cursor(cursor))
+        {
+            return Err(Error::InvalidInput(InputError::Cursor));
+        }
         self.read(where_used_query(sku, query)?).await
     }
 
@@ -297,8 +318,13 @@ where
             .transport
             .send(read.request, MAX_RESPONSE_BYTES)
             .await
-            .map(|exchange| exchange.response);
-        decode_read(response, read.matches)
+            .map_err(Error::Transport)?;
+        let body = check_response(Ok(response.response), 200)?;
+        response
+            .metadata
+            .require_json()
+            .map_err(|_| Error::InvalidResponse)?;
+        decode_read(body, read.matches)
     }
 }
 
@@ -310,7 +336,8 @@ struct Read<V> {
 impl<V> Read<V> {
     fn new<E>(path: String, query: Option<&impl Serialize>, matches: V) -> Result<Self, Error<E>> {
         Ok(Self {
-            request: HttpRequest::encode(HttpMethod::Get, path, query).map_err(|_| Error::Encode)?,
+            request: HttpRequest::encode(HttpMethod::Get, path, query)
+                .map_err(|_| Error::Encode)?,
             matches,
         })
     }
@@ -341,8 +368,15 @@ fn directory_query<'a, E>(
         page.items.len() <= query.limit.unwrap_or(25) as usize
             && page.next_after.as_ref().is_none_or(|next| {
                 after != Some(next)
+                    && valid_directory_cursor(next)
                     && page.items.last().is_some_and(|last| {
-                        next.sku == last.summary.sku && next.revision == last.summary.revision
+                        let key = match query.sort {
+                            Some(DirectorySort::Name) => &last.summary.name,
+                            _ => &last.summary.sku,
+                        };
+                        next.key == *key
+                            && next.sku == last.summary.sku
+                            && next.revision == last.summary.revision
                     })
             })
     })
@@ -360,7 +394,16 @@ fn detail_query<'a, E>(
     Read::new(
         bom_path(sku, revision)?,
         include.map(|include| Parameters { include }).as_ref(),
-        move |detail: &BomDetail| detail.summary.sku == sku && detail.summary.revision == revision,
+        move |detail: &BomDetail| {
+            detail.summary.sku == sku
+                && detail.summary.revision == revision
+                && label_matches(sku, revision, &detail.summary.identifier)
+                && detail.revisions.as_ref().is_some_and(|history| {
+                    history.iter().all(|entry| {
+                        entry.sku == sku && label_matches(sku, &entry.revision, &entry.identifier)
+                    })
+                })
+        },
     )
 }
 
@@ -371,7 +414,10 @@ fn explosion_query<E>(
     if let Some(revision) = &query.revision {
         check_revision(revision).map_err(Error::InvalidInput)?;
     }
-    if query.quantity.is_some_and(|quantity| quantity.get() > 1_000_000) {
+    if query
+        .quantity
+        .is_some_and(|quantity| quantity.get() > 1_000_000)
+    {
         return Err(Error::InvalidInput(InputError::Quantity));
     }
     let expected = match query.view.unwrap_or(ExplosionView::Full) {
@@ -381,23 +427,31 @@ fn explosion_query<E>(
     };
     Read::new(EXPLOSIONS.into(), Some(query), move |result: &Explosion| {
         result.root.assembly.sku == query.sku
+            && label_matches(
+                &query.sku,
+                &result.root.assembly.revision,
+                &result.root.assembly.identifier,
+            )
             && query
                 .revision
                 .as_ref()
                 .is_none_or(|revision| *revision == result.root.assembly.revision)
             && result.quantity.get() == query.quantity.map_or(1, crate::WholeEa::get)
             && result.as_of == query.as_of
-            && (result.tree.is_some(), result.materials.is_some(), result.assemblies.is_some())
-                == expected
-            && result.depth <= 16
+            && (
+                result.tree.is_some(),
+                result.materials.is_some(),
+                result.assemblies.is_some(),
+            ) == expected
+            && result.depth as usize <= MAX_DEPTH
             && result.edges <= 1024
     })
 }
 
 fn where_used_query<'a, E>(
-    sku: &str,
+    sku: &'a str,
     query: &'a WhereUsedQuery,
-) -> Result<Read<impl FnOnce(&WhereUsedPage) -> bool + use<'a, E>>, Error<E>> {
+) -> Result<Read<impl FnOnce(&WhereUsedPage) -> bool + 'a>, Error<E>> {
     check_sku(sku).map_err(Error::InvalidInput)?;
     let component = if let Some(revision) = &query.revision {
         check_revision(revision).map_err(Error::InvalidInput)?;
@@ -413,45 +467,124 @@ fn where_used_query<'a, E>(
                 && page.mode == query.mode.unwrap_or_default()
                 && page.as_of == query.as_of
                 && page.complete == page.incomplete_reason.is_none()
-                && page.incomplete_reason.as_ref().is_none_or(|reason| !reason.is_empty())
+                && page
+                    .incomplete_reason
+                    .as_ref()
+                    .is_none_or(|reason| !reason.is_empty())
                 && page.items.len() <= query.limit.unwrap_or(25) as usize
-                && page.items.windows(2).all(|items| items[0].cursor() < items[1].cursor())
+                && page
+                    .items
+                    .windows(2)
+                    .all(|items| items[0].cursor() < items[1].cursor())
                 && page.items.first().is_none_or(|item| {
-                    query.after.as_deref().is_none_or(|after| item.cursor() > after)
+                    query
+                        .after
+                        .as_deref()
+                        .is_none_or(|after| item.cursor() > after)
                 })
-                && page.next_after.as_deref().is_none_or(|next| {
-                    page.items.last().map(WhereUsedItem::cursor) == Some(next)
-                })
+                && page
+                    .next_after
+                    .as_deref()
+                    .is_none_or(|next| page.items.last().map(WhereUsedItem::cursor) == Some(next))
                 && page.items.iter().all(|item| {
-                    !item.cursor().is_empty()
-                        && matches!(
-                            (page.mode, item),
-                            (WhereUsedMode::Paths, WhereUsedItem::Path { .. })
-                                | (WhereUsedMode::Direct, WhereUsedItem::Direct { .. })
-                                | (WhereUsedMode::TopLevel, WhereUsedItem::TopLevel { .. })
-                        )
+                    valid_where_used_cursor(item.cursor()) && valid_usage_item(page.mode, item)
                 })
         },
     )
 }
 
+fn valid_usage_item(mode: WhereUsedMode, item: &WhereUsedItem) -> bool {
+    match (mode, item) {
+        (
+            WhereUsedMode::Direct,
+            WhereUsedItem::Direct {
+                relation, parent, ..
+            },
+        ) => {
+            *relation == UsageRelation::Direct
+                && item.cursor() == parent.identifier
+                && label_matches(&parent.sku, &parent.revision, &parent.identifier)
+        }
+        (
+            WhereUsedMode::Paths,
+            WhereUsedItem::Path {
+                relation,
+                top_level,
+                steps,
+                quantity_per_top_level_piece,
+                ..
+            },
+        ) => {
+            (1..=MAX_DEPTH).contains(&steps.len())
+                && (*relation == UsageRelation::Direct) == (steps.len() == 1)
+                && steps.first().is_some_and(|step| {
+                    step.assembly.sku == top_level.sku
+                        && step.assembly.revision == top_level.revision
+                        && step.assembly.identifier == top_level.identifier
+                })
+                && steps.iter().all(|step| {
+                    let assembly = &step.assembly;
+                    label_matches(&assembly.sku, &assembly.revision, &assembly.identifier)
+                })
+                && item
+                    .cursor()
+                    .split('>')
+                    .eq(steps.iter().map(|step| step.assembly.identifier.as_str()))
+                && steps.iter().try_fold(1u64, |total, step| {
+                    total.checked_mul(u64::from(step.pieces.get()))
+                }) == Some(quantity_per_top_level_piece.get())
+        }
+        (
+            WhereUsedMode::TopLevel,
+            WhereUsedItem::TopLevel {
+                top_level,
+                path_count,
+                ..
+            },
+        ) => {
+            *path_count > 0
+                && item.cursor() == top_level.identifier
+                && label_matches(&top_level.sku, &top_level.revision, &top_level.identifier)
+        }
+        _ => false,
+    }
+}
+
+fn label_matches(sku: &str, revision: &str, label: &str) -> bool {
+    check_sku(sku).is_ok()
+        && check_revision(revision).is_ok()
+        && label.split_once('/') == Some((sku, revision))
+}
+
+fn valid_directory_cursor(cursor: &DirectoryCursor) -> bool {
+    cursor.key.len() <= MAX_DIRECTORY_KEY_BYTES
+        && check_sku(&cursor.sku).is_ok()
+        && check_revision(&cursor.revision).is_ok()
+}
+
+fn valid_where_used_cursor(cursor: &str) -> bool {
+    !cursor.is_empty() && cursor.len() <= MAX_WHERE_USED_CURSOR_BYTES
+}
+
+fn check_page_limit<E>(limit: Option<u32>) -> Result<(), Error<E>> {
+    if limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
+        return Err(Error::InvalidInput(InputError::PageLimit));
+    }
+    Ok(())
+}
+
 fn decode_read<R: DeserializeOwned, E>(
-    response: Result<Response, E>,
+    response: Response,
     matches: impl FnOnce(&R) -> bool,
 ) -> Result<R, Error<E>> {
-    let value = check_response(response, 200)?
-        .decode()
-        .map_err(|_| Error::InvalidResponse)?;
+    let value = response.decode().map_err(|_| Error::InvalidResponse)?;
     if !matches(&value) {
         return Err(Error::InvalidResponse);
     }
     Ok(value)
 }
 
-fn check_response<E>(
-    response: Result<Response, E>,
-    status: u16,
-) -> Result<Response, Error<E>> {
+fn check_response<E>(response: Result<Response, E>, status: u16) -> Result<Response, Error<E>> {
     let response = response.map_err(Error::Transport)?;
     if response.body.len() > MAX_RESPONSE_BYTES {
         return Err(Error::ResponseTooLarge);
@@ -477,7 +610,7 @@ fn bom_path<E>(sku: &str, revision: &str) -> Result<String, Error<E>> {
 }
 
 fn check_sku(sku: &str) -> Result<(), InputError> {
-    if (1..=32).contains(&sku.len())
+    if (1..=MAX_IDENTIFIER_BYTES).contains(&sku.len())
         && sku
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
@@ -489,7 +622,7 @@ fn check_sku(sku: &str) -> Result<(), InputError> {
 }
 
 fn check_revision(revision: &str) -> Result<(), InputError> {
-    if (1..=32).contains(&revision.len())
+    if (1..=MAX_IDENTIFIER_BYTES).contains(&revision.len())
         && !matches!(revision, "." | "..")
         && revision
             .bytes()
