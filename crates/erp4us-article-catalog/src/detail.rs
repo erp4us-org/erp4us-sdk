@@ -1,4 +1,4 @@
-use crate::{Article, BROWSE_PATH, ValidationError, valid_name, valid_sku};
+use crate::{Article, BROWSE_PATH, Scope, ValidationError, valid_name, valid_sku};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -22,11 +22,20 @@ pub struct ArticleDetail {
     pub created_at: String,
 }
 
+impl ArticleDetail {
+    pub fn scope(&self) -> Scope {
+        Scope {
+            tenant_id: self.tenant_id,
+            organization_id: self.organization_id,
+        }
+    }
+}
+
 /// POST JSON to [`REGISTER_PATH`]. Decode [`ArticleDetail`] on HTTP 201.
 #[derive(Clone, Debug, Serialize)]
 pub struct RegisterArticle {
-    sku: String,
-    name: String,
+    pub(super) sku: String,
+    pub(super) name: String,
 }
 
 impl RegisterArticle {
@@ -45,10 +54,14 @@ impl RegisterArticle {
 #[derive(Clone, Debug, Serialize)]
 pub struct RenameArticle {
     #[serde(skip)]
-    id: Uuid,
+    pub(super) scope: Scope,
+    #[serde(skip)]
+    pub(super) id: Uuid,
+    #[serde(skip)]
+    pub(super) sku: String,
     #[serde(rename = "expectedRevision")]
-    expected_revision: u32,
-    name: String,
+    pub(super) expected_revision: u32,
+    pub(super) name: String,
 }
 
 impl RenameArticle {
@@ -63,7 +76,9 @@ impl RenameArticle {
             return Err(ValidationError::Revision);
         }
         Ok(Self {
+            scope: detail.scope(),
             id: detail.article.id,
+            sku: detail.article.sku.clone(),
             expected_revision: revision,
             name,
         })

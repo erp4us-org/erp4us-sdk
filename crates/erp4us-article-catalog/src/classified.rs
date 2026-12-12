@@ -1,5 +1,8 @@
 use crate::pageable::SearchPosition;
-use crate::{Article, ValidationError, limit, nullable, search_text, valid_name, valid_sku};
+use crate::{
+    Article, ContinuationScope, ValidationError, limit, nullable, search_text, valid_name,
+    valid_sku,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -174,6 +177,7 @@ pub struct ClassifiedQuery {
 
 #[derive(Clone, Debug)]
 pub struct ClassifiedBrowse {
+    pub(super) continuation: ContinuationScope,
     class: ClassRevision,
     query: ClassifiedQuery,
     opt_in: Option<(&'static str, &'static str)>,
@@ -268,6 +272,7 @@ impl ClassifiedBrowse {
             }
         };
         Ok(Self {
+            continuation: ContinuationScope::FirstPage,
             class,
             query,
             opt_in,
@@ -298,6 +303,7 @@ impl ClassifiedBrowse {
             return Err(ValidationError::Position);
         }
         let mut next = self.clone();
+        next.continuation = self.continuation.next();
         next.query.after = Some(after);
         Ok(Some(next))
     }
@@ -344,6 +350,8 @@ pub enum ClassifiedSort {
 #[derive(Clone, Debug, Serialize)]
 pub struct ClassifiedSearch {
     #[serde(skip)]
+    pub(super) continuation: ContinuationScope,
+    #[serde(skip)]
     class: ClassRevision,
     query: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -367,6 +375,7 @@ impl ClassifiedSearch {
         search_text(&query)?;
         validate(&criteria)?;
         Ok(Self {
+            continuation: ContinuationScope::FirstPage,
             class,
             query,
             criteria,
@@ -395,6 +404,7 @@ impl ClassifiedSearch {
             page.items.last().map(|row| &row.article),
         )?;
         Ok(Some(Self {
+            continuation: self.continuation.next(),
             after: Some(after.clone()),
             ..self.clone()
         }))
