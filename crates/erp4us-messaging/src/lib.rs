@@ -10,6 +10,8 @@ pub use wire::{Actor, Contract, Delivery, Envelope, valid_traceparent};
 pub use async_nats::jetstream::{
     AckKind, ErrorCode, consumer,
     context::{AccountErrorKind, GetStreamErrorKind},
+    message::StreamMessage,
+    publish::PublishAck,
     stream,
 };
 pub use async_nats::{

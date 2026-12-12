@@ -1,0 +1,91 @@
+{
+  "base": "inventory-shortage-notification-v1.json",
+  "cases": [
+    {"name": "normal", "expected": "accepted"},
+    {
+      "name": "operator replay",
+      "headers": {"Nats-Msg-Id": "replay-1-619aff27-2184-4346-ad4d-75619884dc06"},
+      "expected": "accepted"
+    },
+    {
+      "name": "higher protocol minor",
+      "envelope": {"protocolVersion": "1.1.0"},
+      "headers": {"Erp4us-Protocol-Version": "1.1.0"},
+      "expected": "unsupportedProtocol"
+    },
+    {
+      "name": "higher payload patch",
+      "envelope": {"schemaVersion": "1.0.1"},
+      "headers": {"Erp4us-Schema-Version": "1.0.1"},
+      "expected": "unsupportedSchema"
+    },
+    {
+      "name": "consistent foreign organization",
+      "envelope": {"organizationId": "847afe67-a7b1-4128-ab14-dec450c74b05"},
+      "headers": {"Erp4us-Organization-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
+      "expected": "scopeDenied"
+    },
+    {
+      "name": "consistent foreign tenant",
+      "subject": "v1.business.847afe67-a7b1-4128-ab14-dec450c74b05.inventory.event.notification.raised.v1",
+      "envelope": {
+        "tenantId": "847afe67-a7b1-4128-ab14-dec450c74b05",
+        "messageType": "v1.business.847afe67-a7b1-4128-ab14-dec450c74b05.inventory.event.notification.raised.v1"
+      },
+      "headers": {"Erp4us-Tenant-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
+      "expected": "scopeDenied"
+    },
+    {
+      "name": "unexpected service actor",
+      "envelope": {"actor": {"id": "847afe67-a7b1-4128-ab14-dec450c74b05", "kind": "service"}},
+      "expected": "producerDenied"
+    },
+    {
+      "name": "unexpected source",
+      "envelope": {"sourceService": "erp4us.registry"},
+      "headers": {"Erp4us-Source": "erp4us.registry"},
+      "expected": "producerDenied"
+    },
+    {
+      "name": "secret-like free text",
+      "payload": {"parameters": [{"name": "uncovered-materials", "value": "synthetic-secret-canary"}]},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "external link",
+      "payload": {"entity": {"kind": "material-plan", "ids": ["7f96b840-b4d6-4db4-b16d-445bbdb11af2"], "url": "https://external.example.test"}},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "duplicate localization key",
+      "payload": {"parameters": [{"name": "uncovered-materials", "value": 2}, {"name": "uncovered-materials", "value": 3}]},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "unknown code outside owner catalog",
+      "payload": {"code": "inventory.unknown"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "noncanonical occurrence UUID",
+      "payload": {"deduplicationKey": "7F96B840-B4D6-4DB4-B16D-445BBDB11AF2"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "wrong channel",
+      "payload": {"category": "technical-alert", "severity": "critical"},
+      "expected": "invalidWire"
+    },
+    {
+      "name": "correlation cannot cite the current event",
+      "envelope": {"correlationId": "619aff27-2184-4346-ad4d-75619884dc06"},
+      "headers": {"Erp4us-Correlation-Id": "619aff27-2184-4346-ad4d-75619884dc06"},
+      "expected": "invalidCorrelation"
+    },
+    {
+      "name": "replay key must have canonical sequence",
+      "headers": {"Nats-Msg-Id": "replay-01-619aff27-2184-4346-ad4d-75619884dc06"},
+      "expected": "invalidWire"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposed scoped notification event v1",
+  "allOf": [
+    {"$ref": "nats-envelope-v1.json"},
+    {
+      "type": "object",
+      "required": ["tenantId", "organizationId", "actor"],
+      "not": {"required": ["tracestate"]},
+      "properties": {
+        "protocolVersion": {"const": "1.0.0"},
+        "schemaVersion": {"const": "1.0.0"},
+        "sourceService": {"pattern": "^erp4us\\.[a-z][a-z0-9-]{0,62}$"},
+        "actor": {
+          "properties": {
+            "id": {"$ref": "nats-envelope-v1.json#/$defs/id"},
+            "kind": {"const": "service"}
+          }
+        },
+        "payload": {"$ref": "#/$defs/notification"}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "messageType": {"pattern": "^v1\\.business\\.[0-9a-f-]{36}\\.[a-z][a-z0-9-]{0,62}\\.event\\.notification\\.raised\\.v1$"},
+            "payload": {"properties": {"category": {"enum": ["business-alert", "task"]}}}
+          }
+        },
+        {
+          "properties": {
+            "messageType": {"pattern": "^v1\\.diagnostics\\.[0-9a-f-]{36}\\.[a-z][a-z0-9-]{0,62}\\.event\\.notification\\.critical\\.v1$"},
+            "payload": {"properties": {"category": {"const": "technical-alert"}, "severity": {"const": "critical"}}}
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "token": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"},
+    "notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "category", "severity", "entity", "parameters", "deduplicationKey"],
+      "properties": {
+        "code": {"type": "string", "maxLength": 127, "pattern": "^[a-z][a-z0-9-]{0,62}(\\.[a-z][a-z0-9-]{0,62})*$"},
+        "category": {"enum": ["business-alert", "technical-alert", "task"]},
+        "severity": {"enum": ["info", "success", "warning", "error", "critical"]},
+        "entity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ids"],
+          "properties": {
+            "kind": {"$ref": "#/$defs/token"},
+            "ids": {
+              "type": "array", "minItems": 1, "maxItems": 3,
+              "items": {"$ref": "nats-envelope-v1.json#/$defs/id"}
+            }
+          }
+        },
+        "parameters": {
+          "type": "array", "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "value"],
+            "properties": {
+              "name": {"$ref": "#/$defs/token"},
+              "value": {"type": ["boolean", "integer"], "minimum": 0, "maximum": 4294967295}
+            }
+          }
+        },
+        "deduplicationKey": {"$ref": "nats-envelope-v1.json#/$defs/id"}
+      }
+    }
+  }
+}

@@ -10,6 +10,8 @@ create_broker() {
             --env ORG_TEST_OWNER_A_PASSWORD --env ORG_TEST_OBSERVER_A_PASSWORD \
             --env ORG_TEST_OWNER_B_PASSWORD --env ORG_TEST_OBSERVER_B_PASSWORD \
             --env ORG_TEST_REPLACEMENT_A_PASSWORD \
+            --env NOTIFICATION_TEST_ADMIN_PASSWORD --env NOTIFICATION_TEST_PUBLISHER_PASSWORD \
+            --env NOTIFICATION_TEST_READER_PASSWORD \
             "$image" -c /test.conf -js -m 8222
     else
         docker create -p 127.0.0.1::4222 "$image" -js -m 8222
