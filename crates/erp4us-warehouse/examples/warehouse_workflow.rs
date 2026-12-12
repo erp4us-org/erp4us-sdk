@@ -3,9 +3,10 @@
 
 use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
-    AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, JournalBrowse, OrderLine,
-    OrderSettlementRequest, Placement, Request, ReserveStock, ReverseTransfer, SettleReservation,
-    StockSelection, Transfer, UpdateLocation, UpdateWarehouse,
+    AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
+    JournalBrowse, OrderLine, OrderSettlementRequest, Placement, Request, ReserveStock,
+    ReverseTransfer, SettleReservation, StockDirectoryBrowse, StockDirectoryQuery, StockSelection,
+    Transfer, UpdateLocation, UpdateWarehouse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,6 +59,9 @@ enum Action {
         warehouse_id: Uuid,
         selection: StockSelection,
     },
+    StockDirectory {
+        query: StockDirectoryQuery,
+    },
     Place {
         warehouse_id: Uuid,
         command: Placement,
@@ -92,9 +96,17 @@ enum Action {
         warehouse_id: Uuid,
         limit: Option<u8>,
     },
+    ExtendedJournal {
+        warehouse_id: Uuid,
+        limit: Option<u8>,
+    },
     Transfer {
         warehouse_id: Uuid,
         command: Transfer,
+    },
+    TransferBetweenWarehouses {
+        warehouse_id: Uuid,
+        command: CrossWarehouseTransfer,
     },
     ReverseTransfer {
         warehouse_id: Uuid,
@@ -129,7 +141,10 @@ fn run(
         Ok::<_, io::Error>(Response {
             status: reply.status,
             location: None,
-            body: serde_json::to_vec(&reply.body)?,
+            body: match reply.body {
+                Value::String(raw) => raw.into_bytes(),
+                value => serde_json::to_vec(&value)?,
+            },
         })
     });
     let mut client = Client::with_transport(&mut transport)?;
@@ -183,6 +198,16 @@ fn run(
             warehouse_id,
             selection,
         } => json!(client.stock(warehouse_id, &selection)?),
+        Action::StockDirectory { query } => {
+            let mut rows = Vec::new();
+            let mut next = Some(StockDirectoryBrowse::new(query)?);
+            while let Some(browse) = next {
+                let page = client.stock_directory(&browse)?;
+                rows.extend(page.rows);
+                next = page.next;
+            }
+            json!(rows)
+        }
         Action::Place {
             warehouse_id,
             command,
@@ -217,10 +242,27 @@ fn run(
             }
             json!(rows)
         }
+        Action::ExtendedJournal {
+            warehouse_id,
+            limit,
+        } => {
+            let mut rows = Vec::new();
+            let mut next = Some(JournalBrowse::new(limit)?);
+            while let Some(browse) = next {
+                let page = client.extended_journal(warehouse_id, &browse)?;
+                rows.extend(page.rows);
+                next = page.next;
+            }
+            json!(rows)
+        }
         Action::Transfer {
             warehouse_id,
             command,
         } => json!(client.transfer(warehouse_id, &command)?),
+        Action::TransferBetweenWarehouses {
+            warehouse_id,
+            command,
+        } => json!(client.transfer_between_warehouses(warehouse_id, &command)?),
         Action::ReverseTransfer {
             warehouse_id,
             transfer_id,

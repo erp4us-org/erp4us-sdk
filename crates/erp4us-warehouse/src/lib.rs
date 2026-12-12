@@ -1,10 +1,11 @@
 //! Scoped client for the Inventory owner's [warehouse HTTP API].
 //!
-//! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/inventory/warehouses-v1.md
+//! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/08811e72c56f73c3037f2bd8bd8cb2f7cf596532/services/inventory/warehouses-v1.md
 
 mod admission;
 mod browse;
 mod client;
+mod directory;
 mod journal;
 mod layout;
 mod order_settlement;
@@ -14,7 +15,12 @@ mod stock;
 pub use admission::{AdmitOrderLine, BinCommitment, OrderAdmission, OrderLine};
 pub use browse::{Browse, LocationPage, Page};
 pub use client::{Client, ClientError, Method, OwnerError, Request, Response, Scope};
+pub use directory::{
+    StockDirectoryBrowse, StockDirectoryQuery, StockDirectoryRow, StockOrder, StockPlacement,
+    StockSort,
+};
 pub use journal::{
+    CrossWarehouseTransfer, ExtendedMovement, ExtendedMovementEndpoint, ExtendedMovementKind,
     JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
     MovementReferences, ReverseTransfer, Transfer,
 };
@@ -52,6 +58,8 @@ pub enum ValidationError {
     Locations,
     BusinessReference,
     Reason,
+    StockDirectoryFilters,
+    SameWarehouse,
 }
 
 impl fmt::Display for ValidationError {

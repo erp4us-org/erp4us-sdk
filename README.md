@@ -59,7 +59,7 @@ and caching, and never retry writes automatically. The owner verifies the
 identity and grants for the selected scope.
 
 Run the example against the synthetic fixtures in the existing `warehouse-owner`
-CI job. With the clean Backend checkout at `9706b6a908406eb625e684ba43706588baa69ed7`
+CI job. With the clean Backend checkout at `08811e72c56f73c3037f2bd8bd8cb2f7cf596532`
 and the disposable Docker prerequisites:
 
 ```sh

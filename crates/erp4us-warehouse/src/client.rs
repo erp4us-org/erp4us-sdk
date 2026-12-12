@@ -1,10 +1,11 @@
 use crate::{
-    AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse,
-    LayoutRevision, Location, LocationDetail, LocationPage, Movement, MovementOutcome,
-    OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
-    Page, Placement, PlacementOutcome, Reservation, ReservationOutcome, ReserveStock,
-    ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
-    UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
+    AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
+    ExtendedMovement, JournalBrowse, LayoutRevision, Location, LocationDetail, LocationPage,
+    Movement, MovementOutcome, OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest,
+    OrderSettlementStatus, Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
+    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockDirectoryBrowse,
+    StockDirectoryRow, StockSelection, Transfer, UpdateLocation, UpdateWarehouse, ValidationError,
+    Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
@@ -88,6 +89,8 @@ pub enum ClientError<E> {
     WarehouseMismatch,
     /// Discard the partial traversal and start again from the first page.
     LayoutChanged,
+    /// This journal page contains a cross-warehouse transfer. Use `Client::extended_journal`.
+    UnsupportedJournalMovement,
 }
 
 impl<E> From<ValidationError> for ClientError<E> {
@@ -109,6 +112,9 @@ impl<E> fmt::Display for ClientError<E> {
                 formatter.write_str("warehouse cursor has a different resource")
             }
             Self::LayoutChanged => formatter.write_str("layout changed during location browse"),
+            Self::UnsupportedJournalMovement => {
+                formatter.write_str("warehouse journal contains a cross-warehouse transfer")
+            }
         }
     }
 }
@@ -365,6 +371,25 @@ where
         self.checked(stock.valid_for(warehouse_id, selection), stock)
     }
 
+    /// One committed stock directory page. Inventory authorizes the scoped read.
+    pub fn stock_directory(
+        &mut self,
+        browse: &StockDirectoryBrowse,
+    ) -> Result<Page<StockDirectoryRow, StockDirectoryBrowse>, ClientError<E>> {
+        if browse.scope.is_some_and(|scope| scope != self.scope) {
+            return Err(ClientError::ScopeMismatch);
+        }
+        let (_, wire) = self.exchange(
+            Method::Get,
+            "/v1/inventory/stock".into(),
+            Some(browse),
+            &[200],
+        )?;
+        browse
+            .page(wire, self.scope)
+            .ok_or(ClientError::InvalidResponse)
+    }
+
     /// Read the immutable admission of an explicitly identified Sales order line.
     pub fn order_admission(&mut self, line: OrderLine) -> Result<OrderAdmission, ClientError<E>> {
         let (_, admission): (_, OrderAdmission) =
@@ -530,13 +555,35 @@ where
         )
     }
 
-    /// Read one page of committed movements. Refresh from the start to see
-    /// new postings. Inventory verifies the scope; rows carry no scope echo.
+    /// Read one page of committed movements using the original journal types.
+    /// A page containing a cross-warehouse transfer returns
+    /// [`ClientError::UnsupportedJournalMovement`] without returning any rows.
     pub fn journal(
         &mut self,
         warehouse_id: Uuid,
         browse: &JournalBrowse,
     ) -> Result<Page<Movement, JournalBrowse>, ClientError<E>> {
+        let page = self.extended_journal(warehouse_id, browse)?;
+        let rows = page
+            .rows
+            .into_iter()
+            .map(ExtendedMovement::into_legacy)
+            .collect::<Option<_>>()
+            .ok_or(ClientError::UnsupportedJournalMovement)?;
+        Ok(Page {
+            rows,
+            next: page.next,
+        })
+    }
+
+    /// Read one page of committed movements, including cross-warehouse issues
+    /// and receipts. Refresh from the start for new postings. Inventory verifies
+    /// the scope; rows carry no scope echo.
+    pub fn extended_journal(
+        &mut self,
+        warehouse_id: Uuid,
+        browse: &JournalBrowse,
+    ) -> Result<Page<ExtendedMovement, JournalBrowse>, ClientError<E>> {
         self.check_continuation(browse.continuation.as_ref(), Some(warehouse_id))?;
         let (_, wire) = self.exchange(
             Method::Get,
@@ -563,22 +610,33 @@ where
         warehouse_id: Uuid,
         command: &Transfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        check_id(command.movement_id)?;
-        check_id(command.source_location_id)?;
-        check_id(command.destination_location_id)?;
-        check(
-            command.source_location_id != command.destination_location_id,
-            ValidationError::Locations,
-        )?;
-        check(
-            valid_name(&command.business_reference),
-            ValidationError::BusinessReference,
-        )?;
-        command.item.validate()?;
-        command.quantity.validate_posting()?;
+        command.validate(warehouse_id, warehouse_id)?;
         self.post_movement(
             format!("{}/stock-transfers", warehouse_path(warehouse_id)?),
             command.movement_id,
+            command,
+        )
+    }
+
+    /// Send one transfer between warehouses, using both reviewed layout
+    /// revisions. Retain the source warehouse, complete command, scope and
+    /// verified actor for manual replay after an uncertain result.
+    pub fn transfer_between_warehouses(
+        &mut self,
+        source_warehouse_id: Uuid,
+        command: &CrossWarehouseTransfer,
+    ) -> Result<MovementOutcome, ClientError<E>> {
+        command
+            .transfer
+            .validate(source_warehouse_id, command.destination_warehouse_id)?;
+        check_id(command.destination_warehouse_id)?;
+        check(
+            source_warehouse_id != command.destination_warehouse_id,
+            ValidationError::SameWarehouse,
+        )?;
+        self.post_movement(
+            format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
+            command.transfer.movement_id,
             command,
         )
     }
