@@ -1,0 +1,14 @@
+services:
+  mongo:
+    image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    ports:
+      - "127.0.0.1::27017"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 077
+        openssl rand -base64 48 > /tmp/fixture-key
+        mkdir /tmp/fixture-db
+        chown mongodb /tmp/fixture-db /tmp/fixture-key
+        exec gosu mongodb mongod --dbpath /tmp/fixture-db --replSet fixture --keyFile /tmp/fixture-key --bind_ip_all

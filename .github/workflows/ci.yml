@@ -140,17 +140,52 @@ jobs:
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 524a71aa42713a8da6215b724e6d31964a2a14ba
           python -B tests/contracts/job_forecast_fixture.py --owner-root backend-preview-owner \
             | node tests/contracts/job_forecast_reader.cjs
+  warehouse-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out the exact Inventory warehouse owner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: b648e4ecede8bdf3362ca305d1a6e6dc0e1759da
+          path: backend-warehouse-owner
+          persist-credentials: false
+      - name: Build the locked SDK example
+        run: cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+      - name: Build the locked Inventory owner
+        working-directory: backend-warehouse-owner
+        run: cargo build --locked -p inventory
+      - name: Exercise the SDK through real Inventory, scoped identity and MongoDB
+        env:
+          COMPOSE_PROJECT_NAME: sdk-warehouse-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 -B tests/integration/warehouse_workflow.py \
+            --owner-root backend-warehouse-owner \
+            --inventory backend-warehouse-owner/target/debug/inventory \
+            --example target/debug/examples/warehouse_workflow
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-warehouse-owner diff --exit-code -- Cargo.lock
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts]
+    needs: [rust, contracts, warehouse-owner]
     steps:
-      - name: Require both SDK validation lanes
+      - name: Require all SDK validation lanes
         env:
           RUST_RESULT: ${{ needs.rust.result }}
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s\n' "$RUST_RESULT" "$CONTRACTS_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s\n' "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
+          test "$WAREHOUSE_RESULT" = success
