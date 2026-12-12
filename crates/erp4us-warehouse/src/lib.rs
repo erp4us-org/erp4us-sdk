@@ -7,6 +7,7 @@ mod browse;
 mod client;
 mod journal;
 mod layout;
+mod order_settlement;
 mod reservation;
 mod stock;
 
@@ -20,6 +21,10 @@ pub use journal::{
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,
     UpdateWarehouse, Warehouse,
+};
+pub use order_settlement::{
+    BinSettlementEffect, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
+    SettleOrderLine,
 };
 pub use reservation::{
     Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,

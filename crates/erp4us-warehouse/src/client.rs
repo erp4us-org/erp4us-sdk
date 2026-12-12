@@ -1,8 +1,9 @@
 use crate::{
     AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse,
     LayoutRevision, Location, LocationDetail, LocationPage, Movement, MovementOutcome,
-    OrderAdmission, OrderLine, Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
-    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
+    OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
+    Page, Placement, PlacementOutcome, Reservation, ReservationOutcome, ReserveStock,
+    ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
     UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
@@ -52,6 +53,8 @@ pub enum OwnerError {
     NotFound,
     /// The owner does not distinguish reasons such as stale layout or insufficient stock.
     Conflict,
+    /// A legacy reservation owns the line. Returned only on settlement readback.
+    LegacyReservation,
     PayloadTooLarge,
     UnsupportedMediaType,
     Unavailable,
@@ -101,7 +104,7 @@ impl<E> fmt::Display for ClientError<E> {
             Self::Transport(_) => formatter.write_str("warehouse transport failed"),
             Self::Encode => formatter.write_str("could not encode warehouse request"),
             Self::InvalidResponse => formatter.write_str("invalid warehouse owner response"),
-            Self::ScopeMismatch => formatter.write_str("warehouse cursor has a different scope"),
+            Self::ScopeMismatch => formatter.write_str("warehouse request has a different scope"),
             Self::WarehouseMismatch => {
                 formatter.write_str("warehouse cursor has a different resource")
             }
@@ -367,6 +370,53 @@ where
         let (_, admission): (_, OrderAdmission) =
             self.exchange(Method::Get, line.path()?, None::<&()>, &[200])?;
         self.checked(admission.valid_for(line), admission)
+    }
+
+    /// Read the original admission, current layout revision and terminal decision
+    /// from one Inventory snapshot. A legacy claim is a distinct owner error.
+    pub fn order_settlement(
+        &mut self,
+        line: OrderLine,
+    ) -> Result<OrderSettlementStatus, ClientError<E>> {
+        let (_, status): (_, OrderSettlementStatus) = self
+            .exchange(
+                Method::Get,
+                format!("{}/settlement", line.path()?),
+                None::<&()>,
+                &[200],
+            )
+            .map_err(|error| match error {
+                ClientError::Owner(OwnerError::Conflict) => {
+                    ClientError::Owner(OwnerError::LegacyReservation)
+                }
+                other => other,
+            })?;
+        self.checked(status.valid_for(line), status)
+    }
+
+    /// Send one explicit terminal decision without retrying. On transport
+    /// failure, unavailability or invalid success response, read status or
+    /// manually replay the unchanged request with the original verified actor.
+    /// A write conflict does not identify which intent or owner precondition failed.
+    pub fn settle_order_line(
+        &mut self,
+        request: &OrderSettlementRequest,
+    ) -> Result<ReservationOutcome<OrderSettlement>, ClientError<E>> {
+        if request.scope != self.scope {
+            return Err(ClientError::ScopeMismatch);
+        }
+        check_id(request.actor)?;
+        request.command.validate()?;
+        let (status, result): (_, OrderSettlement) = self.exchange(
+            Method::Put,
+            format!("{}/settlement", request.line.path()?),
+            Some(&request.command),
+            &[200, 201],
+        )?;
+        self.checked(
+            result.actor == request.actor && result.intent == request.command && result.valid(),
+            ReservationOutcome::from_response(status, result),
+        )
     }
 
     /// Send once. Retain the original line, command, scope and verified actor
