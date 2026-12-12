@@ -94,7 +94,7 @@ def run_example(args, send):
                 consumer.kill()
 
 
-def verify(owner_root, request, exercise, token, reader_subject, foreign_scope, *, mongo=None):
+def verify(owner_root, request, exercise, token, reader_subject, foreign_scope):
     articles = {}
     classified = {}
     class_search = None
@@ -112,7 +112,7 @@ def verify(owner_root, request, exercise, token, reader_subject, foreign_scope, 
 
     # Reuse the pinned owner's live fixture: multiple sorts, ties, exact SKU,
     # mixed typed criteria, denial, and 129 registered/assigned bulk Articles.
-    exercise(seed, mongo=mongo)
+    exercise(seed)
     class_path, first = class_search
     segments = class_path.split("/")
     thread, material, _ = first["criteria"]

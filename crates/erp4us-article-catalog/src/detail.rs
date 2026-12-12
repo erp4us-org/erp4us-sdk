@@ -58,10 +58,13 @@ impl RenameArticle {
         if !valid_name(&name) {
             return Err(ValidationError::Name);
         }
-        // The owner enforces the revision bounds and increments it atomically.
+        let revision = detail.article.revision;
+        if revision == 0 || revision == u32::MAX {
+            return Err(ValidationError::Revision);
+        }
         Ok(Self {
             id: detail.article.id,
-            expected_revision: detail.article.revision,
+            expected_revision: revision,
             name,
         })
     }

@@ -98,7 +98,8 @@ python3 -B tests/integration/article_catalog_workflow.py "$OWNER_CHECKOUT" \
 The driver checks the actual SDK requests and responses against the immutable
 OpenAPI schemas. It verifies both searches with more than 128 matches, order
 including exact SKU priority, terminal and empty pages, scope denial, and
-detail/registration/rename/readback including stale revision rejection.
+validation errors, plus detail/registration/rename/readback including stale
+revision rejection.
 
 ### Historical #521 replay
 

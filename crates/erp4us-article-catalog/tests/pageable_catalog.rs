@@ -86,7 +86,7 @@ fn complete_empty_invalid_and_unavailable_are_distinct() {
 
 #[test]
 fn rename_uses_the_article_revision_read_from_detail() {
-    let detail: ArticleDetail = from_value(json!({
+    let mut detail: ArticleDetail = from_value(json!({
         "id": ID, "sku": "CAT-MOTOR", "name": "Motor", "revision": 7,
         "tenant_id": Uuid::from_u128(1), "organization_id": Uuid::from_u128(2),
         "created_by": Uuid::from_u128(3), "schema_version": 1,
@@ -108,4 +108,22 @@ fn rename_uses_the_article_revision_read_from_detail() {
         json!({"expectedRevision":7,"name":"Conveyor motor"})
     );
     assert_eq!(OwnerError::from_status(409), OwnerError::Conflict);
+    for (revision, valid) in [
+        (0, false),
+        (1, true),
+        (u32::MAX - 1, true),
+        (u32::MAX, false),
+    ] {
+        detail.article.revision = revision;
+        match RenameArticle::new(&detail, "Conveyor motor".into()) {
+            Ok(request) => {
+                assert!(valid);
+                assert_eq!(to_value(request).unwrap()["expectedRevision"], revision);
+            }
+            Err(error) => {
+                assert!(!valid);
+                assert_eq!(error, ValidationError::Revision);
+            }
+        }
+    }
 }
