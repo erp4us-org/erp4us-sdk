@@ -1,0 +1,42 @@
+//! Read-only client for the Procurement owner's issued v1 purchase evidence.
+
+mod client;
+mod receipt;
+mod values;
+
+pub use client::{Client, Error, OwnerError, ReadError};
+pub use erp4us_owner_http::{Method, Request, Response, Scope, ScopedTransport};
+pub use receipt::{PurchaseReceiptSource, PurchaseReceiptSourceLine, RECEIPT_SOURCE_MAX_BYTES};
+pub use values::{Pieces, PurchaseLineKey, Unit};
+
+use serde::{Deserialize, Deserializer, de};
+use uuid::Uuid;
+
+fn id<'de, D: Deserializer<'de>>(input: D) -> Result<Uuid, D::Error> {
+    let text = String::deserialize(input)?;
+    Uuid::try_parse(&text)
+        .ok()
+        .filter(|id| {
+            !id.is_nil()
+                && id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) == text.as_str()
+        })
+        .ok_or_else(|| de::Error::custom("expected a nonzero canonical UUID"))
+}
+
+fn code(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn sku(value: &str) -> bool {
+    code(value, 64)
+}
+
+fn pin(value: &str) -> bool {
+    (1..=32).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
