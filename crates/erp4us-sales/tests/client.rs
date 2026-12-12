@@ -1,7 +1,8 @@
 use erp4us_sales::{
-    Client, ConfirmOrder, CreateDraft, DIRECTORY_PATH, DirectoryFilter, DirectoryQuery, Error,
-    Method, ORDERS_PATH, Order, OrderNumber, OrderState, Request, Response, SalesResponse, Scope,
-    ScopedTransport, ValidationError,
+    Client, ConfirmOrder, ConvertQuotation, CreateDraft, DIRECTORY_PATH, DirectoryFilter,
+    DirectoryQuery, Error, Method, ORDERS_PATH, Order, OrderNumber, OrderState, QUOTATIONS_PATH,
+    QuotationNumber, QuotationQuery, Request, Response, SalesResponse, Scope, ScopedTransport,
+    ValidationError,
 };
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
@@ -16,6 +17,8 @@ const SCOPE: Scope = Scope {
     organization_id: Uuid::from_u128(2),
 };
 const NUMBER: &str = "SO-00000001";
+const QUOTE: Uuid = Uuid::from_u128(60);
+const SQ: &str = "SQ-00000001";
 
 fn draft(id: Uuid) -> Value {
     let address =
@@ -56,6 +59,162 @@ fn confirm_command() -> ConfirmOrder {
         command_id: Uuid::from_u128(50),
         expected_revision: NonZeroU32::MIN,
     }
+}
+
+fn converted() -> Value {
+    let mut order = draft(ORDER);
+    order["source_quotation"] = json!({"id":QUOTE,"quotation_number":SQ,"accepted_revision":3});
+    order
+}
+
+fn quotation(id: Uuid) -> Value {
+    let order = draft(ORDER);
+    json!({
+        "id":id,"status":"accepted","revision":4,
+        "created_at":"2026-12-11T09:00:00Z","updated_at":"2026-12-11T10:01:00Z",
+        "offer":{
+            "customer":order["customer"],"line":order["line"],"currency":"EUR","total":"1000.10"
+        },
+        "quotation_number":SQ,"issued_at":"2026-12-11T09:30:00Z","issued_by":CUSTOMER,
+        "valid_until":"2026-12-12T00:00:00Z","issued_revision":2,
+        "decision":{"outcome":"accepted","decided_at":"2026-12-11T10:00:00Z","recorded_by":CUSTOMER,"revision":3},
+        "conversion":{"order_id":ORDER,"converted_at":"2026-12-11T10:01:00Z","converted_by":CUSTOMER}
+    })
+}
+
+#[test]
+fn uncertain_conversion_sends_once_and_can_read_back_or_replay_the_same_command() {
+    let body = json!({"expected_revision":3,"command_id":EVENT,"order_id":ORDER});
+    let command: ConvertQuotation = serde_json::from_value(body.clone()).unwrap();
+    let mut statuses = [Err("lost reply"), Ok(200)].into_iter();
+    let mut client = Client::new(SCOPE, |scope, request| {
+        assert_eq!(scope, SCOPE);
+        match request.method {
+            Method::Post => {
+                assert_eq!(
+                    request.path,
+                    format!("{QUOTATIONS_PATH}/{QUOTE}/conversion")
+                );
+                assert_eq!(request.body.as_ref(), Some(&body));
+                Ok::<_, &str>(reply(statuses.next().unwrap()?, converted(), &[]))
+            }
+            Method::Get if request.path == format!("{QUOTATIONS_PATH}/{QUOTE}") => {
+                Ok(reply(200, quotation(QUOTE), &[]))
+            }
+            Method::Get => {
+                assert_eq!(request.path, format!("{ORDERS_PATH}/{ORDER}"));
+                let mut order = confirmed();
+                order["source_quotation"] = converted()["source_quotation"].clone();
+                Ok(reply(200, order, &[]))
+            }
+            other => panic!("unexpected method: {other:?}"),
+        }
+    });
+    assert!(matches!(
+        client.convert_quotation(QUOTE, &command),
+        Err(Error::Transport(_))
+    ));
+    let quote = client.quotation(QUOTE).unwrap();
+    assert_eq!(serde_json::to_value(&quote).unwrap(), quotation(QUOTE));
+    let erp4us_sales::QuotationState::Accepted {
+        conversion: Some(conversion),
+        ..
+    } = quote.state
+    else {
+        panic!("missing conversion evidence");
+    };
+    let current = client.order(conversion.order_id).unwrap();
+    assert!(matches!(current.state, OrderState::Confirmed { .. }));
+    let replay = client.convert_quotation(QUOTE, &command).unwrap();
+    assert_eq!(replay.source_quotation, current.source_quotation);
+    assert_eq!(serde_json::to_value(replay).unwrap(), converted());
+    assert!(statuses.next().is_none());
+}
+
+#[test]
+fn rejects_conversion_replies_without_matching_draft_and_source() {
+    let command: ConvertQuotation =
+        serde_json::from_value(json!({"expected_revision":3,"command_id":EVENT,"order_id":ORDER}))
+            .unwrap();
+    let mut wrong_source = converted();
+    wrong_source["source_quotation"]["accepted_revision"] = json!(4);
+    let mut malformed_source = converted();
+    malformed_source["source_quotation"]["quotation_number"] = json!("SO-00000001");
+    for (response, headers) in [
+        (draft(ORDER), vec![]),
+        (wrong_source, vec![]),
+        (malformed_source, vec![]),
+        (converted(), vec![NUMBER.as_bytes()]),
+    ] {
+        let mut client = Client::new(SCOPE, |_, _| {
+            Ok::<_, ()>(reply(201, response.clone(), &headers))
+        });
+        assert!(matches!(
+            client.convert_quotation(QUOTE, &command),
+            Err(Error::InvalidResponse)
+        ));
+    }
+}
+
+#[test]
+fn quotation_pages_bind_scope_and_exclusive_uuid_cursor() {
+    let query = QuotationQuery::new(Some(1)).unwrap();
+    let mut calls = 0;
+    let mut client = Client::new(SCOPE, |_, request| {
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(request.path, QUOTATIONS_PATH);
+        calls += 1;
+        if calls == 1 {
+            assert_eq!(request.query, Some(json!({"limit":1})));
+            return Ok::<_, ()>(reply(
+                200,
+                json!({"items":[quotation(QUOTE)],"next_after":QUOTE}),
+                &[],
+            ));
+        }
+        assert_eq!(request.query, Some(json!({"limit":1,"after":QUOTE})));
+        Ok(reply(
+            200,
+            json!({"items":[quotation(QUOTE)],"next_after":null}),
+            &[],
+        ))
+    });
+    let page = client.quotations(&query).unwrap();
+    assert_eq!(page.next_after(), Some(QUOTE));
+    let mut foreign = Client::new(
+        Scope {
+            organization_id: CUSTOMER,
+            ..SCOPE
+        },
+        |_, _| -> Result<SalesResponse, ()> { panic!("a foreign page must not send") },
+    );
+    assert!(matches!(
+        foreign.next_quotation_page(&page),
+        Err(Error::InvalidInput(ValidationError::Scope))
+    ));
+    assert!(matches!(
+        client.next_quotation_page(&page),
+        Err(Error::InvalidResponse)
+    ));
+    assert!(QuotationQuery::new(Some(51)).is_err());
+}
+
+#[test]
+fn rejects_inconsistent_decision_evidence_and_invalid_sq_numbers() {
+    let mut invalid = quotation(QUOTE);
+    invalid["decision"]["outcome"] = json!("declined");
+    let mut client = Client::new(SCOPE, |_, _| Ok::<_, ()>(reply(200, invalid.clone(), &[])));
+    assert!(matches!(
+        client.quotation(QUOTE),
+        Err(Error::InvalidResponse)
+    ));
+    for number in [NUMBER, "SQ-00000000", "SQ-000000001", "SQ-00000001\n"] {
+        assert!(number.parse::<QuotationNumber>().is_err(), "{number:?}");
+    }
+    assert_eq!(
+        "SQ-100000000".parse::<QuotationNumber>().unwrap().as_str(),
+        "SQ-100000000"
+    );
 }
 
 #[test]

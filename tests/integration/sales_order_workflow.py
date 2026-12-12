@@ -26,6 +26,7 @@ ERRORS = {
 
 
 def run_example(example, port, scope, bearer, operation, statuses, *, lose_reply=False):
+    """Return the last HTTP status and the SDK result, or the lost exchange."""
     headers = dict(zip(("X-Erp4us-Tenant", "X-Erp4us-Organization"), scope))
     command = {"scope": dict(zip(("tenant_id", "organization_id"), scope)), **operation}
     with subprocess.Popen([example], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -34,31 +35,58 @@ def run_example(example, port, scope, bearer, operation, statuses, *, lose_reply
             process.stdin.write(json.dumps(command) + "\n")
             process.stdin.flush()
             last_request = None
-            for status in statuses:
+            for expected in statuses:
                 assert select.select([process.stdout], [], [], 17)[0], "Sales SDK fixture stalled"
                 outgoing = json.loads(process.stdout.readline())
                 assert len(outgoing["headers"]) == 2 and dict(outgoing["headers"]) == headers
                 last_request = outgoing["request"]
                 reply = exchange(port, last_request, headers, bearer, raw_body=True,
                                  response_headers=(NUMBER_HEADER,))
-                assert reply["status"] == status, (operation["action"], status, reply["status"])
+                status = reply["status"]
+                allowed = (expected,) if isinstance(expected, int) else expected
+                assert status in allowed, (operation["action"], allowed, status)
                 reply["order_number_headers"] = reply.pop("headers")[NUMBER_HEADER]
                 if not lose_reply:
                     process.stdin.write(json.dumps(reply) + "\n")
                     process.stdin.flush()
             stdout, stderr = process.communicate(timeout=5)
-            error = "Sales transport failed" if lose_reply else ERRORS.get(statuses[-1])
+            error = "Sales transport failed" if lose_reply else ERRORS.get(status)
             if error:
                 assert process.returncode == 1 and not stdout and stderr == error + "\n"
                 if lose_reply:
                     # The owner answered; the SDK saw EOF and did not send a second request.
-                    return last_request, json.loads(reply["body"]), reply["order_number_headers"]
-                return None
+                    return status, (last_request, json.loads(reply["body"]), reply["order_number_headers"])
+                return status, None
             assert process.returncode == 0 and not stderr
-            return json.loads(stdout)["result"]
+            return status, json.loads(stdout)["result"]
         finally:
             if process.poll() is None:
                 process.kill()
+
+
+def catalog_environment(identity, uris, scratch):
+    scope = identity.TENANT, identity.ORGANIZATION
+    aliases = scratch / "catalog-hosts"
+    # The pinned Sales binary uses the owner's Compose names and ports.
+    # Resolve both to loopback in this process only, without modifying system hosts.
+    aliases.write_text("master-data localhost\nmanufacturing localhost\n")
+    return {
+        **os.environ,
+        "HOSTALIASES": str(aliases),
+        "ERP4US_IDENTITY_POLICY": str(identity.DIRECTORY / "identity-policy.json"),
+        "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
+        "SALES_MONGODB_URI": uris["sales"],
+        "MASTER_DATA_MONGODB_URI": uris["master_data"],
+        "MANUFACTURING_MONGODB_URI": uris["manufacturing"],
+        "ERP4US_SEED_TENANT": scope[0], "ERP4US_SEED_ORGANIZATION": scope[1],
+        "ERP4US_SEED_ACTOR": identity.ACTOR,
+    }
+
+
+def seed_catalogs(master_data, manufacturing, env):
+    for binary, action in [(master_data, "seed-preview-partners"), (manufacturing, "seed-preview")]:
+        run = subprocess.run([binary, action], env=env, capture_output=True, timeout=35)
+        assert run.returncode == 0, f"Pinned owner seed failed: {action}"
 
 
 def exercise(identity, example, sales, master_data, manufacturing, uris, db, scratch):
@@ -71,25 +99,8 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
     for grant in policy["principals"]["synthetic-admission-operator"]["grants"]:
         grant["permissions"].append("sales.order.confirm")
     policy_path.write_text(json.dumps(policy))
-    aliases = scratch / "catalog-hosts"
-    # The pinned Sales binary uses the owner's Compose names and ports.
-    # Resolve both to loopback in this process only, without modifying system hosts.
-    aliases.write_text("master-data localhost\nmanufacturing localhost\n")
-    env = {
-        **os.environ,
-        "HOSTALIASES": str(aliases),
-        "ERP4US_IDENTITY_POLICY": str(policy_path),
-        "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
-        "SALES_MONGODB_URI": uris["sales"],
-        "MASTER_DATA_MONGODB_URI": uris["master_data"],
-        "MANUFACTURING_MONGODB_URI": uris["manufacturing"],
-        "ERP4US_SEED_TENANT": scope[0], "ERP4US_SEED_ORGANIZATION": scope[1],
-        "ERP4US_SEED_ACTOR": identity.ACTOR,
-    }
-
-    for binary, action in [(master_data, "seed-preview-partners"), (manufacturing, "seed-preview")]:
-        run = subprocess.run([binary, action], env=env, capture_output=True, timeout=35)
-        assert run.returncode == 0, f"Pinned owner seed failed: {action}"
+    env = catalog_environment(identity, uris, scratch)
+    seed_catalogs(master_data, manufacturing, env)
 
     writer = identity.token()
     observer = identity.token(subject="synthetic-sales-observer")
@@ -97,8 +108,9 @@ def exercise(identity, example, sales, master_data, manufacturing, uris, db, scr
     headers = dict(zip(("X-Erp4us-Tenant", "X-Erp4us-Organization"), scope))
 
     def run(action, *statuses, selected=scope, actor=writer, lose_reply=False, **fields):
-        return run_example(example, sales_port, selected, actor, {"action": action, **fields},
-                           statuses, lose_reply=lose_reply)
+        _, result = run_example(example, sales_port, selected, actor, {"action": action, **fields},
+                                statuses, lose_reply=lose_reply)
+        return result
 
     def directory(filter=None, *, limit=50, statuses=(200,), **context):
         return run("directory", *statuses, filter=filter, limit=limit, **context)

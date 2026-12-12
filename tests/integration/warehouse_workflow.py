@@ -39,6 +39,7 @@ ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
 WAREHOUSES = "/v1/inventory/warehouses"
 ADMISSIONS = "/v1/inventory/order-admissions/"
 SALES = "/v1/sales/orders/"
+QUOTATIONS = "/v1/sales/quotations"
 ARTICLES = "/v1/articles"
 PARTNERS = "/v1/partners"
 
@@ -113,8 +114,9 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     path = outgoing["path"]
-    assert path in (WAREHOUSES, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory") or path.startswith(
-        (WAREHOUSES + "/", ADMISSIONS, SALES)
+    assert path in (WAREHOUSES, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory",
+                    QUOTATIONS) or path.startswith(
+        (WAREHOUSES + "/", ADMISSIONS, SALES, QUOTATIONS + "/")
     )
     if outgoing.get("query"):
         path += "?" + urlencode(outgoing["query"])
