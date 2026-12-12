@@ -33,10 +33,10 @@ DETAIL = "/v1/articles/{id}"
 
 
 class Contract:
-    def __init__(self, owner_root):
+    def __init__(self, owner_root, revision=OWNER):
         def blob(path):
             return subprocess.check_output(
-                ["git", "-C", owner_root, "show", f"{OWNER}:{path}"], timeout=10,
+                ["git", "-C", owner_root, "show", f"{revision}:{path}"], timeout=10,
             )
 
         self.spec = yaml.safe_load(blob(OPENAPI))
@@ -71,7 +71,7 @@ class Contract:
         self.validate(f"{response_pointer}/content/{media}/schema", body)
 
 
-def run_example(example, scope, args, send):
+def run_example(example, scope, args, send, *, initial=None, max_exchanges=20):
     command = [example, *args] if example else [
         "cargo", "run", "--quiet", "--locked", "-p", "erp4us-article-catalog",
         "--example", "catalog_workflow", "--", *args,
@@ -81,9 +81,10 @@ def run_example(example, scope, args, send):
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=display, text=True,
     ) as consumer:
         try:
-            consumer.stdin.write(json.dumps(dict(zip(("tenant_id", "organization_id"), scope))) + "\n")
+            selectors = dict(zip(("tenant_id", "organization_id"), scope))
+            consumer.stdin.write(json.dumps({**(initial or {}), **selectors}) + "\n")
             consumer.stdin.flush()
-            for _ in range(20):
+            for _ in range(max_exchanges):
                 ready, _, _ = select.select([consumer.stdout], [], [], 90)
                 assert ready, "Rust workflow did not produce its next request"
                 line = consumer.stdout.readline()
@@ -100,9 +101,11 @@ def run_example(example, scope, args, send):
                 consumer.stdin.flush()
             else:
                 raise AssertionError("Rust workflow did not finish")
-            assert consumer.wait(timeout=10) in (0, 1)
+            code = consumer.wait(timeout=10)
             display.seek(0)
-            return consumer.returncode, display.read()
+            message = display.read()
+            assert code in (0, 1), message
+            return code, message
         finally:
             if consumer.poll() is None:
                 consumer.kill()
@@ -124,7 +127,7 @@ def loopback_request(port, path, data, method, bearer, headers):
         conn.close()
 
 
-def verify(owner_root, port, example, request, exercise, identity, reader_subject):
+def verify(owner_root, port, example, request, exercise, identity, reader_subject, revision=OWNER):
     articles = {}
     classified = {}
     class_search = None
@@ -150,7 +153,7 @@ def verify(owner_root, port, example, request, exercise, identity, reader_subjec
     reader = identity.token(subject=reader_subject)
     writer = identity.token()
     no_article_read = identity.token(subject="synthetic-classification-reader")
-    contract = Contract(owner_root)
+    contract = Contract(owner_root, revision)
     text = sorted((row for row in articles.values() if row["name"].endswith(" bolt")),
                   key=lambda row: (row["name"], row["sku"]))
     facets = [row for row in text if row["name"] == "Standard brass bolt" or row["sku"].endswith("-BRASS")]
@@ -306,7 +309,7 @@ def verify(owner_root, port, example, request, exercise, identity, reader_subjec
           "stale rename, lost write reply and readback passed")
 
 
-def test_owner(root, port, example):
+def test_owner(root, port, example, revision=OWNER):
     # The pinned fixture only talks to loopback. Prevent it loading .env.
     os.environ["ERP4US_TEST_ENV_FILE"] = os.devnull
     os.environ["ERP4US_PORT"] = str(port)
@@ -316,7 +319,7 @@ def test_owner(root, port, example):
     from smoke import request, wait_until_ready
 
     wait_until_ready()
-    verify(root, port, example, request, exercise, identity_fixture, CATALOG_READER)
+    verify(root, port, example, request, exercise, identity_fixture, CATALOG_READER, revision)
 
 
 def main():
