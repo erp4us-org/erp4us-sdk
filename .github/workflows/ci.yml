@@ -236,11 +236,54 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-settlement-owner diff --exit-code -- Cargo.lock
+  sales-order-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out Sales, Master Data, Manufacturing and Inventory at Backend #537
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: 0936a48a2cb0768558880343340fa1006be3b109
+          path: backend-sales-owner
+          persist-credentials: false
+      - name: Build the SDK workflow examples
+        run: |
+          cargo build --locked -p erp4us-sales --example sales_orders
+          cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+      - name: Build the pinned owners with their committed lock
+        working-directory: backend-sales-owner
+        run: cargo build --locked -p sales -p master-data -p manufacturing -p inventory
+      - name: Exercise Sales and warehouse compatibility through the pinned owners
+        env:
+          COMPOSE_PROJECT_NAME: sdk-sales-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 -B tests/integration/sales_order_workflow.py \
+            --owner-root backend-sales-owner \
+            --sales backend-sales-owner/target/debug/sales \
+            --master-data backend-sales-owner/target/debug/master-data \
+            --manufacturing backend-sales-owner/target/debug/manufacturing \
+            --inventory backend-sales-owner/target/debug/inventory \
+            --example target/debug/examples/sales_orders \
+            --warehouse-example target/debug/examples/warehouse_workflow
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-sales-owner diff --exit-code -- Cargo.lock
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, order-settlement-owner]
+    needs: [rust, contracts, warehouse-owner, order-settlement-owner, sales-order-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -248,9 +291,12 @@ jobs:
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
+          SALES_RESULT: ${{ needs.sales-order-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s\n' "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s order-settlement-owner=%s sales-order-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
           test "$SETTLEMENT_RESULT" = success
+          test "$SALES_RESULT" = success
