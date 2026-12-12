@@ -44,7 +44,7 @@ PARTNERS = "/v1/partners"
 
 
 @contextmanager
-def replica_set():
+def replica_set(extra_owners=()):
     if not os.getenv("COMPOSE_PROJECT_NAME"):
         raise RuntimeError("Set COMPOSE_PROJECT_NAME for the disposable warehouse fixture")
     shell = COMPOSE + ["exec", "-T", "mongo", "mongosh", "--quiet", "--nodb", "--file", "/dev/stdin"]
@@ -72,8 +72,13 @@ def replica_set():
         address = subprocess.check_output(COMPOSE + ["port", "mongo", "27017"], text=True, timeout=10).strip()
         assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address), "fixture must be published on loopback"
         port = int(address.rsplit(":", 1)[1])
-        bootstrap, inventory_password, sales_password, master_data_password = (
-            secrets.token_hex(32) for _ in range(4)
+        bootstrap = secrets.token_hex(32)
+        passwords = {owner: secrets.token_hex(32)
+                     for owner in ("inventory", "sales", "master_data", *extra_owners)}
+        users = "\n".join(
+            f'admin.createUser({{user:"fixture-{owner}",pwd:"{password}",'
+            f'roles:[{{role:"readWrite",db:"{owner}"}}]}});'
+            for owner, password in passwords.items()
         )
         mongo(f'''
             const admin = new Mongo("{SHELL_URI}").getDB("admin");
@@ -86,18 +91,12 @@ def replica_set():
             }}
             admin.createUser({{user:"bootstrap",pwd:"{bootstrap}",roles:["root"]}});
             admin.auth("bootstrap","{bootstrap}");
-            admin.createUser({{user:"fixture-inventory",pwd:"{inventory_password}",
-                              roles:[{{role:"readWrite",db:"inventory"}}]}});
-            admin.createUser({{user:"fixture-sales",pwd:"{sales_password}",
-                              roles:[{{role:"readWrite",db:"sales"}}]}});
-            admin.createUser({{user:"fixture-master_data",pwd:"{master_data_password}",
-                              roles:[{{role:"readWrite",db:"master_data"}}]}});
+            {users}
         ''')
         uris = {
             owner: (f"mongodb://fixture-{owner}:{password}@{address}/"
                     "?authSource=admin&directConnection=true&serverSelectionTimeoutMS=5000")
-            for owner, password in [("inventory", inventory_password), ("sales", sales_password),
-                                    ("master_data", master_data_password)]
+            for owner, password in passwords.items()
         }
 
         def db(script, owner="inventory"):
@@ -109,12 +108,12 @@ def replica_set():
         subprocess.run(COMPOSE + ["down", "--volumes"], check=True, timeout=60)
 
 
-def exchange(port, outgoing, headers, bearer, *, raw_body=False):
+def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_headers=()):
     headers = {"Accept": "application/json", **headers}
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     path = outgoing["path"]
-    assert path in (WAREHOUSES, ARTICLES, PARTNERS) or path.startswith(
+    assert path in (WAREHOUSES, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory") or path.startswith(
         (WAREHOUSES + "/", ADMISSIONS, SALES)
     )
     if outgoing.get("query"):
@@ -134,7 +133,13 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False):
         if reply.status in (200, 201):
             assert reply.getheader("Content-Type").split(";")[0] == "application/json"
         if raw_body:
-            return {"status": reply.status, "body": raw.decode("utf-8")}
+            result = {"status": reply.status, "body": raw.decode("utf-8")}
+            if response_headers:
+                result["headers"] = {
+                    name: [value for key, value in reply.getheaders() if key.lower() == name.lower()]
+                    for name in response_headers
+                }
+            return result
         body = json.loads(raw) if raw else None
         return {"status": reply.status, "body": body}
     finally:
@@ -189,9 +194,9 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
 
 
 @contextmanager
-def owner_http(command, env):
+def owner_http(command, env, *, port=0):
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", port))
         port = sock.getsockname()[1]
     with subprocess.Popen(command, env={**env, "ERP4US_BIND": f"127.0.0.1:{port}"}) as process:
         try:

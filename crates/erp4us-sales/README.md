@@ -27,3 +27,36 @@ every `Sales-Order-Number` occurrence, case-insensitively, in
 `SalesResponse::order_number_headers`. A legacy confirmation has no header.
 Sales enforces authorization: its v1 order bodies have no scope or actor to
 echo back to the SDK. Log error categories only.
+
+## Live owner check
+
+The `sales-order-owner` CI job uses real Sales, Master Data, Manufacturing and
+Inventory binaries built with the #537 lock and an isolated MongoDB replica
+set. It exercises the SDK's draft and confirmation replay after lost replies,
+search filters and pagination, scope denials, and numbered and legacy
+readback after restarting Sales. It also reruns the warehouse admission and
+settlement scenario against the same Sales version. The Sales HTTP test
+observes the durable confirmation and event identity; it does not run the
+Sales JetStream relay.
+
+For a disposable Linux runner with the pinned Rust toolchain, Docker and an
+assigned `COMPOSE_PROJECT_NAME`, use a clean `$OWNER_CHECKOUT` at the commit
+linked above. The owners' catalog endpoints use loopback ports 8080 and 8090
+in this test; those ports must be free.
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+cargo build --locked -p erp4us-sales --example sales_orders
+cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+CARGO_TARGET_DIR="$TMPDIR/sales-owner-target" \
+  cargo build --locked --manifest-path "$OWNER_CHECKOUT/Cargo.toml" \
+    -p sales -p master-data -p manufacturing -p inventory
+python3 -B tests/integration/sales_order_workflow.py \
+  --owner-root "$OWNER_CHECKOUT" \
+  --sales "$TMPDIR/sales-owner-target/debug/sales" \
+  --master-data "$TMPDIR/sales-owner-target/debug/master-data" \
+  --manufacturing "$TMPDIR/sales-owner-target/debug/manufacturing" \
+  --inventory "$TMPDIR/sales-owner-target/debug/inventory" \
+  --example "$CARGO_TARGET_DIR/debug/examples/sales_orders" \
+  --warehouse-example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow"
+```
