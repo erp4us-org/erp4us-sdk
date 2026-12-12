@@ -148,26 +148,27 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Check out the exact Inventory warehouse owner
+      - name: Check out the exact Inventory and Sales owners
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: erp4us-org/erp4us
-          # Inventory #531: located allocation and terminal settlement.
-          ref: a3a42bb3d672fad46011e527a50b197c449217df
+          # Backend #533: located Sales order admission.
+          ref: 9706b6a908406eb625e684ba43706588baa69ed7
           path: backend-warehouse-owner
           persist-credentials: false
       - name: Build the locked SDK example
         run: cargo build --locked -p erp4us-warehouse --example warehouse_workflow
-      - name: Build the locked Inventory owner
+      - name: Build the locked Inventory and Sales owners
         working-directory: backend-warehouse-owner
-        run: cargo build --locked -p inventory
-      - name: Exercise the SDK through real Inventory, scoped identity and MongoDB
+        run: cargo build --locked -p inventory -p sales
+      - name: Exercise the SDK through real Inventory, Sales, scoped identity and MongoDB
         env:
           COMPOSE_PROJECT_NAME: sdk-warehouse-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           python3 -B tests/integration/warehouse_workflow.py \
             --owner-root backend-warehouse-owner \
             --inventory backend-warehouse-owner/target/debug/inventory \
+            --sales backend-warehouse-owner/target/debug/sales \
             --example target/debug/examples/warehouse_workflow
       - name: Verify both standalone locks
         if: always()
