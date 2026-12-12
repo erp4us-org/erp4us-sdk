@@ -100,3 +100,12 @@ pub(crate) fn check_limit(limit: Option<u8>) -> Result<(), ValidationError> {
         ValidationError::Limit,
     )
 }
+
+/// Check the owner's wire format without interpreting the opaque position.
+pub(crate) fn valid_stock_cursor(after: &str) -> bool {
+    (10..=1024).contains(&after.len())
+        && after.len().is_multiple_of(2)
+        && after
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}

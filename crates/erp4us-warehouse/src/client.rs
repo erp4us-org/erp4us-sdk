@@ -1,10 +1,11 @@
 use crate::{
-    AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, JournalBrowse,
-    LayoutRevision, Location, LocationDetail, LocationPage, Movement, MovementOutcome,
-    OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
-    Page, Placement, PlacementOutcome, Reservation, ReservationOutcome, ReserveStock,
-    ReverseTransfer, SettleReservation, Settlement, Stock, StockSelection, Transfer,
-    UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
+    AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
+    JournalBrowse, LayoutRevision, Location, LocationDetail, LocationPage, Movement,
+    MovementOutcome, OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest,
+    OrderSettlementStatus, Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
+    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockDirectoryBrowse,
+    StockDirectoryRow, StockSelection, Transfer, UpdateLocation, UpdateWarehouse, ValidationError,
+    Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
@@ -365,6 +366,25 @@ where
         self.checked(stock.valid_for(warehouse_id, selection), stock)
     }
 
+    /// One committed stock directory page. Inventory authorizes the scoped read.
+    pub fn stock_directory(
+        &mut self,
+        browse: &StockDirectoryBrowse,
+    ) -> Result<Page<StockDirectoryRow, StockDirectoryBrowse>, ClientError<E>> {
+        if browse.scope.is_some_and(|scope| scope != self.scope) {
+            return Err(ClientError::ScopeMismatch);
+        }
+        let (_, wire) = self.exchange(
+            Method::Get,
+            "/v1/inventory/stock".into(),
+            Some(browse),
+            &[200],
+        )?;
+        browse
+            .page(wire, self.scope)
+            .ok_or(ClientError::InvalidResponse)
+    }
+
     /// Read the immutable admission of an explicitly identified Sales order line.
     pub fn order_admission(&mut self, line: OrderLine) -> Result<OrderAdmission, ClientError<E>> {
         let (_, admission): (_, OrderAdmission) =
@@ -563,22 +583,31 @@ where
         warehouse_id: Uuid,
         command: &Transfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        check_id(command.movement_id)?;
-        check_id(command.source_location_id)?;
-        check_id(command.destination_location_id)?;
-        check(
-            command.source_location_id != command.destination_location_id,
-            ValidationError::Locations,
-        )?;
-        check(
-            valid_name(&command.business_reference),
-            ValidationError::BusinessReference,
-        )?;
-        command.item.validate()?;
-        command.quantity.validate_posting()?;
+        command.validate()?;
         self.post_movement(
             format!("{}/stock-transfers", warehouse_path(warehouse_id)?),
             command.movement_id,
+            command,
+        )
+    }
+
+    /// Send one transfer between warehouses, using both reviewed layout
+    /// revisions. Retain the source warehouse, complete command, scope and
+    /// verified actor for manual replay after an uncertain result.
+    pub fn transfer_between_warehouses(
+        &mut self,
+        source_warehouse_id: Uuid,
+        command: &CrossWarehouseTransfer,
+    ) -> Result<MovementOutcome, ClientError<E>> {
+        command.transfer.validate()?;
+        check_id(command.destination_warehouse_id)?;
+        check(
+            source_warehouse_id != command.destination_warehouse_id,
+            ValidationError::SameWarehouse,
+        )?;
+        self.post_movement(
+            format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
+            command.transfer.movement_id,
             command,
         )
     }

@@ -110,7 +110,7 @@ pub struct Quantities {
 }
 
 impl Quantities {
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         match (self.physical, self.reserved) {
             (Some(physical), Some(reserved)) => {
                 physical.get() == self.available.get() + reserved.get()

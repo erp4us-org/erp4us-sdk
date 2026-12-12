@@ -1,7 +1,7 @@
 use crate::{
     Each, Item, LayoutRevision, Page, Unit, ValidationError,
-    browse::{Continuation, WirePage, check_limit},
-    check, id, nullable_id, valid_name,
+    browse::{Continuation, WirePage, check_limit, valid_stock_cursor},
+    check, check_id, id, nullable_id, valid_name,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -33,17 +33,18 @@ impl JournalBrowse {
         continuation: Continuation,
     ) -> Option<Page<Movement, Self>> {
         let limit = usize::from(self.limit.unwrap_or(50));
-        if wire.rows.len() > limit || !wire.rows.iter().all(Movement::valid) {
+        if wire.rows.len() > limit
+            || !wire
+                .rows
+                .iter()
+                .all(|row| row.valid(continuation.warehouse_id))
+        {
             return None;
         }
         if let Some(after) = &wire.next_after
             && (wire.rows.len() != limit
                 || self.after.as_ref() == Some(after)
-                || !(10..=1024).contains(&after.len())
-                || !after.len().is_multiple_of(2)
-                || !after
-                    .bytes()
-                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+                || !valid_stock_cursor(after))
         {
             return None;
         }
@@ -67,6 +68,7 @@ pub enum MovementKind {
     DispatchPosting,
     LocationPlacement,
     LocationTransfer,
+    LocationTransferReceipt,
     LocationTransferReversal,
 }
 
@@ -120,6 +122,13 @@ pub struct MovementEndpoint {
     /// `None` is the unlocated pool. An absent endpoint is represented separately.
     #[serde(deserialize_with = "nullable_id")]
     pub location_id: Option<Uuid>,
+    /// Present on both endpoints of a cross-warehouse transfer.
+    #[serde(
+        default,
+        deserialize_with = "present_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub warehouse_id: Option<Uuid>,
 }
 
 /// Only references present in the owner ledger are returned. A production
@@ -128,37 +137,37 @@ pub struct MovementEndpoint {
 pub struct MovementReferences {
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub movement_id: Option<Uuid>,
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub receipt_id: Option<Uuid>,
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub plan_id: Option<Uuid>,
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub posting_id: Option<Uuid>,
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub dispatch_id: Option<Uuid>,
     #[serde(
         default,
-        deserialize_with = "reference_id",
+        deserialize_with = "present_id",
         skip_serializing_if = "Option::is_none"
     )]
     pub reverses: Option<Uuid>,
@@ -168,7 +177,7 @@ pub struct MovementReferences {
     pub reason: Option<String>,
 }
 
-fn reference_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Uuid>, D::Error> {
+fn present_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Uuid>, D::Error> {
     id(deserializer).map(Some)
 }
 
@@ -183,7 +192,8 @@ pub struct Movement {
     pub unit: Unit,
     /// Positive moved pieces for internal moves; a signed delta for physical postings.
     pub quantity: MovementQuantity,
-    /// Zero for internal moves; equals `quantity` for physical postings.
+    /// Zero for same-warehouse moves, negative for a cross-warehouse issue,
+    /// and equal to `quantity` for a cross-warehouse receipt or physical posting.
     pub warehouse_delta: MovementQuantity,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub source: Option<MovementEndpoint>,
@@ -193,7 +203,7 @@ pub struct Movement {
 }
 
 impl Movement {
-    fn valid(&self) -> bool {
+    fn valid(&self, warehouse_id: Option<Uuid>) -> bool {
         let (source, destination) = (self.source, self.destination);
         let references = &self.references;
         match self.kind {
@@ -201,7 +211,10 @@ impl Movement {
             | MovementKind::PurchaseReceipt
             | MovementKind::ProductionPosting
             | MovementKind::DispatchPosting => {
-                let pool = MovementEndpoint { location_id: None };
+                let pool = MovementEndpoint {
+                    location_id: None,
+                    warehouse_id: None,
+                };
                 self.warehouse_delta == self.quantity
                     && source == (self.quantity.get() < 0).then_some(pool)
                     && destination == (self.quantity.get() > 0).then_some(pool)
@@ -211,10 +224,27 @@ impl Movement {
                     return false;
                 };
                 if !(1..=1_000_000).contains(&self.quantity.get())
-                    || self.warehouse_delta.get() != 0
                     || references.movement_id.is_none()
                     || source == destination
                 {
+                    return false;
+                }
+                let expected_delta = match (source.warehouse_id, destination.warehouse_id, kind) {
+                    (None, None, MovementKind::LocationTransferReceipt) => return false,
+                    (None, None, _) => 0,
+                    (Some(from), Some(to), MovementKind::LocationTransfer)
+                        if from != to && Some(from) == warehouse_id =>
+                    {
+                        -self.quantity.get()
+                    }
+                    (Some(from), Some(to), MovementKind::LocationTransferReceipt)
+                        if from != to && Some(to) == warehouse_id =>
+                    {
+                        self.quantity.get()
+                    }
+                    _ => return false,
+                };
+                if self.warehouse_delta.get() != expected_delta {
                     return false;
                 }
                 if kind == MovementKind::LocationPlacement {
@@ -248,6 +278,35 @@ pub struct Transfer {
     pub item: Item,
     pub quantity: Each,
     pub business_reference: String,
+}
+
+impl Transfer {
+    pub(crate) fn validate(&self) -> Result<(), ValidationError> {
+        check_id(self.movement_id)?;
+        check_id(self.source_location_id)?;
+        check_id(self.destination_location_id)?;
+        check(
+            self.source_location_id != self.destination_location_id,
+            ValidationError::Locations,
+        )?;
+        check(
+            valid_name(&self.business_reference),
+            ValidationError::BusinessReference,
+        )?;
+        self.item.validate()?;
+        self.quantity.validate_posting()
+    }
+}
+
+/// Move free whole-EA stock to a location in another warehouse of the same
+/// scope. Both revisions and the movement ID must be retained for replay.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CrossWarehouseTransfer {
+    #[serde(flatten)]
+    pub transfer: Transfer,
+    #[serde(deserialize_with = "id")]
+    pub destination_warehouse_id: Uuid,
+    pub destination_expected_revision: LayoutRevision,
 }
 
 /// Post a full compensation. Inventory derives the item, quantity and
