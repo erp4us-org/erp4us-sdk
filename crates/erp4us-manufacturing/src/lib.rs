@@ -8,8 +8,8 @@ mod read;
 mod values;
 
 pub use authoring::*;
-pub use client::{Client, MAX_RESPONSE_BYTES, Method, Request};
-pub use erp4us_owner_http::{Response, Scope, ScopedTransport};
+pub use client::{AsyncClient, Client, MAX_RESPONSE_BYTES, Method, Request};
+pub use erp4us_owner_http::{AsyncScopedTransport, Response, Scope, ScopedTransport};
 pub use error::{Error, InputError, Issue, Problem, ProblemCode, Severity};
 pub use preview::{
     GROSS_REQUIREMENTS_PATH, GrossMaterial, GrossNode, GrossRequirements, GrossRequirementsDemand,
