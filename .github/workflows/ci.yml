@@ -279,11 +279,49 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-owner diff --exit-code -- Cargo.lock
+  sales-quotation-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out the quotation contract owners at Backend #541
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: 29ceaf5fad9fc18873546e66048e29fcd62c872e
+          path: backend-sales-quotation-owner
+          persist-credentials: false
+      - run: cargo build --locked -p erp4us-sales --example sales_orders
+      - name: Build the pinned owners with their committed lock
+        working-directory: backend-sales-quotation-owner
+        run: cargo build --locked -p sales -p master-data -p manufacturing
+      - name: Verify typed quotation conversion through the pinned owners
+        env:
+          COMPOSE_PROJECT_NAME: sdk-quotes-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 -B tests/integration/sales_quotation_workflow.py \
+            --owner-root backend-sales-quotation-owner \
+            --sales backend-sales-quotation-owner/target/debug/sales \
+            --master-data backend-sales-quotation-owner/target/debug/master-data \
+            --manufacturing backend-sales-quotation-owner/target/debug/manufacturing \
+            --example target/debug/examples/sales_orders
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-sales-quotation-owner diff --exit-code -- Cargo.lock
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, order-settlement-owner, sales-order-owner]
+    needs: [rust, contracts, warehouse-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -292,11 +330,13 @@ jobs:
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
+          QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s order-settlement-owner=%s sales-order-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
           test "$SETTLEMENT_RESULT" = success
           test "$SALES_RESULT" = success
+          test "$QUOTATION_RESULT" = success

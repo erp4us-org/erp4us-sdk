@@ -1,8 +1,9 @@
-//! Scoped, transport-independent consumer for the Sales order HTTP v1 API.
+//! Scoped, transport-independent consumer for the Sales HTTP v1 API.
 
 mod client;
 mod directory;
 mod order;
+mod quotation;
 mod values;
 
 pub use client::{Client, Error, SalesResponse};
@@ -13,7 +14,12 @@ pub use order::{
     ConfirmOrder, Confirmation, CreateDraft, Currency, CustomerSnapshot, LineSnapshot, Order,
     OrderState, ShipmentTerms, Unit,
 };
-pub use values::{Money, OrderNumber, Pieces};
+pub use quotation::{
+    ConvertQuotation, CreateQuotation, CustomerDecision, Decision, IssueQuotation, OfferInput,
+    OfferSnapshot, Quotation, QuotationConversion, QuotationIssuance, QuotationPage,
+    QuotationQuery, QuotationSource, QuotationState, UpdateQuotation,
+};
+pub use values::{Money, OrderNumber, Pieces, QuotationNumber};
 
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::fmt;
@@ -21,6 +27,7 @@ use uuid::Uuid;
 
 pub const ORDERS_PATH: &str = "/v1/sales/orders";
 pub const DIRECTORY_PATH: &str = "/v1/sales/order-directory";
+pub const QUOTATIONS_PATH: &str = "/v1/sales/quotations";
 pub const ORDER_NUMBER_HEADER: &str = "Sales-Order-Number";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +40,8 @@ pub enum ValidationError {
     ProductRevision,
     Limit,
     OrderNumber,
+    QuotationNumber,
+    Timestamp,
     Pieces,
     Money,
 }
@@ -45,8 +54,10 @@ impl fmt::Display for ValidationError {
             Self::Sku => "invalid Sales SKU",
             Self::CustomerCode => "invalid Sales customer code",
             Self::ProductRevision => "invalid Sales product revision",
-            Self::Limit => "Sales directory limit must be between 1 and 50",
+            Self::Limit => "Sales page limit must be between 1 and 50",
             Self::OrderNumber => "invalid Sales order number",
+            Self::QuotationNumber => "invalid Sales quotation number",
+            Self::Timestamp => "invalid Sales RFC 3339 timestamp",
             Self::Pieces => "invalid Sales pieces",
             Self::Money => "invalid Sales money",
         })
