@@ -56,6 +56,13 @@ impl Each {
     pub fn get(self) -> u64 {
         self.0
     }
+
+    pub(crate) fn validate_posting(self) -> Result<(), ValidationError> {
+        check(
+            (1..=1_000_000).contains(&self.get()),
+            ValidationError::Quantity,
+        )
+    }
 }
 
 impl TryFrom<String> for Each {
@@ -198,3 +205,5 @@ pub enum PlacementOutcome {
     Committed { movement_id: Uuid },
     Replayed { movement_id: Uuid },
 }
+
+pub use PlacementOutcome as MovementOutcome;

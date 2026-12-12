@@ -152,7 +152,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: erp4us-org/erp4us
-          ref: b648e4ecede8bdf3362ca305d1a6e6dc0e1759da
+          # Inventory #529: journal, transfers and linked reversal.
+          ref: 6278a4a7e58f1a879a009664f3e78fd2c6cc7de8
           path: backend-warehouse-owner
           persist-credentials: false
       - name: Build the locked SDK example

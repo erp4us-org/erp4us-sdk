@@ -1,6 +1,6 @@
 # Inventory warehouse and stock client
 
-This crate tracks the Inventory owner merged in Backend #527: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
+This crate tracks the Inventory owner merged in Backend #529: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
 
 Bind a `Client` to a tenant/organization `Scope` and supply an application HTTP adapter. The adapter sends one copy of each scope header, authenticates the actor with a bearer token, percent-encodes query parameters and sends write bodies as JSON. Use a configured trusted Inventory origin and bounded request/response sizes and deadlines. Do not follow redirects, cache responses, log credentials or automatically retry writes. The owner returns the access decision; successful layout or stock reads confer no write authority. Inventory must run `provision-warehouse` before serving the routes.
 
@@ -8,7 +8,15 @@ Start with `Browse::new(prefix, limit)` and follow `Page::next` unchanged. The c
 
 `StockSelection` selects one exact SKU and optional catalog revision; omission selects the unrevisioned item. A location selects direct evidence without descendants. A bucket without a location is the unlocated pool. `total: None` means no evidence, while an observed zero has a total. Preserve unknown physical and reserved counts on legacy pool balances, even when free stock is known. Display owner-supplied quantities directly; location free stock is outside the legacy allocation pool until returned.
 
-Keep the original `Placement`, warehouse, scope and verified actor for manual replay after an uncertain result. An intentional new write uses a new movement UUID and the reviewed layout revision. `Committed` and `Replayed` both acknowledge that movement; refresh stock separately. `Conflict` has no stable owner reason code. Only within-warehouse putaway and return to the original pool are supported.
+## Movement journal, transfer and reversal
+
+- `Client::journal` requires `inventory.warehouse-stock.journal.read`. Start with `JournalBrowse::new(limit)` (1–50, default 50) and follow `Page::next` unchanged within the same tenant, organization and warehouse. Inventory returns newest first. Each page observes committed rows, so refresh from the first page for new postings. An empty page can also mean there is no recorded history for that warehouse in the selected scope.
+- `Client::transfer` requires `inventory.warehouse-stock.transfer`. Review the active source and destination locations and the current layout revision before submitting a `Transfer` with a distinct movement UUID, exact catalog item, 1–1,000,000 free whole EA and a business reference. Both locations must belong to the same warehouse. Inventory decides whether stock is free and the revision still matches.
+- `Client::reverse_transfer` requires `inventory.warehouse-stock.reverse`. Use the original transfer ID in the path and a new movement UUID, the reviewed layout revision, and a reason. Inventory derives the original item and full quantity, swaps the endpoints and links the new posting through `references.reverses`. A posted original can be reversed once, provided both locations are active and the destination has enough free stock.
+
+The journal preserves catalog and legacy article identities, recorded actors and available producer references. An absent endpoint is different from an endpoint with `location_id: None` (the unlocated pool). Physical postings return their signed `quantity` as `warehouse_delta`. Placements, transfers and reversals report a positive moved quantity and a zero warehouse delta. Journal entries are historical evidence; use the stock endpoint for current owner-supplied quantities.
+
+For manual replay after an uncertain result, retain the original `Placement`, `Transfer` or `ReverseTransfer`, including the original transfer path for reversal, warehouse, scope and verified actor. The client sends each write once. `Committed` (`201`) and `Replayed` (`200`) acknowledge the movement UUID; refresh stock and the journal separately. `Conflict` (`409`) has no stable reason code. Re-read before asking the user to confirm a new intent. Re-run `inventory provision-warehouse` when upgrading from the placement-only owner; existing movements need no backfill.
 
 ## Runnable workflow
 
@@ -20,7 +28,9 @@ Keep the original `Placement`, warehouse, scope and verified actor for manual re
 
 For each stdout `{"headers": …, "request": …}` record, send one reply on stdin: `{"status": 200, "body": {"rows": [], "next_after": null}}` for an empty successful browse, or the real owner's JSON response (`null` for an empty error body). The example emits a final `{"result": …}` or exits with a typed error message. The adapter keeps bearer tokens outside the example protocol.
 
-The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owner with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owner from a clean checkout at `b648e4ecede8bdf3362ca305d1a6e6dc0e1759da` with `cargo build --locked -p inventory`. From the SDK root:
+Use `action: "journal"` with `warehouse_id` and optional `limit` to traverse journal pages. For `action: "transfer"` supply `warehouse_id` and a `command` with the fields in the owner contract. For `action: "reverse_transfer"` supply `warehouse_id`, `transfer_id` and a `command` containing `movement_id`, `expected_revision` and `reason`. The example's write results are `{"outcome":"committed","movement_id":"…"}` or `{"outcome":"replayed","movement_id":"…"}`.
+
+The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owner with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owner from a clean checkout at `6278a4a7e58f1a879a009664f3e78fd2c6cc7de8` with `cargo build --locked -p inventory`. From the SDK root:
 
 ```sh
 cargo build --locked -p erp4us-warehouse --example warehouse_workflow
