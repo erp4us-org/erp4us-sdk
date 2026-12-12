@@ -1,0 +1,389 @@
+use erp4us_manufacturing::*;
+use serde_json::{Value, json};
+use std::convert::Infallible;
+
+const FIXTURE: &str = include_str!("../../../contracts/examples/manufacturing-bom-structure.json");
+
+fn fixture() -> Value {
+    serde_json::from_str(FIXTURE).unwrap()
+}
+
+fn scope(fixture: &Value) -> Scope {
+    Scope {
+        tenant_id: fixture["headers"]["X-Erp4us-Tenant"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+        organization_id: fixture["headers"]["X-Erp4us-Organization"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+    }
+}
+
+fn exchange(name: &str) -> Client<impl FnMut(Scope, Request) -> Result<Response, Infallible>> {
+    let fixture = fixture();
+    let scope = scope(&fixture);
+    let case = fixture["exchanges"][name].clone();
+    let mut sent = false;
+    Client::new(scope, move |actual_scope: Scope, request| {
+        assert!(!sent, "the adapter must only be invoked once");
+        sent = true;
+        assert_eq!(actual_scope, scope);
+        for (header, value) in actual_scope.headers() {
+            assert_eq!(fixture["headers"][header], value);
+        }
+        assert_eq!(serde_json::to_value(request).unwrap(), case["request"]);
+        Ok(Response {
+            status: serde_json::from_value(case["status"].clone()).unwrap(),
+            location: None,
+            body: case
+                .get("response")
+                .map_or_else(Vec::new, |response| serde_json::to_vec(response).unwrap()),
+        })
+    })
+}
+
+fn version(value: u64) -> VersionToken {
+    VersionToken {
+        expected_version: value.try_into().unwrap(),
+    }
+}
+
+#[test]
+fn directory_round_trips_all_cursor_keys_and_detail_keeps_history() {
+    let query = DirectoryQuery {
+        q: Some("MACHINE".into()),
+        revision: Some("A".into()),
+        status: Some(StatusFilter::Released),
+        as_of: Some("2026-12-12".into()),
+        sort: Some(DirectorySort::Name),
+        order: Some(SortOrder::Asc),
+        limit: Some(1),
+        ..DirectoryQuery::default()
+    };
+    let first = exchange("directory").directory(&query, None).unwrap();
+    assert_eq!(first.items[0].usage, BomUsage::TopLevel);
+    assert_eq!(first.items[0].summary.effective, Some(true));
+    let last = exchange("directory_next")
+        .directory(&query, first.next_after.as_ref())
+        .unwrap();
+    assert!(last.next_after.is_none());
+    assert_eq!(last.items[0].summary.source, BomSource::Seeded);
+    assert_eq!(last.items[0].summary.version, 0);
+
+    let detail = exchange("detail")
+        .detail("MACHINE-A", "A", Some(DetailInclude::ArticleStatus))
+        .unwrap();
+    assert_eq!(detail.article_status, Some(ArticleStatus::Unavailable));
+    assert_eq!(detail.lines[0].kind, LineKind::Assembly);
+    assert_eq!(detail.lines[0].revision.as_deref(), Some("A"));
+    let history = detail.revisions.unwrap();
+    assert_eq!(history[1].revision, "B");
+    assert_eq!(history[1].version, 0);
+
+    // The pinned owner uses `included` when Master Data answers.
+    let mut body = fixture()["exchanges"]["detail"]["response"].clone();
+    body["article_status"] = json!("included");
+    body["lines"][0]["article"] = json!({
+        "lifecycle": "phase_out", "new_document_use": "discouraged", "replacement_count": 1
+    });
+    let detail: BomDetail = serde_json::from_value(body).unwrap();
+    assert_eq!(detail.article_status, Some(ArticleStatus::Included));
+    let facts = detail.lines[0].article.as_ref().unwrap();
+    assert_eq!(facts.new_document_use, NewDocumentUse::Discouraged);
+}
+
+#[test]
+fn authoring_versions_and_patch_presence_match_the_owner() {
+    let mut command = CreateDraft {
+        sku: "KIT".into(),
+        revision: "B".into(),
+        start: DraftStart::BasedOn {
+            based_on: "A".into(),
+        },
+        valid_from: Some("2026-12-01".into()),
+        valid_to: None,
+        note: Some("Copied from A".into()),
+    };
+    let created = exchange("create").create_draft(&command).unwrap();
+    assert_eq!(created.based_on_revision.as_deref(), Some("A"));
+    assert!(created.revisions.is_none());
+
+    command.start = DraftStart::Empty {};
+    let empty = serde_json::to_value(&command).unwrap();
+    assert!(empty.get("based_on").is_none() && empty.get("lines").is_none());
+    command.start = DraftStart::Lines {
+        lines: vec![ComponentPin {
+            sku: "CLIP".into(),
+            revision: None,
+            pieces: 4.try_into().unwrap(),
+        }],
+    };
+    let initial_lines = serde_json::to_value(&command).unwrap();
+    assert_eq!(
+        initial_lines["lines"],
+        json!([{"sku": "CLIP", "pieces": 4}])
+    );
+    assert!(initial_lines.get("based_on").is_none());
+
+    let patched = exchange("patch")
+        .update_properties(
+            "KIT",
+            "B",
+            &DraftProperties {
+                expected_version: version(created.summary.version).expected_version,
+                valid_from: PropertyChange::Keep,
+                valid_to: PropertyChange::Set("2026-12-31".into()),
+                note: PropertyChange::Clear,
+            },
+        )
+        .unwrap();
+    assert_eq!(patched.summary.valid_from.as_deref(), Some("2026-12-01"));
+    assert!(patched.note.is_none());
+    let line = LineChange {
+        expected_version: version(patched.summary.version).expected_version,
+        pieces: 6.try_into().unwrap(),
+        revision: None,
+        unit: Some(Unit::Each),
+    };
+    let edited = exchange("set_line")
+        .set_line("KIT", "B", "CLIP", &line)
+        .unwrap();
+    assert_eq!(edited.lines[0].pieces.get(), 6);
+    assert_eq!(edited.lines[0].kind, LineKind::Component);
+    assert!(edited.lines[0].revision.is_none());
+    assert!(matches!(
+        exchange("stale_line").set_line("KIT", "B", "CLIP", &line),
+        Err(Error::Conflict(Some(Problem {
+            code: ProblemCode::StaleRevision,
+            ..
+        })))
+    ));
+
+    let checked = exchange("validate").validate_draft("KIT", "B").unwrap();
+    assert!(checked.valid);
+    assert_eq!(checked.version.get(), edited.summary.version);
+    assert_eq!(
+        checked.gross_requirement_for_1000.unwrap().materials[0]
+            .quantity
+            .get(),
+        6000
+    );
+    let release_token = VersionToken {
+        expected_version: checked.version,
+    };
+    let released = exchange("release")
+        .release("KIT", "B", release_token)
+        .unwrap();
+    assert_eq!(released.summary.status, BomStatus::Released);
+    assert_eq!(released.summary.version, 4);
+
+    let removed = exchange("remove_line")
+        .remove_line("KIT", "C", "CLIP", version(1))
+        .unwrap();
+    assert!(removed.lines.is_empty());
+    let next = version(removed.summary.version);
+    let Err(Error::Rejected(Some(problem))) = exchange("release_blocked").release("KIT", "C", next)
+    else {
+        panic!("expected the pinned owner's release_blocked response");
+    };
+    assert_eq!(problem.code, ProblemCode::ReleaseBlocked);
+    assert_eq!(problem.issues[0].severity, Severity::Error);
+    assert_eq!(problem.issues[0].code, ProblemCode::NoLines);
+    exchange("discard").discard_draft("KIT", "C", next).unwrap();
+}
+
+#[test]
+fn exact_nested_explosion_and_ambiguous_revision_evidence() {
+    let result = exchange("explode")
+        .explode(&ExplosionQuery {
+            sku: "MACHINE-A".into(),
+            revision: Some("A".into()),
+            quantity: Some(WholeEa::new(10.try_into().unwrap())),
+            view: Some(ExplosionView::Full),
+            as_of: None,
+        })
+        .unwrap();
+    assert_eq!(result.basis, ExplosionBasis::Gross);
+    let tree = result.tree.unwrap();
+    let drive = &tree[0];
+    assert_eq!(drive.revision.as_deref(), Some("A"));
+    assert_eq!(drive.pieces_per_parent.get(), 2);
+    assert_eq!(drive.children[1].quantity.get(), 160);
+    assert_eq!(result.materials.unwrap()[1].quantity.get(), 360);
+
+    let mut summary_only = fixture()["exchanges"]["explode"]["response"].clone();
+    summary_only.as_object_mut().unwrap().remove("tree");
+    let summary: Explosion = serde_json::from_value(summary_only).unwrap();
+    assert!(summary.tree.is_none());
+    assert_eq!(summary.materials.unwrap()[0].quantity.get(), 20);
+
+    let Err(Error::Conflict(Some(problem))) = exchange("ambiguous").explode(&ExplosionQuery {
+        sku: "MACHINE-A".into(),
+        revision: None,
+        quantity: None,
+        view: None,
+        as_of: None,
+    }) else {
+        panic!("expected both applicable revisions from the owner");
+    };
+    assert_eq!(problem.code, ProblemCode::AmbiguousRevision);
+    assert_eq!(
+        problem
+            .issues
+            .iter()
+            .filter_map(|issue| issue.revision.as_deref())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
+
+    let exact = serde_json::from_str::<WholeEa>(r#""18446744073709551615""#).unwrap();
+    assert_eq!(exact.get(), u64::MAX);
+    assert_eq!(serde_json::to_value(exact).unwrap(), u64::MAX.to_string());
+    for rejected in [
+        r#""18446744073709551616""#,
+        r#""0""#,
+        r#""01""#,
+        r#""1.5""#,
+        r#""1\n""#,
+        "1",
+        "null",
+    ] {
+        assert!(
+            serde_json::from_str::<WholeEa>(rejected).is_err(),
+            "{rejected}"
+        );
+    }
+    assert!(serde_json::from_value::<Unit>(json!("KG")).is_err());
+    assert_eq!(
+        serde_json::from_value::<ProblemCode>(json!("future_owner_code")).unwrap(),
+        ProblemCode::Other("future_owner_code".into())
+    );
+}
+
+#[test]
+fn where_used_cursor_and_completeness_are_independent() {
+    let mut query = WhereUsedQuery {
+        mode: Some(WhereUsedMode::Paths),
+        limit: Some(1),
+        ..WhereUsedQuery::default()
+    };
+    let page = exchange("paths").where_used("SCREW-M8", &query).unwrap();
+    assert!(page.complete && page.next_after.is_some());
+    let WhereUsedItem::Path {
+        steps,
+        quantity_per_top_level_piece,
+        ..
+    } = &page.items[0]
+    else {
+        panic!("expected a path item");
+    };
+    assert_eq!(steps[1].assembly.identifier, "DRIVE/A");
+    assert_eq!(steps[1].pieces.get(), 8);
+    assert_eq!(quantity_per_top_level_piece.get(), 16);
+    query.after = page.next_after;
+    let next = exchange("paths_next")
+        .where_used("SCREW-M8", &query)
+        .unwrap();
+    assert_eq!(next.next_after.as_deref(), Some("MACHINE-A/A>FRAME/A"));
+
+    let direct = exchange("direct")
+        .where_used(
+            "DRIVE",
+            &WhereUsedQuery {
+                revision: Some("A".into()),
+                mode: Some(WhereUsedMode::Direct),
+                as_of: Some("2026-12-12".into()),
+                ..WhereUsedQuery::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(direct.component, "DRIVE/A");
+    assert!(
+        matches!(&direct.items[0], WhereUsedItem::Direct { parent, pieces, .. }
+        if parent.identifier == "MACHINE-A/A" && pieces.get() == 2)
+    );
+    let partial = exchange("top_level_incomplete")
+        .where_used(
+            "SCREW-M8",
+            &WhereUsedQuery {
+                mode: Some(WhereUsedMode::TopLevel),
+                ..WhereUsedQuery::default()
+            },
+        )
+        .unwrap();
+    assert!(!partial.complete && partial.next_after.is_none());
+    assert_eq!(partial.incomplete_reason.as_deref(), Some("document_limit"));
+    assert!(matches!(
+        &partial.items[0],
+        WhereUsedItem::TopLevel { path_count: 3, .. }
+    ));
+
+    let mut malformed = fixture()["exchanges"]["top_level_incomplete"]["response"].clone();
+    malformed.as_object_mut().unwrap().remove("next_after");
+    assert!(serde_json::from_value::<WhereUsedPage>(malformed).is_err());
+}
+
+#[test]
+fn scoped_denials_invalid_paths_and_uncertain_writes_are_explicit() {
+    let scope = scope(&fixture());
+    let no_send =
+        |_, _| -> Result<Response, Infallible> { panic!("invalid input reached adapter") };
+    let mut denied = Client::new(
+        Scope {
+            organization_id: Default::default(),
+            ..scope
+        },
+        no_send,
+    );
+    assert!(matches!(
+        denied.detail("KIT", "B", None),
+        Err(Error::InvalidInput(InputError::Scope))
+    ));
+    let mut client = Client::new(scope, no_send);
+    for revision in ["..", "%2e", "v/1", "A?B", "A#B"] {
+        assert!(matches!(
+            client.detail("KIT", revision, None),
+            Err(Error::InvalidInput(InputError::Revision))
+        ));
+    }
+    assert!(matches!(
+        client.remove_line("KIT", "B", "CLIP/OTHER", version(1)),
+        Err(Error::InvalidInput(InputError::Sku))
+    ));
+
+    for status in [401, 403, 404, 503, 201] {
+        let mut transport = ScopedTransport::with_requests(scope, |actual, _| {
+            assert_eq!(actual, scope);
+            Ok::<_, Infallible>(Response {
+                status,
+                location: None,
+                body: Vec::new(),
+            })
+        });
+        let error = Client::with_transport(&mut transport)
+            .detail("KIT", "B", None)
+            .unwrap_err();
+        assert!(matches!(
+            (status, error),
+            (401, Error::Unauthorized)
+                | (403, Error::Forbidden)
+                | (404, Error::NotFound)
+                | (503, Error::Unavailable)
+                | (201, Error::UnexpectedStatus(201))
+        ));
+    }
+
+    let mut calls = 0;
+    let mut client = Client::new(scope, |_, _| {
+        calls += 1;
+        Err::<Response, _>("fixture transport diagnostic")
+    });
+    let error = client.release("KIT", "B", version(1)).unwrap_err();
+    assert!(matches!(error, Error::Transport(_)));
+    assert_eq!(format!("{error:?}"), "Manufacturing transport failed");
+    assert_eq!(calls, 1);
+}

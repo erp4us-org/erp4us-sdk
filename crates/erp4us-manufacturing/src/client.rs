@@ -1,9 +1,11 @@
 use crate::{
-    BomDetail, DetailInclude, DirectoryCursor, DirectoryPage, DirectoryQuery, Error, Explosion,
-    ExplosionQuery, InputError, Response, Scope, ScopedTransport, WhereUsedItem, WhereUsedMode,
+    BomDetail, BomStatus, CreateDraft, DetailInclude, DirectoryCursor, DirectoryPage,
+    DirectoryQuery, DraftProperties, Error, Explosion, ExplosionQuery, InputError, LineChange,
+    Response, Scope, ScopedTransport, ValidationReport, VersionToken, WhereUsedItem, WhereUsedMode,
     WhereUsedPage, WhereUsedQuery,
 };
 use serde::{Serialize, de::DeserializeOwned};
+use std::num::NonZeroU64;
 
 const BOMS: &str = "/v1/manufacturing/boms";
 const EXPLOSIONS: &str = "/v1/manufacturing/explosions";
@@ -96,6 +98,94 @@ where
         Ok(detail)
     }
 
+    pub fn create_draft(&mut self, command: &CreateDraft) -> Result<BomDetail, Error<E>> {
+        check_sku(&command.sku)
+            .and_then(|()| check_revision(&command.revision))
+            .map_err(Error::InvalidInput)?;
+        let detail = self.json(Method::Post, BOMS.into(), Some(command), 201)?;
+        Self::check_pin(&detail, &command.sku, &command.revision)?;
+        Self::check_state(&detail, BomStatus::Draft, Some(1))?;
+        Ok(detail)
+    }
+
+    pub fn update_properties(
+        &mut self,
+        sku: &str,
+        revision: &str,
+        command: &DraftProperties,
+    ) -> Result<BomDetail, Error<E>> {
+        let path = Self::bom_path(sku, revision)?;
+        let detail = self.json(Method::Patch, path, Some(command), 200)?;
+        Self::check_pin(&detail, sku, revision)?;
+        Self::check_change(&detail, BomStatus::Draft, command.expected_version)?;
+        Ok(detail)
+    }
+
+    pub fn set_line(
+        &mut self,
+        sku: &str,
+        revision: &str,
+        component: &str,
+        command: &LineChange,
+    ) -> Result<BomDetail, Error<E>> {
+        let path = Self::line_path(sku, revision, component)?;
+        let detail = self.json(Method::Put, path, Some(command), 200)?;
+        Self::check_pin(&detail, sku, revision)?;
+        Self::check_change(&detail, BomStatus::Draft, command.expected_version)?;
+        Ok(detail)
+    }
+
+    pub fn remove_line(
+        &mut self,
+        sku: &str,
+        revision: &str,
+        component: &str,
+        version: VersionToken,
+    ) -> Result<BomDetail, Error<E>> {
+        let path = Self::line_path(sku, revision, component)?;
+        let detail = self.json(Method::Delete, path, Some(&version), 200)?;
+        Self::check_pin(&detail, sku, revision)?;
+        Self::check_change(&detail, BomStatus::Draft, version.expected_version)?;
+        Ok(detail)
+    }
+
+    pub fn discard_draft(
+        &mut self,
+        sku: &str,
+        revision: &str,
+        version: VersionToken,
+    ) -> Result<(), Error<E>> {
+        let path = Self::bom_path(sku, revision)?;
+        self.send(Method::Delete, path, Some(&version), 204)?;
+        Ok(())
+    }
+
+    /// Inspect the draft without mutating it. Use the report's version if
+    /// releasing the inspected draft; the owner checks it again at release.
+    pub fn validate_draft(
+        &mut self,
+        sku: &str,
+        revision: &str,
+    ) -> Result<ValidationReport, Error<E>> {
+        let path = Self::bom_path(sku, revision)?;
+        self.json(Method::Post, format!("{path}/validate"), None::<&()>, 200)
+    }
+
+    /// Release once at the expected version. After an uncertain reply,
+    /// read the revision to reconcile the outcome before issuing a write.
+    pub fn release(
+        &mut self,
+        sku: &str,
+        revision: &str,
+        version: VersionToken,
+    ) -> Result<BomDetail, Error<E>> {
+        let path = Self::bom_path(sku, revision)?;
+        let detail = self.json(Method::Post, format!("{path}/release"), Some(&version), 200)?;
+        Self::check_pin(&detail, sku, revision)?;
+        Self::check_change(&detail, BomStatus::Released, version.expected_version)?;
+        Ok(detail)
+    }
+
     pub fn explode(&mut self, query: &ExplosionQuery) -> Result<Explosion, Error<E>> {
         check_sku(&query.sku).map_err(Error::InvalidInput)?;
         if let Some(revision) = &query.revision {
@@ -136,7 +226,6 @@ where
             self.json(Method::Get, format!("{WHERE_USED}/{sku}"), Some(query), 200)?;
         if page.component != component
             || page.mode != query.mode.unwrap_or_default()
-            || page.complete == page.incomplete_reason.is_some()
             || !page.items.iter().all(|item| {
                 matches!(
                     (page.mode, item),
@@ -158,8 +247,33 @@ where
         Ok(format!("{BOMS}/{sku}/{revision}"))
     }
 
+    fn line_path(sku: &str, revision: &str, component: &str) -> Result<String, Error<E>> {
+        let path = Self::bom_path(sku, revision)?;
+        check_sku(component).map_err(Error::InvalidInput)?;
+        Ok(format!("{path}/lines/{component}"))
+    }
+
     fn check_pin(detail: &BomDetail, sku: &str, revision: &str) -> Result<(), Error<E>> {
         if detail.summary.sku != sku || detail.summary.revision != revision {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
+
+    fn check_change(
+        detail: &BomDetail,
+        status: BomStatus,
+        expected_version: NonZeroU64,
+    ) -> Result<(), Error<E>> {
+        Self::check_state(detail, status, expected_version.get().checked_add(1))
+    }
+
+    fn check_state(
+        detail: &BomDetail,
+        status: BomStatus,
+        version: Option<u64>,
+    ) -> Result<(), Error<E>> {
+        if detail.summary.status != status || Some(detail.summary.version) != version {
             return Err(Error::InvalidResponse);
         }
         Ok(())
