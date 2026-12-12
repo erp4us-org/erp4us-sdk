@@ -1,128 +1,23 @@
-//! Focused real-socket proof using the Hyper HTTP/1 setup from Inventory.
-use axum::{
-    body::Bytes,
-    http::{HeaderName, HeaderValue, Request, StatusCode, header},
+//! Real-socket proof of the SDK adapter with Inventory's pinned HTTP dependencies.
+use axum::http::HeaderValue;
+use erp4us_manufacturing::{
+    self as manufacturing, DirectoryCursor, DirectoryQuery, ExplosionQuery,
 };
 use erp4us_owner_http::{
-    AsyncScopedTransport, MetadataError, Method, Request as OwnerRequest, Response,
-    ResponseMetadata, ResponseWithMetadata, Scope,
+    AsyncScopedTransport, MetadataError, Method, Request, Scope,
+    hyper_transport::{Error as TransportError, Peer},
 };
 use erp4us_procurement::{self as procurement, PurchaseLineKey};
 use erp4us_sales as sales;
-use http_body_util::{BodyExt, Empty, LengthLimitError, Limited};
-use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use std::{io, net::SocketAddr, time::Duration};
+use std::{io, net::SocketAddr, num::NonZeroU64, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
-    task::{JoinHandle, JoinSet},
+    task::JoinHandle,
     time::timeout,
 };
 use uuid::Uuid;
-
-#[derive(Debug, PartialEq, Eq)]
-enum TransportError {
-    Request,
-    Connection,
-    Body,
-    TooLarge,
-    Timeout,
-}
-
-#[derive(Clone, Copy)]
-struct Peer<'a> {
-    address: &'a str,
-    host: &'a str,
-    bearer: &'a HeaderValue,
-    deadline: Duration,
-}
-
-impl Peer<'_> {
-    async fn get(
-        self,
-        scope: Scope,
-        request: OwnerRequest,
-        max_bytes: usize,
-    ) -> Result<ResponseWithMetadata, TransportError> {
-        if request.method != Method::Get
-            || request.query.is_some()
-            || request.body.is_some()
-            || !request.path.starts_with('/')
-            || request.path.starts_with("//")
-        {
-            return Err(TransportError::Request);
-        }
-        let mut bearer = self.bearer.clone();
-        bearer.set_sensitive(true);
-        let mut wire = Request::get(request.path)
-            .header(header::HOST, self.host)
-            .header(header::CONNECTION, "close")
-            .header(header::AUTHORIZATION, bearer)
-            .header(header::ACCEPT, "application/json");
-        for (name, value) in scope.headers() {
-            wire = wire.header(name, value);
-        }
-        let wire = wire
-            .body(Empty::<Bytes>::new())
-            .map_err(|_| TransportError::Request)?;
-        timeout(self.deadline, async {
-            let socket = TcpStream::connect(self.address)
-                .await
-                .map_err(|_| TransportError::Connection)?;
-            let (mut client, connection) =
-                hyper::client::conn::http1::handshake(TokioIo::new(socket))
-                    .await
-                    .map_err(|_| TransportError::Connection)?;
-            // Like Inventory, abort the HTTP driver on timeout or caller drop.
-            let mut connection_task = JoinSet::new();
-            connection_task.spawn(connection);
-            let (parts, body) = client
-                .send_request(wire)
-                .await
-                .map_err(|_| TransportError::Connection)?
-                .into_parts();
-            let values = |name: HeaderName| {
-                parts
-                    .headers
-                    .get_all(name)
-                    .iter()
-                    .map(|value| value.as_bytes().to_vec())
-                    .collect()
-            };
-            let metadata = ResponseMetadata {
-                content_type: values(header::CONTENT_TYPE),
-                cache_control: values(header::CACHE_CONTROL),
-            };
-            let body = if parts.status == StatusCode::OK {
-                Limited::new(body, max_bytes)
-                    .collect()
-                    .await
-                    .map_err(|error| {
-                        if error.is::<LengthLimitError>() {
-                            TransportError::TooLarge
-                        } else {
-                            TransportError::Body
-                        }
-                    })?
-                    .to_bytes()
-                    .to_vec()
-            } else {
-                Vec::new()
-            };
-            Ok(ResponseWithMetadata {
-                response: Response {
-                    status: parts.status.as_u16(),
-                    location: None,
-                    body,
-                },
-                metadata,
-            })
-        })
-        .await
-        .map_err(|_| TransportError::Timeout)?
-    }
-}
 
 const ORDER: Uuid = Uuid::from_u128(10);
 const LINE: Uuid = Uuid::from_u128(11);
@@ -137,6 +32,8 @@ const HOST: &str = "fixture-owner";
 const JSON: &str = "CoNtEnT-TyPe: application/json\r\n";
 const NO_STORE: &str = "cAcHe-CoNtRoL: no-store\r\n";
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
+const READ_BODY: &[u16] = &[200];
+const BOM_BODIES: &[u16] = &[200, 400, 409, 422];
 
 fn sales_body() -> Value {
     let address =
@@ -175,25 +72,45 @@ fn reply(status: &str, headers: &str, body: &str) -> Vec<u8> {
 }
 
 async fn request_from(listener: TcpListener, path: String, scope: Scope) -> TcpStream {
+    wire_request(listener, &path, scope, None).await
+}
+
+async fn wire_request(
+    listener: TcpListener,
+    path: &str,
+    scope: Scope,
+    body: Option<&[u8]>,
+) -> TcpStream {
     let (mut stream, _) = listener.accept().await.unwrap();
     let mut request = Vec::new();
+    let mut reader = BufReader::new(&mut stream);
     while !request.ends_with(b"\r\n\r\n") {
-        let mut chunk = [0; 1024];
-        let n = stream.read(&mut chunk).await.unwrap();
-        assert!(n > 0 && request.len() + n <= 8192);
-        request.extend_from_slice(&chunk[..n]);
+        assert!(reader.read_until(b'\n', &mut request).await.unwrap() > 0);
+        assert!(request.len() <= 8192);
     }
     let request = String::from_utf8(request).unwrap();
     let mut lines = request.lines();
-    assert_eq!(lines.next(), Some(format!("GET {path} HTTP/1.1").as_str()));
+    let method = if body.is_some() { "POST" } else { "GET" };
+    assert_eq!(
+        lines.next(),
+        Some(format!("{method} {path} HTTP/1.1").as_str())
+    );
     let headers: Vec<_> = lines.filter_map(|line| line.split_once(": ")).collect();
     let mut expected = Vec::from(scope.headers());
     expected.extend([
         ("authorization", BEARER.into()),
         ("host", HOST.into()),
         ("connection", "close".into()),
-        ("accept", "application/json".into()),
     ]);
+    if let Some(body) = body {
+        expected.push(("content-type", "application/json".into()));
+        expected.push(("content-length", body.len().to_string()));
+        let mut actual = vec![0; body.len()];
+        reader.read_exact(&mut actual).await.unwrap();
+        assert_eq!(actual, body);
+    } else {
+        expected.push(("accept", "application/json".into()));
+    }
     assert_eq!(headers.len(), expected.len());
     for (name, value) in expected {
         let matches: Vec<_> = headers
@@ -229,23 +146,15 @@ async fn assert_peer_closed(stream: &mut TcpStream) {
     }
 }
 
-fn fixture_peer(address: &str, deadline: Duration) -> Peer<'_> {
-    Peer {
-        address,
-        host: HOST,
-        bearer: &BEARER_VALUE,
-        deadline,
-    }
-}
-
 async fn read_order(
     address: &str,
     scope: Scope,
     deadline: Duration,
 ) -> Result<sales::Order, sales::Error<TransportError>> {
-    let peer = fixture_peer(address, deadline);
-    let transport =
-        AsyncScopedTransport::new(scope, |scope, request, cap| peer.get(scope, request, cap));
+    let peer = Peer::new(address, HOST, deadline).unwrap();
+    let transport = AsyncScopedTransport::new(scope, |scope, request, cap| {
+        peer.send(&BEARER_VALUE, scope, request, cap, READ_BODY)
+    });
     sales::AsyncClient::with_transport(transport)
         .order(ORDER)
         .await
@@ -254,9 +163,10 @@ async fn read_order(
 async fn read_source(
     address: &str,
 ) -> Result<procurement::PurchaseReceiptSource, procurement::Error<TransportError>> {
-    let peer = fixture_peer(address, FIXTURE_DEADLINE);
-    let transport =
-        AsyncScopedTransport::new(SCOPE, |scope, request, cap| peer.get(scope, request, cap));
+    let peer = Peer::new(address, HOST, FIXTURE_DEADLINE).unwrap();
+    let transport = AsyncScopedTransport::new(SCOPE, |scope, request, cap| {
+        peer.send(&BEARER_VALUE, scope, request, cap, READ_BODY)
+    });
     procurement::AsyncClient::with_transport(transport)
         .receipt_source(PLAN)
         .await
@@ -375,6 +285,36 @@ async fn rejects_wrong_metadata_and_wrong_owner_identities() {
 }
 
 #[tokio::test]
+async fn keeps_initial_metadata_occurrences_separate_and_ignores_trailers() {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\n{JSON}{NO_STORE}\
+         content-type: application/problem+json\r\nCache-Control: private, max-age=0\r\n\
+         Transfer-Encoding: chunked\r\nTrailer: Cache-Control\r\n\r\n\
+         2\r\n{{}}\r\n0\r\nCache-Control: public\r\n\r\n"
+    );
+    let (address, task) = owner(order_path(), response.into_bytes(), SCOPE).await;
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let request = Request::encode(Method::Get, order_path(), None::<&Value>).unwrap();
+    let response = peer
+        .send(&BEARER_VALUE, SCOPE, request, 2, READ_BODY)
+        .await
+        .unwrap();
+    assert_eq!(response.response.body, b"{}");
+    assert_eq!(
+        response.metadata.content_type,
+        [
+            b"application/json".to_vec(),
+            b"application/problem+json".to_vec(),
+        ]
+    );
+    assert_eq!(
+        response.metadata.cache_control,
+        [b"no-store".to_vec(), b"private, max-age=0".to_vec()]
+    );
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn forwards_scope_without_fallback_and_never_follows_location() {
     for foreign in [
         Scope {
@@ -388,7 +328,7 @@ async fn forwards_scope_without_fallback_and_never_follows_location() {
     ] {
         let (peer, task) = owner(
             order_path(),
-            reply("403 Forbidden", "", "private failure body"),
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 90000\r\n\r\n".to_vec(),
             foreign,
         )
         .await;
@@ -449,10 +389,18 @@ fn incomplete_chunked(headers: &str, size: usize) -> Vec<u8> {
 
 #[tokio::test]
 async fn caps_chunked_bodies_before_eof_and_times_out_stalled_collection() {
+    let advertised = format!("HTTP/1.1 200 OK\r\n{JSON}Content-Length: 32769\r\n\r\n");
+    let (peer, task) = owner(order_path(), advertised.into_bytes(), SCOPE).await;
+    assert!(matches!(
+        read_order(&peer, SCOPE, FIXTURE_DEADLINE).await,
+        Err(sales::Error::Transport(TransportError::ResponseTooLarge))
+    ));
+    task.await.unwrap();
+
     let (peer, task) = owner(order_path(), incomplete_chunked(JSON, 32 * 1024 + 1), SCOPE).await;
     assert!(matches!(
         read_order(&peer, SCOPE, FIXTURE_DEADLINE).await,
-        Err(sales::Error::Transport(TransportError::TooLarge))
+        Err(sales::Error::Transport(TransportError::ResponseTooLarge))
     ));
     task.await.unwrap();
     let (peer, task) = owner(
@@ -464,7 +412,7 @@ async fn caps_chunked_bodies_before_eof_and_times_out_stalled_collection() {
     let error = read_source(&peer).await.unwrap_err();
     assert!(matches!(
         error,
-        procurement::Error::Transport(TransportError::TooLarge)
+        procurement::Error::Transport(TransportError::ResponseTooLarge)
     ));
     assert_eq!(error.to_string(), "Procurement transport failed");
     task.await.unwrap();
@@ -498,4 +446,144 @@ async fn cancelling_the_awaitable_read_closes_the_socket() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn bom_preserves_the_directory_cursor_and_ambiguity_problem() {
+    let filters = DirectoryQuery {
+        q: Some("Drive + gear".into()),
+        limit: Some(5),
+        ..Default::default()
+    };
+    let cursor = DirectoryCursor {
+        key: "a +/%2F?&=ä".into(),
+        sku: "DRIVE".into(),
+        revision: "A.2".into(),
+    };
+    let path = "/v1/manufacturing/boms?after_key=a+%2B%2F%252F%3F%26%3D%C3%A4\
+                &after_revision=A.2&after_sku=DRIVE&limit=5&q=Drive+%2B+gear";
+    let (address, task) = owner(
+        path.into(),
+        reply("200 OK", JSON, r#"{"items":[],"next_after":null}"#),
+        SCOPE,
+    )
+    .await;
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let transport = AsyncScopedTransport::new(SCOPE, |scope, request, cap| {
+        peer.send(&BEARER_VALUE, scope, request, cap, BOM_BODIES)
+    });
+    let bom = manufacturing::AsyncClient::with_transport(transport);
+    let page = bom.directory(&filters, Some(&cursor)).await.unwrap();
+    assert!(page.items.is_empty() && page.next_after.is_none());
+    task.await.unwrap();
+
+    let (address, task) = owner(
+        "/v1/manufacturing/explosions?sku=DRIVE".into(),
+        reply(
+            "409 Conflict",
+            "Content-Type: application/problem+json\r\n",
+            &json!({
+                "status": 409, "code": "ambiguous_revision", "detail": BEARER,
+                "issues": [{
+                    "severity": "error", "code": "candidate_revision",
+                    "sku": "DRIVE", "revision": "A.2", "detail": BEARER,
+                }]
+            })
+            .to_string(),
+        ),
+        SCOPE,
+    )
+    .await;
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let transport = AsyncScopedTransport::new(SCOPE, |scope, request, cap| {
+        peer.send(&BEARER_VALUE, scope, request, cap, BOM_BODIES)
+    });
+    let bom = manufacturing::AsyncClient::with_transport(transport);
+    let error = bom
+        .explode(&ExplosionQuery {
+            sku: "DRIVE".into(),
+            revision: None,
+            quantity: None,
+            view: None,
+            as_of: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(!format!("{error:?} {error}").contains(BEARER));
+    let manufacturing::Error::Conflict(Some(problem)) = error else {
+        panic!("expected structured conflict: {error:?}");
+    };
+    assert_eq!(problem.code, manufacturing::ProblemCode::AmbiguousRevision);
+    assert_eq!(problem.issues[0].revision.as_deref(), Some("A.2"));
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn posts_inventory_preview_and_redacts_response_diagnostics() {
+    use manufacturing::{GROSS_REQUIREMENTS_PATH, GrossRequirementsDemand, WholeEa};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let reply_body = BEARER;
+    let task = tokio::spawn(async move {
+        timeout(FIXTURE_DEADLINE, async {
+            let mut stream = wire_request(
+                listener,
+                GROSS_REQUIREMENTS_PATH,
+                SCOPE,
+                Some(br#"{"pieces":"2","revision":"R1","sku":"DRIVE"}"#),
+            )
+            .await;
+            let headers = format!("{JSON}Cache-Control: {BEARER}\r\n");
+            let wire = reply("200 OK", &headers, reply_body);
+            stream.write_all(&wire).await.unwrap();
+            assert_peer_closed(&mut stream).await;
+        })
+        .await
+        .unwrap();
+    });
+    let quantity = WholeEa::new(NonZeroU64::new(2).unwrap());
+    let demand = GrossRequirementsDemand::new("DRIVE", "R1", quantity).unwrap();
+    let request =
+        Request::encode(Method::Post, GROSS_REQUIREMENTS_PATH.into(), Some(&demand)).unwrap();
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let response = peer
+        .send(&BEARER_VALUE, SCOPE, request, reply_body.len(), READ_BODY)
+        .await
+        .unwrap();
+    assert_eq!(response.response.status, 200);
+    assert_eq!(response.response.body, reply_body.as_bytes());
+    assert_eq!(
+        response.metadata.cache_control,
+        [BEARER.as_bytes().to_vec()]
+    );
+    assert!(!format!("{response:?}").contains(BEARER));
+    task.await.unwrap();
+
+    let (address, task) = owner(
+        order_path(),
+        format!("not HTTP: {BEARER}\r\n").into_bytes(),
+        SCOPE,
+    )
+    .await;
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let error = peer
+        .send(
+            &BEARER_VALUE,
+            SCOPE,
+            Request {
+                method: Method::Get,
+                path: order_path(),
+                body: None,
+                query: None,
+            },
+            1024,
+            READ_BODY,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, TransportError::Exchange);
+    assert!(std::error::Error::source(&error).is_none());
+    assert!(!format!("{error:?} {error}").contains(BEARER));
+    task.await.unwrap();
 }

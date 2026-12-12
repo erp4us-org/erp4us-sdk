@@ -7,7 +7,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
 - `crates/erp4us-notifications`: [candidate scoped notification facts](crates/erp4us-notifications/README.md) using the existing identity and NATS SDK. See the [Inventory shortage recipe](crates/erp4us-notifications/README.md#first-backend-integration-inventory-shortage).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
-- `crates/erp4us-owner-http`: shared scoped HTTP request, response and adapter primitives for owner clients.
+- `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog and article management client](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
@@ -45,9 +45,10 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 ## Scoped owner reads
 
 The [Inventory migration recipe](docs/migration/async-inventory-owner-reads.md)
-shows how to use `AsyncScopedTransport` for Sales order and Procurement
-receipt-source reads while retaining Inventory's bounded Hyper exchange. It
-also covers the Manufacturing v1 gross requirements preview DTOs.
+shows how to opt into `hyper-transport` for Inventory's Sales and Procurement
+reads and Manufacturing gross requirements preview. The [BOM guide](crates/erp4us-manufacturing/README.md#adopt-on-the-existing-bom-paths)
+uses the same transport for Manufacturing v1.1 reads, including structured
+owner problems. Callers can still supply their own adapters without opting in.
 
 The [`scoped_owner_reads` example](crates/erp4us-warehouse/examples/scoped_owner_reads.rs)
 uses one `ScopedTransport` for the Article catalog, Partner catalog and

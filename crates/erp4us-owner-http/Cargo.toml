@@ -6,9 +6,23 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+hyper-transport = [
+    "dep:form_urlencoded",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tokio",
+]
+
 [dependencies]
+form_urlencoded = { version = "=1.2.3", optional = true }
+http-body-util = { version = "=0.1.5", optional = true }
+hyper = { version = "=1.12.0", features = ["client", "http1"], optional = true }
+hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
+tokio = { version = "=1.54.1", features = ["net", "rt", "time"], optional = true }
 uuid.workspace = true
 
 [lints]

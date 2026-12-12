@@ -1,4 +1,4 @@
-"""Rehearse the Inventory Hyper adapter with a pinned Backend HTTP dependency set."""
+"""Exercise the SDK Hyper adapter with a pinned Backend HTTP dependency set."""
 
 import argparse
 from hashlib import sha256
@@ -16,7 +16,7 @@ from consumer import (
 BACKEND_REVISION = "dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888"
 BACKEND_LOCK = "2120ee8c1a7e7cea7fee089a76129fb7460f945452a35784aefd4bdeee7e7c2d"
 SDK_PACKAGES = {
-    "erp4us-owner-http", "erp4us-sales", "erp4us-partner-catalog",
+    "erp4us-manufacturing", "erp4us-owner-http", "erp4us-sales", "erp4us-partner-catalog",
     "erp4us-procurement",
 }
 
@@ -57,7 +57,10 @@ def rehearse(backend, sdk_revision):
                 f'features = {json.dumps(dependency["features"])} }}'
             )
     for name in sorted(SDK_PACKAGES - {"erp4us-partner-catalog"}):
-        manifest.append(f'{name} = {{ git = "{SDK_URL}", rev = "{sdk_revision}", version = "0.1.0" }}')
+        features = ', features = ["hyper-transport"]' if name == "erp4us-owner-http" else ""
+        manifest.append(
+            f'{name} = {{ git = "{SDK_URL}", rev = "{sdk_revision}", version = "0.1.0"{features} }}'
+        )
 
     with tempfile.TemporaryDirectory(prefix="inventory-owner-http-") as directory:
         root = Path(directory)
