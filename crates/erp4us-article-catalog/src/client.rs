@@ -1,7 +1,7 @@
 use crate::{
     ArticleDetail, ArticleManagement, BROWSE_PATH, Browse, BrowsePage, CATALOG_PATH, CatalogPage,
     CatalogRequest, ClassifiedBrowse, ClassifiedPage, ClassifiedSearch, ClassifiedSearchPage,
-    ContinuationScope, InitialLifecycle, LifecycleChange, ManagementHistory,
+    ContinuationScope, ImageHttp, InitialLifecycle, LifecycleChange, ManagementHistory,
     ManagementHistoryRequest, OwnerError, PolicyChange, REGISTER_PATH, RegisterArticle,
     RenameArticle, SEARCH_PAGE_PATH, SEARCH_PATH, Search, SearchPage, SearchPageRequest,
     SearchResults, ValidationError, article_path, valid_sku,
@@ -13,23 +13,35 @@ use uuid::Uuid;
 
 pub use erp4us_owner_http::{Method, Response, Scope};
 
-/// An SDK-built Article request. The only optional operation header is the
-/// classification opt-in selected by the request builder.
+mod images;
+mod substitutions;
+
+/// An SDK-built Article request. Image-aware adapters must inspect
+/// [`Self::image_http`] before sending the request.
 #[derive(Debug, Serialize)]
 pub struct Request {
     #[serde(flatten)]
     http: http::Request,
     #[serde(skip_serializing_if = "Option::is_none")]
     opt_in_header: Option<(&'static str, &'static str)>,
+    #[serde(skip)]
+    image_http: Option<ImageHttp>,
 }
 
 impl Request {
+    /// Path, JSON body and query data. For an [`ImageHttp::Delete`] request,
+    /// send DELETE instead of the GET used to encode its query parameters.
     pub fn http(&self) -> &http::Request {
         &self.http
     }
 
     pub fn opt_in_header(&self) -> Option<(&'static str, &'static str)> {
         self.opt_in_header
+    }
+
+    /// In-process adapter instructions, intentionally absent from Serde output.
+    pub fn image_http(&self) -> Option<&ImageHttp> {
+        self.image_http.as_ref()
     }
 }
 
@@ -43,6 +55,7 @@ pub enum ClientError<E> {
     InvalidRequest(ValidationError),
     ScopeMismatch,
     UnboundContinuation,
+    ImageHttpUnsupported,
 }
 
 impl<E> fmt::Display for ClientError<E> {
@@ -56,6 +69,9 @@ impl<E> fmt::Display for ClientError<E> {
             Self::InvalidRequest(error) => error.fmt(formatter),
             Self::ScopeMismatch => formatter.write_str("Article operation has a different scope"),
             Self::UnboundContinuation => formatter.write_str("Article continuation has no scope"),
+            Self::ImageHttpUnsupported => {
+                formatter.write_str("Article adapter has not opted into image HTTP")
+            }
         }
     }
 }
@@ -141,6 +157,7 @@ impl<R> Deref for Scoped<R> {
 /// response sizes, without redirects, caching or automatic write retries.
 pub struct Client<T> {
     transport: ScopedTransport<T, Request>,
+    image_http: bool,
 }
 
 impl<T, E> Client<T>
@@ -152,7 +169,19 @@ where
     }
 
     pub fn with_transport(transport: ScopedTransport<T, Request>) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            image_http: false,
+        }
+    }
+
+    /// Opt in after implementing all [`ImageHttp`] instructions in the same
+    /// authenticated adapter. JSON-only adapters can still list and edit
+    /// metadata, reorder images and make an image primary.
+    #[must_use]
+    pub fn with_image_http(mut self) -> Self {
+        self.image_http = true;
+        self
     }
 
     pub fn scope(&self) -> Scope {
@@ -490,6 +519,7 @@ where
             Request {
                 http,
                 opt_in_header,
+                image_http: None,
             },
             200,
         )?
@@ -506,14 +536,18 @@ where
     ) -> Result<Response, WriteError<E>> {
         let http = http::Request::encode(method, path, Some(payload))
             .map_err(|_| WriteError::NotSent(ClientError::Encode))?;
-        self.exchange(
+        self.send_write(
             Request {
                 http,
                 opt_in_header: None,
+                image_http: None,
             },
             status,
         )
-        .map_err(|error| match error {
+    }
+
+    fn send_write(&mut self, request: Request, status: u16) -> Result<Response, WriteError<E>> {
+        self.exchange(request, status).map_err(|error| match error {
             ClientError::Owner(
                 owner @ (OwnerError::MalformedRequest
                 | OwnerError::Unauthorized

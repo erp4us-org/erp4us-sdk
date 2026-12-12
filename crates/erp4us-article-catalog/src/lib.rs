@@ -14,16 +14,20 @@ mod catalog;
 mod classified;
 mod client;
 mod detail;
+mod images;
 mod management;
 mod pageable;
+mod substitutions;
 pub use catalog::*;
 pub use classified::*;
 pub use client::{
     Client, ClientError, Method, Page, Registration, Request, Response, Scope, Scoped, WriteError,
 };
 pub use detail::{ArticleDetail, REGISTER_PATH, RegisterArticle, RenameArticle, article_path};
+pub use images::*;
 pub use management::*;
 pub use pageable::{SEARCH_PAGE_PATH, SearchPage, SearchPageRequest, SearchSort};
+pub use substitutions::*;
 
 pub const BROWSE_PATH: &str = "/v1/articles";
 pub const SEARCH_PATH: &str = "/v1/articles:search";
@@ -46,6 +50,7 @@ pub enum ValidationError {
     Decimal,
     Unit,
     Revision,
+    ImageSize,
 }
 
 impl fmt::Display for ValidationError {
@@ -57,6 +62,7 @@ impl fmt::Display for ValidationError {
             Self::SearchText => "invalid Article catalog search text",
             Self::Position => "invalid or repeated Article catalog continuation",
             Self::Revision => "the revision cannot be used for this Article write",
+            Self::ImageSize => "the Article image is empty or exceeds the owner's advertised limit",
             Self::ClassRevision => "invalid exact class revision",
             Self::AttributeId => "invalid or repeated attribute ID",
             Self::Criteria => "too many Article catalog criteria",
@@ -84,6 +90,7 @@ pub enum OwnerError {
     PayloadTooLarge,
     UnsupportedMediaType,
     Validation,
+    InvalidImageContent,
     Unavailable,
     UnexpectedStatus(u16),
 }
@@ -116,6 +123,7 @@ impl fmt::Display for OwnerError {
             Self::PayloadTooLarge => "the Article request body is too large",
             Self::UnsupportedMediaType => "the Article owner rejected the request media type",
             Self::Validation => "the Article owner rejected the request values",
+            Self::InvalidImageContent => "the Article owner could not verify stored image content",
             Self::Unavailable => "the Article owner is unavailable",
             Self::UnexpectedStatus(status) => {
                 return write!(formatter, "unexpected Article owner HTTP status {status}");

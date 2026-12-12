@@ -1,8 +1,8 @@
 use crate::classified::{boolean_header, validate};
 use crate::pageable::{SearchPosition, complete};
 use crate::{
-    Article, ClassRevision, ClassifiedSort, ContinuationScope, Criterion, Lifecycle,
-    ManagementSnapshot, NewDocumentUse, StandardKind, ValidationError, limit, nullable,
+    Article, ClassRevision, ClassifiedSort, ContinuationScope, Criterion, ImageThumbnail,
+    Lifecycle, ManagementSnapshot, NewDocumentUse, StandardKind, ValidationError, limit, nullable,
     search_text,
 };
 use serde::{Deserialize, Serialize};
@@ -127,26 +127,6 @@ pub struct CatalogManagement {
     pub has_image: bool,
     pub image_count: u32,
     pub replacement_count: u32,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[non_exhaustive]
-pub enum ImageContentType {
-    #[serde(rename = "image/png")]
-    Png,
-    #[serde(rename = "image/jpeg")]
-    Jpeg,
-    #[serde(rename = "image/webp")]
-    Webp,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct ImageThumbnail {
-    /// Owner-supplied reference, never followed by the client.
-    pub url: String,
-    pub content_type: ImageContentType,
-    pub width: u32,
-    pub height: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
