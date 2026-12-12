@@ -41,7 +41,9 @@ impl JournalBrowse {
                 || self.after.as_ref() == Some(after)
                 || !(10..=1024).contains(&after.len())
                 || !after.len().is_multiple_of(2)
-                || !after.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+                || !after
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         {
             return None;
         }
@@ -124,17 +126,41 @@ pub struct MovementEndpoint {
 /// posting ID may identify several item rows.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MovementReferences {
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub movement_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub receipt_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub plan_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub posting_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub dispatch_id: Option<Uuid>,
-    #[serde(default, deserialize_with = "reference_id", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "reference_id",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reverses: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub business_reference: Option<String>,
@@ -196,7 +222,10 @@ impl Movement {
                 }
                 source.location_id.is_some()
                     && destination.location_id.is_some()
-                    && references.business_reference.as_deref().is_some_and(valid_name)
+                    && references
+                        .business_reference
+                        .as_deref()
+                        .is_some_and(valid_name)
                     && (kind != MovementKind::LocationTransferReversal
                         || (references.reverses.is_some()
                             && references.reason.as_deref().is_some_and(valid_name)))

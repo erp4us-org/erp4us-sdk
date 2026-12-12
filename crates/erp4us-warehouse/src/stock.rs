@@ -58,7 +58,10 @@ impl Each {
     }
 
     pub(crate) fn validate_posting(self) -> Result<(), ValidationError> {
-        check((1..=1_000_000).contains(&self.get()), ValidationError::Quantity)
+        check(
+            (1..=1_000_000).contains(&self.get()),
+            ValidationError::Quantity,
+        )
     }
 }
 
@@ -198,9 +201,9 @@ pub struct Placement {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum MovementOutcome {
+pub enum PlacementOutcome {
     Committed { movement_id: Uuid },
     Replayed { movement_id: Uuid },
 }
 
-pub use MovementOutcome as PlacementOutcome;
+pub use PlacementOutcome as MovementOutcome;

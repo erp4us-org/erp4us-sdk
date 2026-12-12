@@ -356,6 +356,7 @@ where
         warehouse_id: Uuid,
         command: &Placement,
     ) -> Result<PlacementOutcome, ClientError<E>> {
+        check_id(command.movement_id)?;
         check_id(command.location_id)?;
         command.item.validate()?;
         command.quantity.validate_posting()?;
@@ -399,6 +400,7 @@ where
         warehouse_id: Uuid,
         command: &Transfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
+        check_id(command.movement_id)?;
         check_id(command.source_location_id)?;
         check_id(command.destination_location_id)?;
         check(
@@ -426,6 +428,7 @@ where
         transfer_id: Uuid,
         command: &ReverseTransfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
+        check_id(command.movement_id)?;
         check_id(transfer_id)?;
         check(valid_name(&command.reason), ValidationError::Reason)?;
         self.post_movement(
@@ -449,7 +452,6 @@ where
             #[serde(deserialize_with = "id")]
             movement_id: Uuid,
         }
-        check_id(expected_id)?;
         let (status, ack): (_, Acknowledgment) =
             self.exchange(Method::Post, path, Some(command), &[200, 201])?;
         let movement_id = ack.movement_id;

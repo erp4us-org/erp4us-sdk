@@ -1,6 +1,7 @@
 use erp4us_warehouse::{
-    Browse, Client, ClientError, Each, LayoutRevision, OwnerError, Placement, PlacementOutcome,
-    Request, Response, Scope, StockSelection, ValidationError,
+    Browse, Client, ClientError, Each, JournalBrowse, LayoutRevision, Method, MovementItem,
+    MovementKind, MovementOutcome, OwnerError, Placement, PlacementOutcome, Request, Response,
+    ReverseTransfer, Scope, StockSelection, Transfer, ValidationError,
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, convert::Infallible};
@@ -284,4 +285,218 @@ fn layout_edits_require_the_successor_and_do_not_retry_conflicts() {
         )
         .is_err()
     );
+}
+
+fn legacy_dispatch() -> Value {
+    json!({
+        "kind":"dispatch-posting", "recorded_at":"2026-01-02T00:00:00Z",
+        "actor":"fixture-actor", "item":{"article_id":BIN}, "unit":"EA",
+        "quantity":"-2", "warehouse_delta":"-2", "source":{"location_id":null},
+        "destination":null, "references":{"dispatch_id":MOVEMENT}
+    })
+}
+
+#[test]
+fn journal_cursor_is_opaque_and_bound_to_scope_and_warehouse() {
+    let response_body = json!({"rows":[legacy_dispatch()], "next_after":"0012abcdef"});
+    let calls = Cell::new(0);
+    let mut client = Client::new(SCOPE, |scope, request: Request| {
+        assert_eq!(scope, SCOPE);
+        assert_eq!(request.method, Method::Get);
+        assert_eq!(
+            request.path,
+            format!("/v1/inventory/warehouses/{WAREHOUSE}/stock-movements")
+        );
+        assert!(request.body.is_none());
+        let query = if calls.replace(calls.get() + 1) == 0 {
+            json!({"limit":1})
+        } else {
+            json!({"limit":1, "after":"0012abcdef"})
+        };
+        assert_eq!(request.query, Some(query));
+        response(200, response_body.clone())
+    })
+    .unwrap();
+    assert!(JournalBrowse::new(Some(0)).is_err());
+    assert!(JournalBrowse::new(Some(51)).is_err());
+    let page = client
+        .journal(WAREHOUSE, &JournalBrowse::new(Some(1)).unwrap())
+        .unwrap();
+    let row = &page.rows[0];
+    assert_eq!(row.kind, MovementKind::DispatchPosting);
+    assert_eq!(row.item, MovementItem::Article { article_id: BIN });
+    assert_eq!(row.quantity.get(), -2);
+    assert_eq!(row.warehouse_delta, row.quantity);
+    assert_eq!(row.source.unwrap().location_id, None);
+    assert_eq!(row.destination, None);
+    assert_eq!(row.references.dispatch_id, Some(MOVEMENT));
+
+    let next = page.next.unwrap();
+    assert!(matches!(
+        client.journal(BIN, &next),
+        Err(ClientError::WarehouseMismatch)
+    ));
+    for foreign in [
+        Scope {
+            tenant_id: BIN,
+            ..SCOPE
+        },
+        Scope {
+            organization_id: BIN,
+            ..SCOPE
+        },
+    ] {
+        let mut foreign = Client::new(foreign, |_, _| -> Result<Response, Infallible> {
+            panic!("foreign journal cursor reached the transport")
+        })
+        .unwrap();
+        assert!(matches!(
+            foreign.journal(WAREHOUSE, &next),
+            Err(ClientError::ScopeMismatch)
+        ));
+    }
+    assert_eq!(calls.get(), 1);
+    assert!(matches!(
+        client.journal(WAREHOUSE, &next),
+        Err(ClientError::InvalidResponse)
+    ));
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn journal_rejects_malformed_pages_and_movement_evidence() {
+    let read = |body: Value| {
+        Client::new(SCOPE, |_, _| response(200, body.clone()))
+            .unwrap()
+            .journal(WAREHOUSE, &JournalBrowse::new(Some(1)).unwrap())
+    };
+    for (field, invalid) in [
+        ("kind", json!("reservation")),
+        ("unit", json!("KG")),
+        ("item", json!({"sku":"BOOK-1"})),
+        ("quantity", json!("-02")),
+        ("quantity", json!(-2)),
+        ("warehouse_delta", json!("0")),
+        ("source", Value::Null),
+    ] {
+        let mut movement = legacy_dispatch();
+        movement[field] = invalid;
+        assert!(matches!(
+            read(json!({"rows":[movement], "next_after":null})),
+            Err(ClientError::InvalidResponse)
+        ));
+    }
+    for page in [
+        json!({"rows":[]}),
+        json!({"rows":[], "next_after":"0012abcdef"}),
+        json!({"rows":[legacy_dispatch()], "next_after":"0012ABCDEf"}),
+        json!({"rows":[legacy_dispatch(), legacy_dispatch()], "next_after":null}),
+    ] {
+        assert!(matches!(read(page), Err(ClientError::InvalidResponse)));
+    }
+
+    let mut reversal = json!({
+        "kind":"location-transfer-reversal", "recorded_at":"2026-01-03T00:00:00Z",
+        "actor":"fixture-actor", "item":{"sku":"BOOK-1","revision":null}, "unit":"EA",
+        "quantity":"2", "warehouse_delta":"0", "source":{"location_id":BIN},
+        "destination":{"location_id":Uuid::from_u128(104)},
+        "references":{"movement_id":MOVEMENT,"reverses":Uuid::from_u128(105),
+                      "business_reference":"MOVE-1","reason":"Wrong bin"}
+    });
+    let page = read(json!({"rows":[reversal], "next_after":null})).unwrap();
+    assert_eq!(page.rows[0].quantity.get(), 2);
+    assert_eq!(page.rows[0].warehouse_delta.get(), 0);
+    reversal["references"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reverses");
+    assert!(matches!(
+        read(json!({"rows":[reversal], "next_after":null})),
+        Err(ClientError::InvalidResponse)
+    ));
+}
+
+#[test]
+fn transfers_and_reversals_send_exact_commands_once_and_check_acknowledgment() {
+    let destination = Uuid::from_u128(104);
+    let reverse_id = Uuid::from_u128(105);
+    let transfer_wire = json!({
+        "movement_id":MOVEMENT, "source_location_id":BIN, "destination_location_id":destination,
+        "expected_revision":5, "sku":"BOOK-1", "quantity":"1000000", "business_reference":"MOVE-1"
+    });
+    let reverse_wire =
+        json!({"movement_id":reverse_id, "expected_revision":6, "reason":"Wrong bin"});
+    let transfer: Transfer = serde_json::from_value(transfer_wire.clone()).unwrap();
+    let reverse: ReverseTransfer = serde_json::from_value(reverse_wire.clone()).unwrap();
+    let calls = Cell::new(0);
+    let mut client = Client::new(SCOPE, |_, request: Request| {
+        assert_eq!(request.method, Method::Post);
+        assert!(request.query.is_none());
+        let path = format!("/v1/inventory/warehouses/{WAREHOUSE}/stock-transfers");
+        let call = calls.replace(calls.get() + 1);
+        if call <= 1 {
+            assert_eq!(request.path, path);
+            assert_eq!(request.body, Some(transfer_wire.clone()));
+        } else {
+            assert_eq!(request.path, format!("{path}/{MOVEMENT}/reversals"));
+            assert_eq!(request.body, Some(reverse_wire.clone()));
+        }
+        match call {
+            0 => Err("sensitive adapter detail"),
+            1 => Ok(response(201, json!({"movement_id":MOVEMENT})).unwrap()),
+            2 => Ok(response(200, json!({"movement_id":reverse_id})).unwrap()),
+            3 => Ok(response(200, json!({"movement_id":MOVEMENT})).unwrap()),
+            _ => panic!("unexpected send"),
+        }
+    })
+    .unwrap();
+    let invalid = Transfer {
+        destination_location_id: BIN,
+        ..transfer.clone()
+    };
+    assert!(matches!(
+        client.transfer(WAREHOUSE, &invalid),
+        Err(ClientError::Input(ValidationError::Locations))
+    ));
+    let invalid = Transfer {
+        business_reference: " newline\n".into(),
+        ..transfer.clone()
+    };
+    assert!(matches!(
+        client.transfer(WAREHOUSE, &invalid),
+        Err(ClientError::Input(ValidationError::BusinessReference))
+    ));
+    let invalid = ReverseTransfer {
+        reason: " ".into(),
+        ..reverse.clone()
+    };
+    assert!(matches!(
+        client.reverse_transfer(WAREHOUSE, MOVEMENT, &invalid),
+        Err(ClientError::Input(ValidationError::Reason))
+    ));
+    assert_eq!(calls.get(), 0);
+
+    let error = client.transfer(WAREHOUSE, &transfer).unwrap_err();
+    assert!(matches!(error, ClientError::Transport(_)));
+    assert_eq!(format!("{error:?}"), "warehouse transport failed");
+    assert_eq!(calls.get(), 1);
+    assert_eq!(
+        client.transfer(WAREHOUSE, &transfer).unwrap(),
+        MovementOutcome::Committed {
+            movement_id: MOVEMENT
+        }
+    );
+    assert_eq!(
+        client
+            .reverse_transfer(WAREHOUSE, MOVEMENT, &reverse)
+            .unwrap(),
+        MovementOutcome::Replayed {
+            movement_id: reverse_id
+        }
+    );
+    assert!(matches!(
+        client.reverse_transfer(WAREHOUSE, MOVEMENT, &reverse),
+        Err(ClientError::InvalidResponse)
+    ));
+    assert_eq!(calls.get(), 4);
 }
