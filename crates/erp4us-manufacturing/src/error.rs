@@ -11,6 +11,8 @@ pub enum InputError {
     Quantity,
     PageLimit,
     Cursor,
+    RunId,
+    RunInputs,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
