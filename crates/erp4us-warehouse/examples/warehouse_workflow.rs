@@ -3,11 +3,12 @@
 
 use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
-    AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
-    JournalBrowse, OrderLine, OrderSettlementRequest, Placement, ReconcileStockCount,
-    RecordStockCount, Request, ReserveStock, ReverseTransfer, SettleReservation, StockCountBrowse,
-    StockCountPosition, StockDirectoryBrowse, StockDirectoryQuery, StockSelection, Transfer,
-    UpdateLocation, UpdateWarehouse,
+    AdmitOrderLine, Browse, Client, ConfirmPurchaseReceipt, CreateLocation, CreateWarehouse,
+    CrossWarehouseTransfer, JournalBrowse, OrderLine, OrderSettlementRequest, Placement,
+    PreparePurchaseReceipt, PurchaseReceiptLine, ReconcileStockCount, RecordStockCount, Request,
+    ReserveStock, ReverseTransfer, SettleReservation, StockCountBrowse, StockCountPosition,
+    StockDirectoryBrowse, StockDirectoryQuery, StockSelection, Transfer, UpdateLocation,
+    UpdateWarehouse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -106,6 +107,20 @@ enum Action {
     },
     OrderSettlement {
         line: OrderLine,
+    },
+    PreparePurchaseReceipt {
+        line: PurchaseReceiptLine,
+        command: PreparePurchaseReceipt,
+    },
+    ReopenPurchaseReceipt {
+        line: PurchaseReceiptLine,
+    },
+    ConfirmPurchaseReceipt {
+        line: PurchaseReceiptLine,
+        command: ConfirmPurchaseReceipt,
+    },
+    PurchaseReceiptAllocation {
+        line: PurchaseReceiptLine,
     },
     SettleOrderLine {
         request: OrderSettlementRequest,
@@ -290,6 +305,16 @@ fn run(
         Action::AdmitOrderLine { line, command } => json!(client.admit_order_line(line, &command)?),
         Action::OrderAdmission { line } => json!(client.order_admission(line)?),
         Action::OrderSettlement { line } => json!(client.order_settlement(line)?),
+        Action::PreparePurchaseReceipt { line, command } => {
+            json!(client.prepare_purchase_receipt(line, &command)?)
+        }
+        Action::ReopenPurchaseReceipt { line } => json!(client.reopen_purchase_receipt(line)?),
+        Action::ConfirmPurchaseReceipt { line, command } => {
+            json!(client.confirm_purchase_receipt(line, &command)?)
+        }
+        Action::PurchaseReceiptAllocation { line } => {
+            json!(client.purchase_receipt_allocation(line)?)
+        }
         Action::SettleOrderLine { request } => json!(client.settle_order_line(&request)?),
         Action::Reservation {
             warehouse_id,

@@ -1,6 +1,8 @@
-//! Scoped client for the Inventory owner's [warehouse HTTP API].
+//! Scoped client for the Inventory owner's [warehouse HTTP API] and opt-in
+//! [verified purchase receiving contract].
 //!
 //! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/08811e72c56f73c3037f2bd8bd8cb2f7cf596532/services/inventory/warehouses-v1.md
+//! [verified purchase receiving contract]: https://github.com/erp4us-org/erp4us/blob/f704c2b1662f0747117ef987bcd5338aa795ab86/contracts/openapi/inventory-v1.yaml
 
 mod admission;
 mod browse;

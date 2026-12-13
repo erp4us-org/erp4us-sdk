@@ -2,8 +2,7 @@
 
 use crate::{
     Client, ClientError, Each, Item, LocatedBalance, Method, OrderLine, OwnerError,
-    ReservationOutcome, Response, Scope, Unit, ValidationError, check, check_id, id,
-    nullable_id,
+    ReservationOutcome, Response, Scope, Unit, ValidationError, check, check_id, id, nullable_id,
     reconciliation::valid_recorded_at,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -54,7 +53,10 @@ fn validate_lot(
     pieces: Each,
     destination: Option<PurchaseReceiptDestination>,
 ) -> Result<(), ValidationError> {
-    check((1..=MAX_PIECES).contains(&pieces.get()), ValidationError::Quantity)?;
+    check(
+        (1..=MAX_PIECES).contains(&pieces.get()),
+        ValidationError::Quantity,
+    )?;
     if let Some(bin) = destination {
         check_id(bin.warehouse_id)?;
         check_id(bin.location_id)?;
@@ -62,7 +64,9 @@ fn validate_lot(
     Ok(())
 }
 
-fn present<'de, D: Deserializer<'de>, V: Deserialize<'de>>(parser: D) -> Result<Option<V>, D::Error> {
+fn present<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+    parser: D,
+) -> Result<Option<V>, D::Error> {
     V::deserialize(parser).map(Some)
 }
 
@@ -75,7 +79,11 @@ pub struct PreparePurchaseReceipt {
     #[serde(deserialize_with = "nullable_id")]
     pub acknowledged_receipt_id: Option<Uuid>,
     /// `None` omits destination and selects legacy unlocated receiving.
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub destination: Option<PurchaseReceiptDestination>,
 }
 
@@ -123,7 +131,11 @@ pub struct ConfirmPurchaseReceipt {
     pub receipt_id: Uuid,
     pub pieces: Each,
     /// Echo the exact prepared destination or omit it for an unlocated lot.
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub destination: Option<PurchaseReceiptDestination>,
     /// `None` records an unknown acceptance time. Posting time is separate.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,26 +165,40 @@ pub enum PurchaseReceiptIntent {
         #[serde(deserialize_with = "id")]
         receipt_id: Uuid,
         pieces: Each,
-        #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
         destination: Option<PurchaseReceiptDestination>,
     },
     Confirmed {
-        receipt: PurchaseReceipt,
+        receipt: Box<PurchaseReceipt>,
     },
 }
 
 impl PurchaseReceiptIntent {
     fn valid(&self, line: PurchaseReceiptLine) -> bool {
         match self {
-            Self::Prepared { pieces, destination, .. } => validate_lot(*pieces, *destination).is_ok(),
+            Self::Prepared {
+                pieces,
+                destination,
+                ..
+            } => validate_lot(*pieces, *destination).is_ok(),
             Self::Confirmed { receipt } => receipt.valid(line),
         }
     }
 
     fn matches(&self, command: &PreparePurchaseReceipt) -> bool {
         let (receipt_id, pieces, destination) = match self {
-            Self::Prepared { receipt_id, pieces, destination } => (*receipt_id, *pieces, *destination),
-            Self::Confirmed { receipt } => (receipt.receipt_id, receipt.pieces, receipt.destination),
+            Self::Prepared {
+                receipt_id,
+                pieces,
+                destination,
+            } => (*receipt_id, *pieces, *destination),
+            Self::Confirmed { receipt } => {
+                (receipt.receipt_id, receipt.pieces, receipt.destination)
+            }
         };
         Some(receipt_id) != command.acknowledged_receipt_id
             && pieces == command.pieces
@@ -190,9 +216,17 @@ pub struct PurchaseReceipt {
     /// ERP posting time. Does not establish when physical acceptance occurred.
     pub posted_at: String,
     pub allocation_after: PurchaseReceiptAllocation,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub destination: Option<PurchaseReceiptDestination>,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub bin_stock: Option<PurchaseReceiptBinStock>,
 }
 
@@ -272,7 +306,8 @@ impl PurchaseReceiptAllocation {
             && (1..=allocated).contains(&u64::from(self.through_receipt_sequence))
             && allocated + open <= MAX_PIECES
             && held >= allocated
-            && held + self.plan_remaining_shortage_pieces.get() <= MAX_PIECES
+            && self.plan_remaining_shortage_pieces.get() == open
+            && held + open <= MAX_PIECES
     }
 }
 
@@ -332,12 +367,8 @@ where
     ) -> Result<PurchaseReceiptOutcome<PurchaseReceipt>, ClientError<E>> {
         check_id(command.receipt_id)?;
         validate_lot(command.pieces, command.destination)?;
-        let (status, receipt): (_, PurchaseReceipt) = self.receipt_exchange(
-            Method::Post,
-            line.path()?,
-            Some(command),
-            &[200, 201, 409],
-        )?;
+        let (status, receipt): (_, PurchaseReceipt) =
+            self.receipt_exchange(Method::Post, line.path()?, Some(command), &[200, 201, 409])?;
         self.checked(
             receipt.valid(line)
                 && receipt.receipt_id == command.receipt_id
@@ -370,19 +401,21 @@ where
             code: PurchaseReceiptConflict,
         }
 
-        let response = self.request(method, path, payload, expected).map_err(|error| {
-            match error {
-                ClientError::Owner(OwnerError::NotFound) => {
-                    ClientError::Owner(OwnerError::PurchaseReceiptNotFoundOrUnavailable)
-                }
-                other => other,
-            }
-        })?;
+        let response =
+            self.request(method, path, payload, expected)
+                .map_err(|error| match error {
+                    ClientError::Owner(OwnerError::NotFound) => {
+                        ClientError::Owner(OwnerError::PurchaseReceiptNotFoundOrUnavailable)
+                    }
+                    other => other,
+                })?;
         if response.status == 409 {
             let problem: Problem = response
                 .decode_bounded(PROBLEM_BYTES)
                 .map_err(|_| ClientError::InvalidResponse)?;
-            return Err(ClientError::Owner(OwnerError::PurchaseReceiptConflict(problem.code)));
+            return Err(ClientError::Owner(OwnerError::PurchaseReceiptConflict(
+                problem.code,
+            )));
         }
         let result = response
             .decode_bounded(RECEIPT_RESPONSE_BYTES)

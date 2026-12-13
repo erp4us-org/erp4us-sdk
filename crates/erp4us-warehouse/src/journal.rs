@@ -276,7 +276,9 @@ impl ExtendedMovement {
         let (source, destination) = (self.source, self.destination);
         let references = &self.references;
         match self.kind {
-            Standard(PurchaseReceipt) if destination.is_some_and(|bin| bin.location_id.is_some()) => {
+            Standard(PurchaseReceipt)
+                if destination.is_some_and(|bin| bin.location_id.is_some()) =>
+            {
                 (1..=1_000_000).contains(&self.quantity.get())
                     && source.is_none()
                     && destination.is_some_and(|bin| bin.warehouse_id.is_none())

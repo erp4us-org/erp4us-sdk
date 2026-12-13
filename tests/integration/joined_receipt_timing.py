@@ -1,7 +1,7 @@
 """Rehearse Procurement v2.2 using the locked Backend #338 Compose fixture."""
 
 import argparse
-from contextlib import chdir
+from contextlib import chdir, contextmanager
 import os
 from pathlib import Path
 import subprocess
@@ -57,6 +57,56 @@ def instrument(directory):
     scenario.write_text(original.replace('"1882.40"', '"4142.40"'))
 
 
+def archive_owner(backend, revision, scratch):
+    owner = scratch / "owner"
+    owner.mkdir()
+    archive = scratch / "owner.tar"
+    subprocess.run(["git", "-C", backend, "archive", "-o", archive, revision],
+                   check=True, timeout=60)
+    with tarfile.open(archive) as source:
+        source.extractall(owner, filter="data")
+    return owner
+
+
+@contextmanager
+def receiving_stack(owner, override, **settings):
+    override.write_text(
+        "services:\n  inventory:\n"
+        "    image: ${COMPOSE_PROJECT_NAME}-inventory-receiving-proof\n"
+        "    build:\n      args:\n        ERP4US_INVENTORY_RECEIVING_PROOF_BUILD: '1'\n"
+        "    environment:\n      ERP4US_INVENTORY_RECEIVING_PROOF: ${SDK_TEST_RECEIVING_ENABLED:-1}\n"
+        + "".join(f"  {service}:\n    image: ${{COMPOSE_PROJECT_NAME}}-inventory-receiving-proof\n"
+                  for service in ("inventory-seed", "inventory-consumer-init",
+                                  "inventory-worker", "inventory-plan-relay"))
+    )
+    env = dict(os.environ, COMPOSE_FILE=os.pathsep.join((*COMPOSE, str(override))),
+               ERP4US_TEST_RECEIPT_TIMING="1",
+               SDK_TEST_RECEIVING_ENABLED="1",
+               ERP4US_PROCUREMENT_BUDGET_POLICY_FILE="./contracts/examples/procurement/budget-policy-v1.json",
+               **settings)
+
+    def command(*args, timeout=120, **overrides):
+        subprocess.run(args, env={**env, **overrides}, check=True, timeout=timeout)
+
+    with chdir(owner):
+        command("sh", "scripts/init-dev.sh")
+        command(sys.executable, "-B", f"{INTEGRATION}/identity_fixture.py")
+        try:
+            # The Inventory workers use the same locked build as the HTTP
+            # owner; only the HTTP service enables the proof at runtime.
+            command("docker", "compose", "build", "master-data", "manufacturing",
+                    "sales", "delivery-init", "inventory", "procurement", timeout=1800)
+            command("docker", "compose", "up", "--no-build", "-d", "master-data",
+                    "manufacturing", "sales", "sales-relay", "inventory",
+                    "inventory-worker", "inventory-plan-relay", "procurement",
+                    "procurement-worker")
+            for seed in ("manufacturing-seed", "master-data-seed", "inventory-seed"):
+                command("docker", "compose", "run", "--rm", "-T", seed)
+            yield command
+        finally:
+            command("docker", "compose", "down", "--volumes")
+
+
 def run(backend):
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     if not project or project in {"erp4us", "erp4us-preview"} or not __debug__:
@@ -64,51 +114,14 @@ def run(backend):
     pinned = verified_blobs(backend, OWNER, PINNED)
     with TemporaryDirectory(prefix="sdk-joined-timing-") as directory:
         scratch = Path(directory)
-        owner = scratch / "owner"
-        owner.mkdir()
-        archive = scratch / "owner.tar"
-        subprocess.run(["git", "-C", backend, "archive", "-o", archive, OWNER],
-                       check=True, timeout=60)
-        with tarfile.open(archive) as source:
-            source.extractall(owner, filter="data")
+        owner = archive_owner(backend, OWNER, scratch)
         for path, blob in pinned.items():
             assert (owner / path).read_bytes() == blob, path
         instrument(owner / INTEGRATION)
-        override = scratch / "sdk-compose.yaml"
-        override.write_text(
-            "services:\n  inventory:\n"
-            "    image: ${COMPOSE_PROJECT_NAME}-inventory-receiving-proof\n"
-            "    build:\n      args:\n        ERP4US_INVENTORY_RECEIVING_PROOF_BUILD: '1'\n"
-            + "".join(f"  {service}:\n    image: ${{COMPOSE_PROJECT_NAME}}-inventory-receiving-proof\n"
-                      for service in ("inventory-seed", "inventory-consumer-init",
-                                      "inventory-worker", "inventory-plan-relay"))
-        )
-        env = dict(os.environ, COMPOSE_FILE=os.pathsep.join((*COMPOSE, str(override))),
-                   ERP4US_PROCUREMENT_RECEIPT_TIMING_PROOF="1", ERP4US_TEST_RECEIPT_TIMING="1",
-                   ERP4US_PROCUREMENT_BUDGET_POLICY_FILE="./contracts/examples/procurement/budget-policy-v1.json",
-                   SDK_JOINED_CAPTURE=str(scratch))
-
-        def command(*args, timeout=120):
-            subprocess.run(args, env=env, check=True, timeout=timeout)
-
-        with chdir(owner):
-            command("sh", "scripts/init-dev.sh")
-            command(sys.executable, "-B", f"{INTEGRATION}/identity_fixture.py")
-            try:
-                # The Inventory workers use the same locked build as the HTTP
-                # owner; only the HTTP service enables the proof at runtime.
-                command("docker", "compose", "build", "master-data", "manufacturing",
-                        "sales", "delivery-init", "inventory",
-                        "procurement", timeout=1800)
-                command("docker", "compose", "up", "--no-build", "-d", "master-data",
-                        "manufacturing", "sales", "sales-relay", "inventory",
-                        "inventory-worker", "inventory-plan-relay", "procurement",
-                        "procurement-worker")
-                for seed in ("manufacturing-seed", "master-data-seed", "inventory-seed"):
-                    command("docker", "compose", "run", "--rm", "-T", seed)
-                command(sys.executable, "-B", f"{INTEGRATION}/purchase_receipt_timing.py", timeout=300)
-            finally:
-                command("docker", "compose", "down", "--volumes")
+        with receiving_stack(owner, scratch / "sdk-compose.yaml",
+                             ERP4US_PROCUREMENT_RECEIPT_TIMING_PROOF="1",
+                             SDK_JOINED_CAPTURE=str(scratch)) as command:
+            command(sys.executable, "-B", f"{INTEGRATION}/purchase_receipt_timing.py", timeout=300)
         assert (owner / "Cargo.lock").read_bytes() == pinned["Cargo.lock"]
         verify(backend, scratch)
 

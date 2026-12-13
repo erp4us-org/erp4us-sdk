@@ -18,9 +18,9 @@ WAREHOUSES = "/v1/inventory/warehouses"
 
 
 class OwnerContract:
-    def __init__(self, owner_root):
-        blob = subprocess.check_output(["git", "-C", owner_root, "show", f"{OWNER}:{OPENAPI}"])
-        assert hashlib.sha256(blob).hexdigest() == OPENAPI_SHA256, "unexpected Inventory OpenAPI"
+    def __init__(self, owner_root, *, revision=OWNER, digest=OPENAPI_SHA256):
+        blob = subprocess.check_output(["git", "-C", owner_root, "show", f"{revision}:{OPENAPI}"])
+        assert hashlib.sha256(blob).hexdigest() == digest, "unexpected Inventory OpenAPI"
         self.spec = yaml.safe_load(blob)
 
     def validate(self, value, schema):
@@ -46,6 +46,9 @@ class OwnerContract:
                 self.validate(value, parameters[name])
         if "body" in request:
             self.validate(request["body"], operation["requestBody"]["content"]["application/json"]["schema"])
+        self.validate_response(operation, reply)
+
+    def validate_response(self, operation, reply):
         response = operation["responses"][str(reply["status"])]
         if "$ref" in response:
             response = self.spec["components"]["responses"][response["$ref"].rsplit("/", 1)[1]]
