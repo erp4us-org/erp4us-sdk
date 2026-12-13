@@ -151,6 +151,14 @@ pub struct Article {
     pub revision: u32,
 }
 
+#[cfg(feature = "hyper-transport")]
+fn valid_article(article: &Article) -> bool {
+    !article.id.is_nil()
+        && article.revision > 0
+        && valid_sku(&article.sku)
+        && valid_name(&article.name)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowseSort {

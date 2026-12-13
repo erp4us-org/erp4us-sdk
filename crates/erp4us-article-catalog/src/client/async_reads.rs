@@ -2,9 +2,7 @@ use super::{
     ClientError, Page, Request, catalog_page, catalog_request, check_continuation, detail_request,
     matching_detail, sku_request,
 };
-use crate::{
-    Article, ArticleDetail, CatalogPage, CatalogRequest, OwnerError, Scope, valid_name, valid_sku,
-};
+use crate::{ArticleDetail, CatalogPage, CatalogRequest, OwnerError, Scope, valid_article};
 use erp4us_owner_http::{
     DecodeError,
     hyper_transport::{Error, HeaderValue, Peer},
@@ -119,11 +117,4 @@ impl<'a> AsyncClient<'a> {
                 DecodeError::InvalidPayload => ClientError::InvalidResponse,
             })
     }
-}
-
-fn valid_article(article: &Article) -> bool {
-    !article.id.is_nil()
-        && article.revision > 0
-        && valid_sku(&article.sku)
-        && valid_name(&article.name)
 }

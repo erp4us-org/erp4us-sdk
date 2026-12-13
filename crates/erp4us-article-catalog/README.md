@@ -68,6 +68,24 @@ and requires `application/json` and `no-store` on success. Use `search` to
 roll back from the preview; an unsupported mode is never retried automatically.
 Only the owner's disposable, in-process fixtures can supply pilot evidence.
 
+The [pinned owner rehearsal](../../tests/integration/workspace_article_goals.py)
+builds the SDK probe and both Backend owners with their committed Cargo locks.
+It uses synthetic identities, disposable MongoDB and no model config. It
+compares the typed search with the raw owner response and checks exact
+evidence, a foreign Article, denied grants and selectors, a stale revision,
+and partial and total fixture outages. To reproduce on a disposable Docker
+runner with Python 3.13, OpenSSL and the pinned Rust toolchain:
+
+```sh
+# Set COMPOSE_PROJECT_NAME to the assigned disposable project.
+python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
+python -B tests/integration/workspace_article_goals.py /path/to/clean/backend-at-59cc4c0
+```
+
+The fixture removes its Compose volumes on exit. This is HTTP interoperability
+with the pinned owners; adopting a new SDK Git revision in Backend remains
+separate.
+
 [workspace-evidence]: https://github.com/erp4us-org/erp4us/blob/59cc4c09d69b53f4babec2e715a2dd894c76a341/docs/rfc/federated-knowledge.md#article-evidence-pilot
 
 ## Use the scoped client

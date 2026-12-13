@@ -1,8 +1,6 @@
 //! Scoped, read-only Article goals on the Registry Workspace route.
 
-use crate::{
-    Scope, SearchResults, ValidationError, article_path, search_text, valid_name, valid_sku,
-};
+use crate::{Scope, SearchResults, ValidationError, article_path, search_text, valid_article};
 use erp4us_owner_http::{
     DecodeError, Method, Request,
     hyper_transport::{Error as TransportError, HeaderValue, Peer},
@@ -50,11 +48,9 @@ impl<'a> Client<'a> {
             classical,
             retrieval,
         } = self.read("article_evidence_v1", text).await?;
-        let classical = classical.validate()?;
-        retrieval.validate()?;
         Ok(EvidencePreview {
-            classical,
-            retrieval,
+            classical: classical.validate()?,
+            retrieval: retrieval.validate()?,
         })
     }
 
@@ -166,16 +162,9 @@ impl Classical {
                 data,
             } if evidence == SEARCH_SOURCE
                 && data.matches.len() <= SEARCH_LIMIT
-                && (!data.matches.is_empty() || data.truncated) =>
+                && (!data.matches.is_empty() || data.truncated)
+                && data.matches.iter().all(valid_article) =>
             {
-                if data.matches.iter().any(|article| {
-                    article.id.is_nil()
-                        || article.revision == 0
-                        || !valid_sku(&article.sku)
-                        || !valid_name(&article.name)
-                }) {
-                    return Err(Error::InvalidResponse);
-                }
                 Ok(SearchResult::Answer(data))
             }
             Self::NoMatch {
@@ -192,7 +181,7 @@ impl Classical {
 enum Preview {
     ArticleEvidence {
         classical: Classical,
-        retrieval: Retrieval,
+        retrieval: RetrievalPayload,
     },
 }
 
@@ -213,7 +202,7 @@ pub enum Coverage {
     CompleteWithinBounds,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Retrieval {
     coverage: Coverage,
     items: Vec<ArticleEvidence>,
@@ -227,8 +216,16 @@ impl Retrieval {
     pub fn items(&self) -> &[ArticleEvidence] {
         &self.items
     }
+}
 
-    fn validate(&self) -> Result<(), Error> {
+#[derive(Deserialize)]
+struct RetrievalPayload {
+    coverage: Coverage,
+    items: Vec<EvidenceFields>,
+}
+
+impl RetrievalPayload {
+    fn validate(self) -> Result<Retrieval, Error> {
         if self.items.len() > EVIDENCE_LIMIT
             || (matches!(self.coverage, Coverage::Disabled | Coverage::Unavailable)
                 && !self.items.is_empty())
@@ -245,7 +242,10 @@ impl Retrieval {
                 return Err(Error::InvalidResponse);
             }
         }
-        Ok(())
+        Ok(Retrieval {
+            coverage: self.coverage,
+            items: self.items.into_iter().map(ArticleEvidence).collect(),
+        })
     }
 }
 
@@ -256,8 +256,11 @@ pub enum Profile {
     ServiceParts,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArticleEvidence(EvidenceFields);
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-pub struct ArticleEvidence {
+struct EvidenceFields {
     profile: Profile,
     article_id: Uuid,
     revision: u32,
@@ -267,24 +270,24 @@ pub struct ArticleEvidence {
 
 impl ArticleEvidence {
     pub fn profile(&self) -> Profile {
-        self.profile
+        self.0.profile
     }
 
     pub fn article_id(&self) -> Uuid {
-        self.article_id
+        self.0.article_id
     }
 
     pub fn revision(&self) -> u32 {
-        self.revision
+        self.0.revision
     }
 
     /// Canonical relative Master Data path bound to `article_id`.
     pub fn source(&self) -> &str {
-        &self.source
+        &self.0.source
     }
 
     /// Original UTC verification time reported by Registry, in Unix seconds.
     pub fn observed_at_unix_seconds(&self) -> i64 {
-        self.observed_at_unix_seconds
+        self.0.observed_at_unix_seconds
     }
 }

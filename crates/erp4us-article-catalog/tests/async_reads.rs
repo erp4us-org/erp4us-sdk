@@ -1,5 +1,8 @@
 #![cfg(feature = "hyper-transport")]
 
+#[path = "support/workspace_goals.rs"]
+mod workspace_goals;
+
 use erp4us_article_catalog::{
     AsyncClient, CatalogClassification, CatalogFilters, CatalogOptions, CatalogRequest,
     ClassRevision, ClientError, Criterion, Lifecycle, NewDocumentUse, OwnerError, Predicate, Scope,
