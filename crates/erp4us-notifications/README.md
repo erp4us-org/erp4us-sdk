@@ -1,14 +1,15 @@
 # erp4us-notifications
 
-Opt-in SDK crate for publishing and validating **scoped notification facts**.
-This v1 proposal for [SDK #152](https://github.com/erp4us-org/erp4us-sdk/issues/152)
+SDK crate for publishing and validating **scoped notification facts** and
+reading the [Registry Workspace inbox](#registry-workspace-inbox-http-v1).
+The v1 publishing contract for [SDK #152](https://github.com/erp4us-org/erp4us-sdk/issues/152)
 and [Backend #511](https://github.com/erp4us-org/erp4us/issues/511) uses the
 [canonical NATS protocol](https://github.com/erp4us-org/erp4us/blob/2381abfe96acda8d95bfab2e1978a4b179cb1c6f/docs/specifications/nats-messaging.md)
 and the [shared envelope unchanged](../../contracts/schemas/nats-envelope-v1.json).
-It adds no Backend endpoint, user inbox, read state, task execution, or incident
-resolution state.
+The publishing API deals with facts and broker delivery. Registry owns the
+authorized projection and per-actor state; Inventory owns shortage evidence.
 
-At that Backend revision,
+At the original publishing proposal's Backend revision,
 [Diagnostics](https://github.com/erp4us-org/erp4us/blob/2381abfe96acda8d95bfab2e1978a4b179cb1c6f/services/diagnostics/src/main.rs)
 owns platform-granted health observations; its Core heartbeat reports ephemeral
 presence. [Registry](https://github.com/erp4us-org/erp4us/blob/2381abfe96acda8d95bfab2e1978a4b179cb1c6f/services/registry/src/main.rs)
@@ -164,3 +165,103 @@ in-memory effect and rejection records do not establish durable owner
 idempotency, live Backend/Workspace permissions or organization confidentiality
 on a shared account. Catalog adoption and any cross-owner activation remain
 Backend work.
+
+## Registry Workspace inbox HTTP v1
+
+Enable the `hyper-transport` feature to use `erp4us_notifications::inbox` with
+the [Registry OpenAPI at Backend #560][inbox-api], version `1.0.0`. List,
+count, and explicit personal-state updates use the existing bounded
+`erp4us-owner-http::hyper_transport::Peer`. Select Registry from trusted
+operator configuration and use this plaintext HTTP/1 adapter only on a private
+transport boundary. A client binds one caller's original verified Authorization
+header and the selected tenant and organization; recreate it and discard stale
+results and cursors when the caller or scope changes. Registry independently
+verifies both `inventory.material-plan.read` and `manufacturing.plan.read` in
+the configured scope on each call, and derives the actor from the verified
+identity. The API has no caller-supplied actor or grant.
+
+- If disabled in consumer configuration, skip the call and report disabled.
+  Registry returns the same `503` for a disabled, unverified, or catching-up
+  projection; the SDK reports `Unavailable`. It cannot infer an owner-side
+  disabled flag from that response. `401`, `403`, `429`, transport failures,
+  and invalid payloads are explicit errors. Only a successful read can report
+  an empty page or a zero count.
+- List sends a limit from 1 to 50. Pass the opaque `next_cursor` back unchanged
+  with the same scope and caller. Cursors must be 1–64 bytes; `null` ends this
+  observation. Pages are live and can change, so neither the cursor nor the
+  separately read count defines a snapshot. `truncated` means only the newest
+  1,000 retained alerts were counted; `unread` may be a lower bound. Read
+  bodies are bounded to 64 KiB for a page and 1 KiB for a count; successful
+  reads require the owner's JSON and `no-store` headers.
+- `Evidence::path()` returns a relative Inventory GET path derived from the
+  validated order, line, and frozen plan IDs. Resolve it only against the
+  configured Inventory owner with the same verified caller and scope;
+  Inventory separately authorizes that read. Showing or reading evidence
+  does not alter personal state, indicate current stock, or resolve the shortage.
+- `mark_read` and `acknowledge` send separate explicit JSON PUT requests.
+  Registry advances only that actor's state; acknowledgment implies read
+  and cannot be undone by a later read. `204` also covers an already-advanced
+  state; `404` means the alert is no longer retained in that scope. A transport
+  timeout leaves the write outcome unknown; the adapter does not retry it.
+
+### Run the consumer example
+
+On a disposable, provisioned Registry fixture, use its listening address,
+fixture scope IDs, and a synthetic planner's Authorization header. The
+[`registry_inbox` example](examples/registry_inbox.rs) reads the count and up
+to two pages and displays relative evidence paths. It sends a state change
+only when an explicit action and notification ID are supplied.
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+printf '%s\n' "$FIXTURE_AUTHORIZATION" |
+  cargo run --locked -p erp4us-notifications --features hyper-transport \
+    --example registry_inbox -- "$REGISTRY_ADDRESS" "$TENANT_ID" "$ORGANIZATION_ID"
+
+# Optional explicit action on a retained fixture alert:
+printf '%s\n' "$FIXTURE_AUTHORIZATION" |
+  cargo run --locked -p erp4us-notifications --features hyper-transport \
+    --example registry_inbox -- "$REGISTRY_ADDRESS" "$TENANT_ID" "$ORGANIZATION_ID" \
+    acknowledge "$NOTIFICATION_ID"  # alternatively: read "$NOTIFICATION_ID"
+```
+
+### Pin and verify a consumer
+
+Use the full reviewed SDK Git SHA and commit the consumer workspace's lockfile.
+Keep interacting SDK crates on that same reviewed revision.
+
+```toml
+[dependencies]
+erp4us-notifications = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<full-reviewed-sdk-commit>", features = ["hyper-transport"] }
+
+[patch.crates-io]
+nkeys = { path = "third-party/nkeys-compat" }
+```
+
+Retain the consumer's matching root `nkeys` patch. For a fresh consumer,
+copy `third-party/nkeys-compat` from the exact SDK commit into the consumer's
+workspace root (for example via `git archive` and `tar`). Resolve the new
+dependency, review the lock diff and run `cargo metadata --locked --format-version 1`
+and `cargo test --locked`. Verify that `erp4us-notifications` and
+`erp4us-owner-http` resolve from the declared SDK Git source to `#<full-reviewed-sdk-commit>`
+in metadata and `Cargo.lock`, and `nkeys` 0.4.5 resolves from the consumer's
+local patch. Roll back by restoring the previous consumer manifest and lock
+together or removing the opt-in call path.
+
+```sh
+cargo test --locked -p erp4us-notifications --features hyper-transport
+# With tests/contracts/requirements.txt installed and a local Git repository
+# containing Backend 151c6af6b83309039ddabef34b4cb0245cc50cf9:
+python -B tests/contracts/registry_notification_inbox.py --owner-root "$OWNER_GIT"
+```
+
+The offline verifier checks fixtures used by Rust against the exact, digest-verified
+Registry OpenAPI. The loopback tests check the SDK's HTTP exchange and reject
+bad payloads. [Backend's pinned owner proof][inbox-proof] separately exercises
+authorization, retained events, frozen evidence, and personal state with live
+MongoDB and JetStream. The owner pin is independent of the consumer's SDK Git
+pin. See the [owner runbook][inbox-runbook] for the opt-in boundary.
+
+[inbox-api]: https://github.com/erp4us-org/erp4us/blob/151c6af6b83309039ddabef34b4cb0245cc50cf9/contracts/openapi/registry-workspace-notifications-v1.yaml
+[inbox-proof]: https://github.com/erp4us-org/erp4us/actions/runs/49040605241/job/150845834287
+[inbox-runbook]: https://github.com/erp4us-org/erp4us/blob/151c6af6b83309039ddabef34b4cb0245cc50cf9/docs/development/workspace-shortage-inbox.md

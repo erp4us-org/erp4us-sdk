@@ -49,8 +49,8 @@ impl Peer {
     /// its own grants. Pass an owner-generated request, never a browser target.
     ///
     /// GET accepts an optional flat object of unencoded string, number or
-    /// boolean query values. POST sends a JSON body. Paths are already encoded
-    /// origin-form paths without a query or fragment. Other shapes are rejected.
+    /// boolean query values. POST and PUT require a JSON body. Paths are already
+    /// encoded origin-form paths without a query or fragment. Other shapes are rejected.
     ///
     /// Collect a body only for the operation's `body_statuses` and reject
     /// selected bodies exceeding `max_response_bytes`. Other statuses return
@@ -115,9 +115,13 @@ impl Peer {
                     .header(header::ACCEPT, "application/json");
                 Bytes::new()
             }
-            (Method::Post, Some(body)) => {
+            (method @ (Method::Post | Method::Put), Some(body)) => {
                 wire = wire
-                    .method(HttpMethod::POST)
+                    .method(if method == Method::Post {
+                        HttpMethod::POST
+                    } else {
+                        HttpMethod::PUT
+                    })
                     .header(header::CONTENT_TYPE, "application/json");
                 serde_json::to_vec(&body)
                     .map_err(|_| Error::InvalidRequest)?
@@ -282,6 +286,31 @@ mod tests {
         assert_eq!(wire.headers()[header::AUTHORIZATION], bearer);
         assert!(wire.headers()[header::AUTHORIZATION].is_sensitive());
         assert!(!format!("{wire:?}").contains("synthetic-verified-caller"));
+    }
+
+    #[test]
+    fn put_requires_an_explicit_body_and_rejects_query_parameters() {
+        let peer = Peer::new("owner:8090", "owner", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("Bearer synthetic-verified-caller");
+        let scope = Scope {
+            tenant_id: Uuid::from_u128(1),
+            organization_id: Uuid::from_u128(2),
+        };
+        for (query, body) in [
+            (None, None),
+            (Some(json!({"q": 1})), Some(json!({"state": "read"}))),
+        ] {
+            let request = Request {
+                method: Method::Put,
+                path: "/v1/items/state".into(),
+                query,
+                body,
+            };
+            assert!(matches!(
+                peer.request(&bearer, scope, request),
+                Err(Error::InvalidRequest)
+            ));
+        }
     }
 
     #[test]

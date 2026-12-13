@@ -1,0 +1,29 @@
+{
+  "page": {
+    "items": [
+      {
+        "id": "00000000-0000-0000-0000-00000000000a",
+        "code": "inventory.material-shortage",
+        "category": "business-alert",
+        "severity": "warning",
+        "occurredAt": "2026-12-13T10:24:30.123Z",
+        "correlationId": "00000000-0000-0000-0000-00000000000b",
+        "parameters": { "uncoveredMaterials": 12 },
+        "evidence": {
+          "kind": "frozen-material-shortages",
+          "orderId": "00000000-0000-0000-0000-00000000000c",
+          "lineId": "00000000-0000-0000-0000-00000000000d",
+          "planId": "00000000-0000-0000-0000-00000000000e",
+          "path": "/v1/inventory/reservations/00000000-0000-0000-0000-00000000000c/00000000-0000-0000-0000-00000000000d/material-plan/00000000-0000-0000-0000-00000000000e/shortages"
+        },
+        "state": "unread"
+      }
+    ],
+    "nextCursor": "1799749470123:00000000-0000-0000-0000-00000000000a"
+  },
+  "emptyPage": { "items": [], "nextCursor": null },
+  "emptyCount": { "total": 0, "unread": 0, "truncated": false },
+  "truncatedCount": { "total": 1000, "unread": 23, "truncated": true },
+  "read": { "state": "read" },
+  "acknowledge": { "state": "acknowledged" }
+}

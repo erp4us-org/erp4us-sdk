@@ -614,6 +614,7 @@ version = "0.1.0"
 dependencies = [
  "erp4us-identity",
  "erp4us-messaging",
+ "erp4us-owner-http",
  "futures-util",
  "serde",
  "serde_json",

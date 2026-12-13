@@ -5,7 +5,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 ## Repository responsibilities
 
 - `crates/erp4us-messaging`: technical NATS client, subject routing, versions and envelope.
-- `crates/erp4us-notifications`: [candidate scoped notification facts](crates/erp4us-notifications/README.md) using the existing identity and NATS SDK. See the [Inventory shortage recipe](crates/erp4us-notifications/README.md#first-backend-integration-inventory-shortage).
+- `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.

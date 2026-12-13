@@ -1,8 +1,11 @@
-//! Candidate v1 scoped notification facts over the shared NATS envelope.
+//! Scoped notification facts over NATS and an opt-in Registry inbox client.
 //! See the crate README for the required owner and broker trust boundaries.
 
 mod binding;
 pub use binding::{Binding, Correlation, Error};
+
+#[cfg(feature = "hyper-transport")]
+pub mod inbox;
 
 use erp4us_messaging::{Contract, Delivery, Error as WireError, Kind, Layer, Route};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -25,7 +28,7 @@ pub enum Channel {
     CriticalDiagnostics,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
     TechnicalAlert,
@@ -33,7 +36,7 @@ pub enum Category {
     Task,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Severity {
     Info,
