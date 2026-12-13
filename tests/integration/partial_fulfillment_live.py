@@ -74,7 +74,7 @@ uuid = {{ version = {json.dumps(deps["uuid"]["version"])}, features = ["serde", 
     return Path(executable)
 
 
-def exercise(owner, bins, executable, scratch, uris):
+def exercise(owner, bins, executable, scratch, uris, seed_opening_stock):
     identity, auth = identity_fixture(owner, scratch)
     policy = json.loads((auth / "identity-policy.json").read_bytes())
     operator = "synthetic-admission-operator"
@@ -110,7 +110,7 @@ def exercise(owner, bins, executable, scratch, uris):
             def post(path, body):
                 reply = exchange(inventory_port, {"method": "POST", "path": path, "body": body},
                                  headers, operator_token)
-                assert reply["status"] == 201, f"Inventory setup failed for {path}"
+                assert reply["status"] == 201, f"Inventory setup returned {reply['status']} for {path}"
                 return reply["body"]
 
             def warehouse(code, stock):
@@ -120,6 +120,12 @@ def exercise(owner, bins, executable, scratch, uris):
                                                       "parent_id": None, "expected_revision": site["revision"]})
                 revision = location["warehouse_revision"]
                 for sku, quantity in stock.items():
+                    # The reviewed owner fixture seeds opening pool stock.
+                    # Placement moves those pieces into a bin; it cannot create stock.
+                    seed_opening_stock({
+                        "tenantId": identity.TENANT, "organizationId": identity.ORGANIZATION,
+                        "warehouseId": site["id"], "catalogSku": sku, "productRevision": "A", "unit": "EA",
+                    }, int(quantity))
                     post(path + "/stock-placements", {
                         "movement_id": str(uuid4()), "location_id": location["id"], "expected_revision": revision,
                         "sku": sku, "revision": "A", "direction": "put_away", "quantity": quantity,
@@ -153,6 +159,10 @@ if __name__ == "__main__":
                     "Live proof requires the pinned Backend checkout")
             require(not command("git", "status", "--porcelain", cwd=owner, capture=True),
                     "Live proof requires a clean Backend checkout")
-            with replica_set(extra_owners=("manufacturing",)) as (_, uris, _):
-                exercise(owner, args.owner_binaries, consumer, scratch, uris)
+            with replica_set(extra_owners=("manufacturing",)) as (_, uris, db):
+                def seed_opening_stock(key, quantity):
+                    db(f"dbi.balances.insertOne({{_id:{json.dumps(key)}, available:NumberInt({quantity}),"
+                       f"onHand:NumberInt({quantity}), expected:NumberInt(0), schemaVersion:NumberInt(1)}});")
+
+                exercise(owner, args.owner_binaries, consumer, scratch, uris, seed_opening_stock)
             require(sha256((owner / "Cargo.lock").read_bytes()).hexdigest() == OWNER_LOCK, "Backend lock drift")
