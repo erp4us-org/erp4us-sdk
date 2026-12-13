@@ -1,4 +1,4 @@
-//! Primitives for scoped owner HTTP calls, with an opt-in Hyper adapter.
+//! Primitives for owner HTTP calls, with an opt-in Hyper adapter.
 
 #[cfg(feature = "hyper-transport")]
 pub mod hyper_transport;

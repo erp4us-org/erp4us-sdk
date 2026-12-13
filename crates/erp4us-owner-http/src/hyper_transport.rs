@@ -359,6 +359,34 @@ mod tests {
     }
 
     #[test]
+    fn scoped_reads_still_require_both_selectors() {
+        let peer = Peer::new("owner:8090", "owner", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("Bearer synthetic-verified-caller");
+        for (tenant_id, organization_id) in [
+            (Uuid::nil(), Uuid::from_u128(1)),
+            (Uuid::from_u128(1), Uuid::nil()),
+        ] {
+            let request = Request {
+                method: Method::Get,
+                path: "/v1/items".into(),
+                query: None,
+                body: None,
+            };
+            assert!(matches!(
+                peer.request(
+                    &bearer,
+                    Some(Scope {
+                        tenant_id,
+                        organization_id,
+                    }),
+                    request,
+                ),
+                Err(Error::InvalidRequest)
+            ));
+        }
+    }
+
+    #[test]
     fn rejects_targets_without_a_single_source_for_path_and_query() {
         for path in [
             "http://other-owner/path",

@@ -16,6 +16,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-registry-models`: [read-only Registry workspace model status and exact EUR budget client](crates/erp4us-registry-models/README.md) for authorized Rust operator clients.
 - `crates/erp4us-manufacturing`: [opt-in Manufacturing HTTP v1.1 BOM client](crates/erp4us-manufacturing/README.md) for Rust consumers.
 - `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md) for Rust consumers.
+- `crates/erp4us-workspace-session`: [opt-in Master Data verified Workspace session reader](crates/erp4us-workspace-session/README.md) for Rust operator and integration consumers.
 - `third-party/nkeys-compat`: existing workspace dependency patch; retain until upstream compatibility is reviewed.
 - `contracts/schemas/nats-envelope-v1.json`: authoritative shared protocol schema; see [contract ownership](#contract-ownership).
 - The Article schema and example are compatibility fixtures for the Master Data contract.
