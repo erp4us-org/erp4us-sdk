@@ -1,0 +1,15 @@
+[package]
+name = "erp4us-s3"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+aws-sdk-s3 = { version = "=1.154.0", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+tokio = { version = "=1.54.1", features = ["time"] }
+zeroize = "=1.9.2"
+
+[lints]
+workspace = true
