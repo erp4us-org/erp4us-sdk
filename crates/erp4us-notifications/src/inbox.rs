@@ -114,6 +114,7 @@ impl<'a> Client<'a> {
                 reply
                     .metadata
                     .require_json()
+                    .and_then(|()| reply.metadata.require_no_store())
                     .map_err(|_| Error::InvalidResponse)?;
             }
             204 if expected == 204 => {}

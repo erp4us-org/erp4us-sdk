@@ -143,6 +143,10 @@ jobs:
           # Backend main merge of #321; this is a fixture pin, not a deployment pin.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 49e501b426ec3da8ec6fb10c2880eee34583045d
           python -B tests/contracts/test_service_restart_preview.py --owner-root backend-preview-owner -v
+      - name: Verify the notification inbox exchanges against Registry v1
+        run: |
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 151c6af6b83309039ddabef34b4cb0245cc50cf9
+          python -B tests/contracts/registry_notification_inbox.py --owner-root backend-preview-owner
       - name: Verify NovaMotion v1 readbacks against the owner contracts
         run: |
           # Backend main merge of #315, also used by the downstream rehearsal.

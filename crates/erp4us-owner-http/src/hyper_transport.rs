@@ -289,6 +289,31 @@ mod tests {
     }
 
     #[test]
+    fn put_requires_an_explicit_body_and_rejects_query_parameters() {
+        let peer = Peer::new("owner:8090", "owner", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("Bearer synthetic-verified-caller");
+        let scope = Scope {
+            tenant_id: Uuid::from_u128(1),
+            organization_id: Uuid::from_u128(2),
+        };
+        for (query, body) in [
+            (None, None),
+            (Some(json!({"q": 1})), Some(json!({"state": "read"}))),
+        ] {
+            let request = Request {
+                method: Method::Put,
+                path: "/v1/items/state".into(),
+                query,
+                body,
+            };
+            assert!(matches!(
+                peer.request(&bearer, scope, request),
+                Err(Error::InvalidRequest)
+            ));
+        }
+    }
+
+    #[test]
     fn rejects_targets_without_a_single_source_for_path_and_query() {
         for path in [
             "http://other-owner/path",

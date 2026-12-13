@@ -13,6 +13,10 @@ hyper-transport = ["erp4us-owner-http/hyper-transport", "time/parsing"]
 name = "inventory_shortage"
 test = true
 
+[[example]]
+name = "registry_inbox"
+required-features = ["hyper-transport"]
+
 [dependencies]
 erp4us-identity.workspace = true
 erp4us-messaging.workspace = true
@@ -25,7 +29,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 futures-util = "=0.3.32"
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true
