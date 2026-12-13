@@ -3,8 +3,8 @@
 Opt into `erp4us-article-catalog` as a Cargo Git dependency at a reviewed
 immutable SDK revision. This crate uses the workspace's Serde, JSON and UUID
 types and the shared `erp4us-owner-http` scoped adapter. It does not depend on
-the SDK server identity crate (whose scope represents verified grants), NATS,
-or an HTTP runtime.
+the SDK server identity crate (whose scope represents verified grants) or NATS.
+The default synchronous API does not require an HTTP runtime.
 
 Master Data owns the [HTTP v1 OpenAPI at #523][openapi], the
 [paging semantics][paging] and the [catalog guide for browse and edits][guide].
@@ -57,6 +57,32 @@ owner rejection. After `409` or `WriteError::Uncertain` (including a lost or
 invalid acknowledgement), reconcile current state before any further write.
 Use `detail(id)` for rename and `find_by_sku(sku)` for registration. A scoped
 read shows current state and does not prove which request produced it.
+
+## Await scoped reads with Hyper
+
+Enable the crate's `hyper-transport` feature to use `AsyncClient::new` with a
+configured `erp4us_owner_http::hyper_transport::Peer`, the original verified
+Authorization header and the selected tenant/company `Scope`. It supports
+`find_by_sku`, `detail`, and unclassified `catalog` pages. Master Data checks
+the caller's grant on each request. Catalog continuations keep the scope,
+query, filters and sort; use the same verified caller for the traversal.
+
+The transport enforces its per-exchange deadline and caps collected success
+bodies at 4 KiB for exact lookup and detail. Catalog pages use 64 KiB for limits
+up to 10, scaling with the effective page limit up to 320 KiB for 50 rows.
+`200` requires `Content-Type: application/json` and `Cache-Control: no-store`;
+error statuses are returned without decoding their bodies. Invalid payloads,
+oversize responses, and transport failures (including timeout) are distinct
+from an owner denial, a missing resource or an empty catalog page.
+
+Classified catalog requests fail locally with
+`ClientError::ClassificationUnsupported`. Use the synchronous client and
+its per-request opt-in headers for those, classified search, and facets.
+Image content references in a catalog page are data only. Media operations
+and commands use the existing synchronous APIs and their adapter instructions.
+
+See the [Manufacturing migration recipe](../../docs/migration/async-manufacturing-article-reads.md)
+for the exact owner pin, error mapping and verification commands.
 
 ## Use the existing types directly
 
