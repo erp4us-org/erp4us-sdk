@@ -274,13 +274,7 @@ where
     ) -> Result<FulfillmentStatus, ClientError<E>> {
         let (_, status): (_, FulfillmentStatus) = self
             .response(Method::Get, fulfillment_path(line)?, None::<&()>, &[200])
-            .await
-            .map_err(|error| match error {
-                ClientError::Owner(OwnerError::Conflict) => {
-                    ClientError::Owner(OwnerError::LegacyReservation)
-                }
-                error => error,
-            })?;
+            .await?;
         status
             .valid_for(line)
             .then_some(status)

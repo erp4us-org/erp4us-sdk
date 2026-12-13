@@ -168,7 +168,7 @@ jobs:
           # Backend main merge of #315, also used by the downstream rehearsal.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 9f5b2d998fab0195d781b595b658fe0c8d885f8e
           python -B tests/contracts/test_novamotion_readback.py --owner-root backend-preview-owner -v
-      - name: Verify the partial-order and fulfillment fixtures against Backend #588
+      - name: "Verify the partial-order and fulfillment fixtures against Backend #588"
         run: |
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 00cc878317a2c984f1fedaaff316ad1686b99f8f
           python -B tests/contracts/partial_fulfillment.py backend-preview-owner
@@ -435,7 +435,7 @@ jobs:
             --inventory backend-sales-owner/target/debug/inventory \
             --example target/debug/examples/sales_orders \
             --warehouse-example target/debug/examples/warehouse_workflow
-      - name: Exercise the exact SDK Git consumer against Backend #588
+      - name: "Exercise the exact SDK Git consumer against Backend #588"
         env:
           BACKEND_PARTIAL_REVISION: 00cc878317a2c984f1fedaaff316ad1686b99f8f
           SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}

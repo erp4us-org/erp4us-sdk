@@ -233,6 +233,14 @@ async fn main() {
     assert_eq!(original.intent, first_post.command);
     assert_eq!(position(&original.position), (2, 6, 0, 4));
     assert_eq!(original.effects[0].physical_delta.get(), -6);
+    for selected in fixture.foreign_scopes {
+        let other =
+            Inventory::with_transport(transport(&inventory_peer, &operator, selected)).unwrap();
+        assert!(matches!(
+            other.fulfillment_entry(*first, first_post.command_id).await,
+            Err(ClientError::Owner(OwnerError::NotFound))
+        ));
+    }
     let allocate = command(
         *first,
         FulfillmentCommand::Allocate {
@@ -352,7 +360,7 @@ mod tests {
         let count = Cell::new(0);
         let sales = Sales::with_transport(AsyncScopedTransport::new(
             scope,
-            |selected, request, max| {
+            |selected, request: Request, max| {
                 count.set(count.get() + 1);
                 assert_eq!(scope, selected);
                 assert!(max < 100_000);
@@ -404,6 +412,23 @@ mod tests {
         assert!(matches!(
             oversize.partial_order(id).await,
             Err(SalesError::InvalidResponse)
+        ));
+        let cached = Sales::with_transport(AsyncScopedTransport::new(scope, |_, _, _| {
+            ready(Ok::<_, ()>(ResponseWithMetadata {
+                response: Response {
+                    status: 200,
+                    location: None,
+                    body: serde_json::to_vec(&fixtures["confirmed_line"]).unwrap(),
+                },
+                metadata: ResponseMetadata {
+                    content_type: vec![b"application/json".to_vec()],
+                    cache_control: vec![],
+                },
+            }))
+        }));
+        assert!(matches!(
+            cached.confirmed_partial_line(id, line.line_id).await,
+            Err(SalesError::ResponseMetadata(_))
         ));
     }
 

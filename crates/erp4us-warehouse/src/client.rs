@@ -65,7 +65,7 @@ pub enum OwnerError {
     PurchaseReceiptConflict(PurchaseReceiptConflict),
     /// Receipt route returned 404: no visible record or the opt-in route is unavailable.
     PurchaseReceiptNotFoundOrUnavailable,
-    /// An incompatible reservation workflow owns the line.
+    /// A legacy reservation owns the line. Returned only on settlement readback.
     LegacyReservation,
     PayloadTooLarge,
     UnsupportedMediaType,

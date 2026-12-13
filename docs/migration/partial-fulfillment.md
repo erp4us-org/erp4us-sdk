@@ -94,10 +94,24 @@ Cargo Git dependency, Backend's reviewed lock as the resolution seed and
 native Sales, Inventory, Master Data and Manufacturing binaries from that
 Backend merge. The proof uses the shared bounded transport and an isolated
 MongoDB replica set. It checks a lost committed reply, exact replay after
-the position moves on, stale revision, denied one-role and independently
-granted foreign tenant and organization, and internal replenishment. The
-separate [Backend live CI][owner-ci] covers the broker, restart and journal
-retention/expiry behavior of the owner implementation.
+the position moves on, stale revision, insufficient role grants,
+independently granted foreign tenant and organization, and internal
+replenishment. The separate [Backend live CI][owner-ci] covers the broker,
+restart and journal retention/expiry behavior of the owner implementation.
+
+To run the same proof locally, use a clean checkout of the Backend merge, a
+pushed SDK commit, and your assigned disposable `COMPOSE_PROJECT_NAME`:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/partial-owner-target"
+cargo build --manifest-path "$OWNER_CHECKOUT/Cargo.toml" --locked \
+  -p sales -p inventory -p master-data -p manufacturing
+python3 -B tests/integration/partial_fulfillment_live.py \
+  "$OWNER_CHECKOUT" "$(git rev-parse HEAD)" --owner-binaries "$CARGO_TARGET_DIR/debug"
+```
+
+Omit `--owner-binaries` for the locked Git consumer and its synthetic tests
+without Docker. The live fixture removes its Compose project and volumes.
 
 [sales]: https://github.com/erp4us-org/erp4us/blob/00cc878317a2c984f1fedaaff316ad1686b99f8f/contracts/openapi/sales-v1.yaml
 [inventory]: https://github.com/erp4us-org/erp4us/blob/00cc878317a2c984f1fedaaff316ad1686b99f8f/contracts/openapi/inventory-v1.yaml
