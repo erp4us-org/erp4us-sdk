@@ -36,6 +36,17 @@ fn ok(body: &Value) -> String {
     )
 }
 
+fn request_parts(line: &str) -> (&str, Vec<&str>, &str) {
+    let (method_and_target, version) = line.rsplit_once(' ').unwrap();
+    let (path, mut query) = match method_and_target.split_once('?') {
+        Some((path, query)) => (path, query.split('&').collect::<Vec<_>>()),
+        None => (method_and_target, Vec::new()),
+    };
+    // Keep percent-encoding exact; parameter order depends on Cargo feature unification.
+    query.sort_unstable();
+    (path, query, version)
+}
+
 async fn exchange<T>(
     scope: Scope,
     request_line: &str,
@@ -60,7 +71,10 @@ async fn exchange<T>(
         }
         let head = String::from_utf8(head).unwrap();
         let mut lines = head.lines();
-        assert_eq!(lines.next(), Some(request_line));
+        assert_eq!(
+            request_parts(lines.next().unwrap()),
+            request_parts(request_line)
+        );
         let headers = lines
             .filter_map(|line| line.split_once(": "))
             .collect::<Vec<_>>();
