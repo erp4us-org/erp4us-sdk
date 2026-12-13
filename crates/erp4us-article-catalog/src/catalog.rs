@@ -85,6 +85,16 @@ impl CatalogRequest {
         boolean_header(&self.options.classification.as_ref()?.criteria)
     }
 
+    #[cfg(feature = "hyper-transport")]
+    pub(crate) fn has_classification(&self) -> bool {
+        self.options.classification.is_some()
+    }
+
+    #[cfg(feature = "hyper-transport")]
+    pub(crate) fn page_limit(&self) -> usize {
+        usize::from(self.options.limit.unwrap_or(25))
+    }
+
     pub(crate) fn next(&self, page: &CatalogPage) -> Result<Option<Self>, ValidationError> {
         let Some(after) = &page.next_after else {
             return Ok(None);

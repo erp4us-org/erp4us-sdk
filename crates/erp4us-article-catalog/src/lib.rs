@@ -23,6 +23,8 @@ mod pageable;
 mod substitutions;
 pub use catalog::*;
 pub use classified::*;
+#[cfg(feature = "hyper-transport")]
+pub use client::AsyncClient;
 pub use client::{
     Client, ClientError, Method, Page, Registration, Request, Response, Scope, Scoped, WriteError,
 };

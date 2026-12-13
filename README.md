@@ -49,6 +49,9 @@ shows how to opt into `hyper-transport` for Inventory's Sales and Procurement
 reads and Manufacturing gross requirements preview. The [BOM guide](crates/erp4us-manufacturing/README.md#adopt-on-the-existing-bom-paths)
 uses the same transport for Manufacturing v1.1 reads, including structured
 owner problems. Callers can still supply their own adapters without opting in.
+The [Manufacturing Article recipe](docs/migration/async-manufacturing-article-reads.md)
+uses the Article SDK's opt-in async client for Master Data exact lookup and
+catalog lifecycle facts.
 
 The [`scoped_owner_reads` example](crates/erp4us-warehouse/examples/scoped_owner_reads.rs)
 uses one `ScopedTransport` for the Article catalog, Partner catalog and
