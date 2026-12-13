@@ -75,7 +75,14 @@ def rehearse(backend, sdk_revision):
         shutil.copyfile(
             Path(__file__).with_name("async_owner_reads_adapter.rs"), root / "tests/owner_reads.rs",
         )
-        session_tests = Path(__file__).resolve().parents[2] / "crates/erp4us-workspace-session/tests"
+        crates = Path(__file__).resolve().parents[2] / "crates"
+        dispatch_fixture = "novamotion-ship-complete-v1.json"
+        (root / "tests/fixtures").mkdir()
+        shutil.copyfile(
+            crates / "erp4us-sales/tests/fixtures" / dispatch_fixture,
+            root / "tests/fixtures" / dispatch_fixture,
+        )
+        session_tests = crates / "erp4us-workspace-session/tests"
         shutil.copyfile(session_tests / "session_wire.rs", root / "tests/session_wire.rs")
         command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
         reconciled = lock.read_bytes()

@@ -107,6 +107,8 @@ impl DispatchBody {
     pub(crate) fn for_line(self, order_id: Uuid, line_id: Uuid) -> Option<Dispatch> {
         if self.order_id != order_id
             || self.line_id != line_id
+            || self.terms != ShipmentTerms::ShipComplete
+            || self.unit != Unit::Each
             || validate_product(&self.sku, &self.product_revision).is_err()
         {
             return None;

@@ -511,7 +511,11 @@ where
             |reply| reply.response.status,
             &[200, 202, 409],
         )
-        .map_err(Error::from_exchange)
+        .map_err(|error| match error {
+            ExchangeError::Status(400 | 401 | 403 | 404 | 413 | 415 | 503)
+            | ExchangeError::Transport(_) => Error::from_exchange(error),
+            ExchangeError::Status(status) => Error::UnexpectedStatus(status),
+        })
         .and_then(|response| dispatch_outcome(response, order_id, line_id, command));
         result.map_err(|error| match error {
             Error::Transport(_)

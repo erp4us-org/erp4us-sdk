@@ -63,6 +63,111 @@ Use an owner that implements the quotation contract and grant the chosen
 `sales.order.draft.create`; order read and confirmation grants are separate.
 Quotation drafts require the existing upstream customer and product reads.
 
+## Ship-complete dispatch preview
+
+Use the [proposed Sales v1 dispatch routes][dispatch-openapi] only on an owner
+with the [execution preview][dispatch-contract] enabled. Both operations use
+the exact technical order and line IDs. `AsyncClient::dispatch` requires
+`sales.order.read`; `AsyncClient::request_dispatch` also requires
+`sales.order.dispatch` and the owner's configured dispatcher binding. Use the
+selected tenant and organization from verified caller context and forward
+that caller's bearer. The selectors and the SDK types grant no access.
+
+Build `RequestDispatch` from the reviewed confirmed order revision, the full
+whole-EA quantity, and a stable caller-generated command ID. Sales checks
+current authorization and persisted ship-complete eligibility. Save the IDs,
+complete body, scope and verified actor before sending. `202 Accepted` means
+Sales saved one **pending** intent and its Inventory command. A deliberate,
+identical replay by the original authorized actor returns `200 Replayed` with
+the current state. `Error::DispatchConflict` distinguishes stale revision,
+ineligible line, non-full quantity and a conflicting command or actor.
+
+The shared `AsyncScopedTransport` passes the response limit to the configured
+Sales peer, which enforces that limit and its configured deadline. For
+example, with `erp4us-owner-http/hyper-transport`
+and an existing `Peer` and verified bearer:
+
+```rust,ignore
+let sales = AsyncClient::with_transport(AsyncScopedTransport::new(
+    scope,
+    |scope, request, cap| peer.send(&bearer, scope, request, cap, &[200, 202, 409]),
+));
+let dispatch = sales.dispatch(order_id, line_id).await?;
+```
+
+Each call sends once. A transport failure, `503`, or unusable write response
+is `DispatchOutcomeUnknown`. If the caller cancels an in-flight write, its
+outcome may likewise be unknown. Read the original line before deciding what
+to do; if replay is needed, reuse the exact saved command and context, with
+no automatic or replacement write. A `404` is a scoped observation of no
+visible record at read time, not proof that an in-flight request rolled back.
+
+`Pending` means Sales has not accepted a matching Inventory result. The
+owner publishes no terminal `failed` state; a rejected or quarantined
+Inventory command can leave Sales pending. `Shipped` records the Inventory
+posting ID and time. It attests to stock posting only. Partial fulfillment
+and backorders are separate work in [Backend #587][partial]; neither carrier
+handoff nor customer receipt can be inferred from this API.
+
+### Corroborate the stock posting
+
+If Sales reports `Shipped`, use a separately authorized Inventory
+`Client::extended_journal` read in the **same verified scope** and the
+warehouse selected from trusted Inventory context. The journal requires
+`inventory.warehouse-stock.journal.read`. Sales does not return a warehouse
+ID, and the journal does not echo the Sales order/line or scope. The shared
+references are the dispatch ID and the Inventory posting ID:
+
+```rust,ignore
+if let DispatchState::Shipped { posting_id, posted_at } = &dispatch.state {
+    let line = &dispatch.snapshot;
+    let posting = erp4us_warehouse::DispatchPosting {
+        dispatch_id: line.dispatch_id,
+        posting_id: *posting_id,
+        sku: &line.sku,
+        product_revision: &line.product_revision,
+        quantity: erp4us_warehouse::Each::try_from(line.pieces.as_str().to_owned())?,
+        posted_at,
+    };
+    let corroborated = page.rows.iter().any(|row| row.matches_dispatch_posting(&posting));
+}
+```
+
+The matcher checks both IDs, pinned SKU/revision, the entire signed EA debit,
+and the posting instant. Follow the journal's `next` values within the
+original scope and warehouse. A denied read, a missing match or a historical
+row without both references leaves the journal evidence unverified; it does
+not override Sales. The two reads are separate observations.
+
+### Dispatch owner evidence pin
+
+Dispatch targets Backend `main` at
+[`2f374404ce21b405cd0099e9145c2f76b3d0694e`][dispatch-owner].
+The [owner's `Cargo.lock`][dispatch-lock] SHA-256 is
+`76d43016f755f8889fe1a5126c591b8e76a18909072206ea132fe43fbe233a4b`.
+The owner's manifest and lock retain their SDK Git pin
+`93fa8298c4cf6ef27f7d9200e773cb92b4dcfebd`.
+The SDK tests use the byte-identical [owner HTTP example][dispatch-example].
+
+The exact Backend revision passed the [locked Rust suite][dispatch-rust],
+including Sales HTTP scope and actor checks, the [real replica-set proof][dispatch-intent]
+of one saved intent after an uncertain insert and relay restart, and the
+[joined owner proof][dispatch-joined] of the debit and Sales readback across
+JetStream restarts. These are owner results. The SDK's focused tests cover the
+HTTP adapter boundary (including a lost response over a loopback socket in
+the pinned HTTP consumer test) and matching Warehouse journal rows. They do
+not connect the new SDK calls to those live owners.
+
+[dispatch-owner]: https://github.com/erp4us-org/erp4us/commit/2f374404ce21b405cd0099e9145c2f76b3d0694e
+[dispatch-openapi]: https://github.com/erp4us-org/erp4us/blob/2f374404ce21b405cd0099e9145c2f76b3d0694e/contracts/openapi/sales-v1.yaml#L308-L364
+[dispatch-contract]: https://github.com/erp4us-org/erp4us/blob/2f374404ce21b405cd0099e9145c2f76b3d0694e/contracts/dispatch-preview-v1.md
+[dispatch-lock]: https://github.com/erp4us-org/erp4us/blob/2f374404ce21b405cd0099e9145c2f76b3d0694e/Cargo.lock
+[dispatch-example]: https://github.com/erp4us-org/erp4us/blob/2f374404ce21b405cd0099e9145c2f76b3d0694e/contracts/examples/sales/novamotion-ship-complete-v1.json
+[dispatch-rust]: https://github.com/erp4us-org/erp4us/actions/runs/49128002759/job/151124214688#step:5:1
+[dispatch-intent]: https://github.com/erp4us-org/erp4us/actions/runs/49128002759/job/151124214688#step:14:1
+[dispatch-joined]: https://github.com/erp4us-org/erp4us/actions/runs/49128002759/job/151124214688#step:15:1
+[partial]: https://github.com/erp4us-org/erp4us/issues/587
+
 ## Live owner checks
 
 The `sales-order-owner` CI job uses real Sales, Master Data, Manufacturing and
