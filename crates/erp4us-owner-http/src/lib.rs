@@ -128,6 +128,40 @@ pub struct ResponseWithMetadata {
     pub metadata: ResponseMetadata,
 }
 
+impl ResponseWithMetadata {
+    /// Decode an accepted JSON response that requires exact `Content-Type`
+    /// and `Cache-Control: no-store` headers. The caller checks status first.
+    pub fn decode_no_store_json<T: DeserializeOwned>(
+        &self,
+        max_bytes: usize,
+    ) -> Result<T, NoStoreJsonError> {
+        self.metadata
+            .require_json()
+            .and_then(|()| self.metadata.require_no_store())
+            .map_err(NoStoreJsonError::Metadata)?;
+        self.response
+            .decode_bounded(max_bytes)
+            .map_err(NoStoreJsonError::Body)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoStoreJsonError {
+    Metadata(MetadataError),
+    Body(DecodeError),
+}
+
+impl fmt::Display for NoStoreJsonError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Metadata(error) => error.fmt(formatter),
+            Self::Body(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for NoStoreJsonError {}
+
 #[derive(Default)]
 pub struct ResponseMetadata {
     pub content_type: Vec<Vec<u8>>,
