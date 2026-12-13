@@ -1,4 +1,4 @@
-"""Verify the Rust example against the immutable Backend #548 or #535 HTTP owners."""
+"""Verify the Rust example against exact Backend Inventory HTTP revisions."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -154,7 +154,7 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
 
 
 def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False,
-                observe=None, sdk_error=None, **options):
+                observe=None, sdk_error=None, count_conflict=None, **options):
     tenant, organization = scope
     operation = {"scope": {"tenant_id": tenant, "organization_id": organization},
                  "action": action, **options}
@@ -195,6 +195,9 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
             error = ERRORS.get(expected[-1])
             if action == "order_settlement" and expected[-1] == 409:
                 error = "LegacyReservation"
+            if count_conflict is not None:
+                assert expected[-1] == 409
+                error = f"StockCountConflict({count_conflict})"
             expected_stderr = f"warehouse owner: {error}\n" if error else ""
             if sdk_error is not None:
                 assert result is None and not expected_stderr
@@ -289,7 +292,7 @@ def scoped_reads(example, master_data, root, env, uris, inventory_port, identity
     print("Shared scoped adapter read the pinned Article, Partner and Warehouse pages.")
 
 
-def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=None):
+def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=None, contract=None):
     warehouse = str(uuid4())
     scope = identity.TENANT, identity.ORGANIZATION
     foreign_org = identity.TENANT, identity.OTHER_ORGANIZATION
@@ -336,6 +339,9 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
             ]}
 
         all_grants = READ + WRITE + JOURNAL + TRANSFER + REVERSE + RESERVE + RESERVATION_READ + SETTLE + DIRECTORY
+        if contract is not None:
+            from warehouse_reconciliation import COUNT_READ, COUNT_RECONCILE, COUNT_RECORD
+            all_grants += COUNT_READ + COUNT_RECORD + COUNT_RECONCILE
         settler = str(uuid4())
         policy["principals"] = {
             "synthetic-writer": principal(identity.ACTOR, [scope], all_grants),
@@ -348,6 +354,12 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
             "synthetic-other-steward": principal(str(uuid4()), [scope], WRITE + TRANSFER + RESERVE),
             "synthetic-settler": principal(settler, [scope], SETTLE),
         }
+        if contract is not None:
+            policy["principals"].update({
+                "synthetic-counter": principal(str(uuid4()), [scope], COUNT_RECORD),
+                "synthetic-count-reader": principal(str(uuid4()), [scope], COUNT_READ),
+                "synthetic-count-reconciler": principal(str(uuid4()), [scope], COUNT_RECONCILE),
+            })
         policy_path.write_text(json.dumps(policy))
         env = {**os.environ, "ERP4US_IDENTITY_POLICY": str(policy_path),
                "ERP4US_ISSUER_JWKS": str(identity.DIRECTORY / "issuer-jwks.json"),
@@ -392,6 +404,10 @@ def exercise(example, inventory, identity, inventory_http, uris, db, *, shared=N
                        reservation_id=reservation_id, command=command, **options)
 
         with inventory_http(inventory, env) as port:
+            if contract is not None:
+                from warehouse_reconciliation import exercise_reconciliation
+                exercise_reconciliation(run, db, scope, (foreign_org, foreign_tenant), contract)
+                return
             run("warehouses", (401,), actor=None)
             assert run("warehouses") == []
             before = stock()
@@ -1104,19 +1120,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--owner-root", type=Path, required=True)
     parser.add_argument("--inventory", type=Path, required=True)
-    parser.add_argument("--sales", type=Path, required=True)
+    parser.add_argument("--sales", type=Path)
     parser.add_argument("--example", type=Path, required=True)
     parser.add_argument("--master-data", type=Path)
     parser.add_argument("--scoped-example", type=Path)
-    parser.add_argument("--settlement", action="store_true", help="run the joined #535 settlement proof")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--settlement", action="store_true", help="run the joined #535 settlement proof")
+    mode.add_argument("--reconciliation", action="store_true", help="run the Inventory #574/#576 proof")
     args = parser.parse_args()
     if bool(args.master_data) != bool(args.scoped_example):
         parser.error("--master-data and --scoped-example must be supplied together")
+    if not args.reconciliation and args.sales is None:
+        parser.error("--sales is required outside the standalone reconciliation proof")
     root = args.owner_root.resolve()
     head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
     expected_owner = SETTLEMENT_OWNER if args.settlement else OWNER
+    contract = None
+    if args.reconciliation:
+        from warehouse_reconciliation import OWNER as RECONCILIATION_OWNER, OwnerContract
+        expected_owner = RECONCILIATION_OWNER
     if head != expected_owner or subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD"]).returncode:
         parser.error(f"the owner checkout must be clean at {expected_owner}")
+    if args.reconciliation:
+        contract = OwnerContract(root)
     sys.path.insert(0, str(root / "tests/integration"))
     import identity_fixture
     from inventory_stock_threshold import inventory_http
@@ -1131,9 +1157,10 @@ def main():
         shared = (args.scoped_example.resolve(), args.master_data.resolve(), root) if args.master_data else None
         if not args.settlement:
             exercise(args.example.resolve(), args.inventory.resolve(), identity_fixture, inventory_http,
-                     uris, db, shared=shared)
-        exercise_admission(args.example.resolve(), args.inventory.resolve(), args.sales.resolve(),
-                           identity_fixture, uris, db, settlement=args.settlement)
+                     uris, db, shared=shared, contract=contract)
+        if not args.reconciliation:
+            exercise_admission(args.example.resolve(), args.inventory.resolve(), args.sales.resolve(),
+                               identity_fixture, uris, db, settlement=args.settlement)
 
 
 if __name__ == "__main__":

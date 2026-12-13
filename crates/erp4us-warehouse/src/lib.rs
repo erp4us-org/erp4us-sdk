@@ -9,8 +9,10 @@ mod directory;
 mod journal;
 mod layout;
 mod order_settlement;
+mod reconciliation;
 mod reservation;
 mod stock;
+mod stock_count;
 
 pub use admission::{AdmitOrderLine, BinCommitment, OrderAdmission, OrderLine};
 pub use browse::{Browse, LocationPage, Page};
@@ -32,6 +34,10 @@ pub use order_settlement::{
     BinSettlementEffect, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
     SettleOrderLine,
 };
+pub use reconciliation::{
+    InterWarehouseTransfer, LocatedQuantities, StockRevision, TransferBalance, TransferEndpoint,
+    TransferPositionChange, TransferReconciliation,
+};
 pub use reservation::{
     Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,
     SettleReservation, Settlement, SettlementAction, SettlementReason,
@@ -39,6 +45,11 @@ pub use reservation::{
 pub use stock::{
     Bucket, Direction, Each, Item, MovementOutcome, Placement, PlacementOutcome, Quantities, Stock,
     StockSelection, Unit,
+};
+pub use stock_count::{
+    ReconcileStockCount, RecordStockCount, StockCount, StockCountBrowse, StockCountConflict,
+    StockCountMovement, StockCountMovementKind, StockCountOutcome, StockCountPosition,
+    StockCountSnapshot, StockCountStatus, StockWithCountSnapshot,
 };
 
 use serde::{Deserialize, Deserializer, de::Error};
