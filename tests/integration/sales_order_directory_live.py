@@ -6,6 +6,7 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -220,6 +221,11 @@ if __name__ == "__main__":
                     "Live proof requires the pinned Backend checkout")
             require(not command("git", "status", "--porcelain", cwd=owner, capture=True),
                     "Live proof requires a clean Backend checkout")
-            with replica_set(extra_owners=("manufacturing",)) as (_, uris, db):
+            with replica_set(extra_owners=("manufacturing",)) as (port, uris, db):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=3):
+                        pass
+                except OSError as error:
+                    raise RuntimeError("Docker's disposable MongoDB port is unreachable on runner loopback") from error
                 exercise(owner, args.owner_binaries.resolve(), executable, scratch, uris, db)
             require(sha256((owner / "Cargo.lock").read_bytes()).hexdigest() == OWNER_LOCK, "Backend lock drift")
