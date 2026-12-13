@@ -176,7 +176,7 @@ async fn exact_sdk_recovers_writes_over_http() {
         RunWriteOutcome::Replayed(instructions.clone())
     );
     assert!(matches!(
-        releaser.production_run_release(&key, &stale).await,
+        releaser.release_production_run(&key, &stale).await,
         Err(ProductionRunError::Conflict(Some(
             RunConflict::CommandConflict
         )))

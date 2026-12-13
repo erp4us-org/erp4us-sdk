@@ -152,7 +152,7 @@ fn post_release_and_completion_use_exact_owner_shapes() {
                 })
             );
         },
-        Ok(response(202, recorded)),
+        Ok(response(202, recorded.clone())),
     );
     let RunWriteOutcome::Created(saved) =
         complete(client.record_production_run_completion(&key(), &actuals())).unwrap()
@@ -160,6 +160,14 @@ fn post_release_and_completion_use_exact_owner_shapes() {
         panic!("202 must be a newly recorded completion");
     };
     assert_eq!(saved.run, result.run);
+
+    // A reply for the right run with different measurements does not confirm this write.
+    recorded["inputs"][1]["pieces"] = json!("31");
+    let client = exchange(|_| (), Ok(response(200, recorded)));
+    assert!(matches!(
+        complete(client.record_production_run_completion(&key(), &actuals())),
+        Err(ProductionRunError::Uncertain(Error::InvalidResponse))
+    ));
 }
 
 #[test]
