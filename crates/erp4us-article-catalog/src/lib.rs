@@ -21,6 +21,8 @@ mod images;
 mod management;
 mod pageable;
 mod substitutions;
+#[cfg(feature = "hyper-transport")]
+pub mod workspace;
 pub use catalog::*;
 pub use classified::*;
 #[cfg(feature = "hyper-transport")]
