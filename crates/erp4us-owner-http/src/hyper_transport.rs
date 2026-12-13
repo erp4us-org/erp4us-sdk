@@ -6,7 +6,7 @@ use hyper::{
     Method as HttpMethod, Request as HttpRequest, Uri,
     body::Body,
     client::conn::http1,
-    header::{self, HeaderMap, HeaderName},
+    header::{HeaderMap, HeaderName},
     http::uri::Authority,
 };
 use hyper_util::rt::TokioIo;
@@ -15,7 +15,7 @@ use std::{fmt, time::Duration};
 use tokio::{net::TcpStream, task::JoinSet, time::timeout};
 
 pub use hyper::body::Bytes;
-pub use hyper::header::HeaderValue;
+pub use hyper::header::{self, HeaderValue};
 
 /// An owner-generated request for an endpoint that needs explicit body framing.
 /// Like [`Request`], `path` is an origin-form path and `query` is unencoded.

@@ -8,6 +8,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
+- `crates/erp4us-documents`: [opt-in Documents HTTP v1 client](crates/erp4us-documents/README.md) for linked reads, recoverable upload and verified immutable downloads.
 - `crates/erp4us-s3`: [opt-in private S3 transport](crates/erp4us-s3/README.md) for owner-authorized object reads, writes and deletes.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog and article management client](crates/erp4us-article-catalog/README.md) for Rust consumers.
@@ -112,7 +113,8 @@ run on PRs, including drafts:
 - [SDK CI](.github/workflows/ci.yml) runs locked Rust checks and real isolated
   NATS tests, plus offline contract checks and the live Python JetStream,
   account isolation and observer tests. It also rehearses the exact SDK S3
-  revision in the pinned Documents owner against disposable Garage and MongoDB.
+  revision in the pinned Documents owner against disposable Garage and MongoDB,
+  and runs the exact Git-pinned Documents HTTP consumer against the real owner.
   Keep negative wire cases, including
   scope mismatches and unsupported protocol and schema versions.
 - The [pinned consumer rehearsal](.github/workflows/consumer-rehearsal.yml)

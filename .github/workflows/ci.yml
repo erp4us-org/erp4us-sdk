@@ -341,6 +341,7 @@ jobs:
     timeout-minutes: 30
     env:
       BACKEND_DOCUMENTS_REVISION: c4e0cf7e63b21ffdd1e7b8df05b176d0c3a3b4e8
+      BACKEND_DOCUMENTS_CLIENT_REVISION: 26952a23262d92d67656ea38068caabd3ad3fc39
       SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       CARGO_INCREMENTAL: '0'
@@ -357,11 +358,17 @@ jobs:
       - name: Run Documents with the exact Git SDK against pinned Garage and MongoDB
         run: |
           export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/documents-owner-target"
           owner="$TMPDIR/backend-documents"
           git init -q "$owner"
-          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_DOCUMENTS_REVISION"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_DOCUMENTS_REVISION" "$BACKEND_DOCUMENTS_CLIENT_REVISION"
           python -m pip install -r tests/contracts/requirements.txt
           python -B tests/integration/documents_s3.py "$owner" "$SDK_REVISION" --live
+      - name: Run the exact Git Documents consumer against the real owner
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/documents-owner-target"
+          python -B tests/integration/documents_client.py "$TMPDIR/backend-documents" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30
