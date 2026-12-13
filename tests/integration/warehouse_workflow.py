@@ -123,6 +123,9 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
         (WAREHOUSES + "/", ADMISSIONS, SALES, QUOTATIONS + "/")
     ) or (
         path.startswith(RESERVATIONS) and path.endswith(("/receipts", "/receipts/intent"))
+    ) or re.fullmatch(
+        r"/v1/inventory/kanban/(?:replenishment-points/[0-9a-f-]{36}|requests(?:/[0-9a-f-]{36}(?:/fulfillment)?)?)",
+        path,
     )
     if outgoing.get("query"):
         path += "?" + urlencode({

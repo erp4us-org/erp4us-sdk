@@ -4,9 +4,10 @@
 use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
     AdmitOrderLine, Browse, Client, ConfirmPurchaseReceipt, CreateLocation, CreateWarehouse,
-    CrossWarehouseTransfer, JournalBrowse, OrderLine, OrderSettlementRequest, Placement,
-    PreparePurchaseReceipt, PurchaseReceiptLine, ReconcileStockCount, RecordStockCount, Request,
-    ReserveStock, ReverseTransfer, SettleReservation, StockCountBrowse, StockCountPosition,
+    CrossWarehouseTransfer, FulfillKanbanRequest, JournalBrowse, KanbanRequestBrowse, KanbanStatus,
+    OrderLine, OrderSettlementRequest, Placement, PreparePurchaseReceipt, PurchaseReceiptLine,
+    ReconcileStockCount, RecordStockCount, Request, ReserveStock, ReverseTransfer,
+    SettleReservation, SetupKanbanPoint, SignalKanbanEmpty, StockCountBrowse, StockCountPosition,
     StockDirectoryBrowse, StockDirectoryQuery, StockSelection, Transfer, UpdateLocation,
     UpdateWarehouse,
 };
@@ -89,6 +90,28 @@ enum Action {
     StockCountReconciliation {
         warehouse_id: Uuid,
         count_id: Uuid,
+    },
+    KanbanPoint {
+        point_id: Uuid,
+    },
+    SetupKanbanPoint {
+        point_id: Uuid,
+        command: SetupKanbanPoint,
+    },
+    SignalKanbanEmpty {
+        command: SignalKanbanEmpty,
+    },
+    KanbanRequests {
+        point_id: Option<Uuid>,
+        status: Option<KanbanStatus>,
+        limit: Option<u8>,
+    },
+    KanbanRequest {
+        request_id: Uuid,
+    },
+    FulfillKanbanRequest {
+        request_id: Uuid,
+        command: FulfillKanbanRequest,
     },
     Place {
         warehouse_id: Uuid,
@@ -284,6 +307,32 @@ fn run(
             warehouse_id,
             count_id,
         } => json!(client.stock_count_reconciliation(warehouse_id, count_id)?),
+        Action::KanbanPoint { point_id } => json!(client.kanban_point(point_id)?),
+        Action::SetupKanbanPoint { point_id, command } => {
+            json!(client.setup_kanban_point(point_id, &command)?)
+        }
+        Action::SignalKanbanEmpty { command } => json!(client.signal_kanban_empty(&command)?),
+        Action::KanbanRequests {
+            point_id,
+            status,
+            limit,
+        } => {
+            let first =
+                client.kanban_requests(&KanbanRequestBrowse::new(point_id, status, limit)?)?;
+            let mut rows = first.rows;
+            let mut next = first.next;
+            if let Some(browse) = next {
+                let second = client.kanban_requests(&browse)?;
+                rows.extend(second.rows);
+                next = second.next;
+            }
+            json!({"rows": rows, "has_more": next.is_some()})
+        }
+        Action::KanbanRequest { request_id } => json!(client.kanban_request(request_id)?),
+        Action::FulfillKanbanRequest {
+            request_id,
+            command,
+        } => json!(client.fulfill_kanban_request(request_id, &command)?),
         Action::StockDirectory { query } => {
             let mut rows = Vec::new();
             let mut next = Some(StockDirectoryBrowse::new(query)?);

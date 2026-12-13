@@ -20,7 +20,7 @@ use std::fmt;
 use uuid::Uuid;
 
 const WAREHOUSES: &str = "/v1/inventory/warehouses";
-const EVIDENCE_BYTES: usize = 8 * 1024;
+pub(crate) const EVIDENCE_BYTES: usize = 8 * 1024;
 const COUNT_PAGE_BYTES: usize = 128 * 1024;
 const SMALL_RESPONSE_BYTES: usize = 1024;
 
@@ -143,7 +143,7 @@ impl<E> std::error::Error for ClientError<E> {}
 /// as JSON. It must use bounded requests, avoid redirects and caching, and never
 /// automatically retry writes. The client calls the adapter once per operation.
 pub struct Client<T> {
-    scope: Scope,
+    pub(crate) scope: Scope,
     send: T,
 }
 
@@ -912,7 +912,7 @@ where
         Ok((response.status, value))
     }
 
-    fn exchange_bounded<R: DeserializeOwned>(
+    pub(crate) fn exchange_bounded<R: DeserializeOwned>(
         &mut self,
         method: Method,
         path: String,
