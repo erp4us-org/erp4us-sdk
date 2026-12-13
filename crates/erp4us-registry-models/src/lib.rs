@@ -1,8 +1,9 @@
-//! Read-only operator DTOs for Registry's `workspace-models-v1` contract.
+//! Operator bindings for Registry's `workspace-models-v1` contract.
 
 mod budget;
 #[cfg(feature = "hyper-transport")]
 mod client;
+mod policy;
 
 pub use budget::{Budget, BudgetState, BudgetUnknownReason, Currency, Euro};
 #[cfg(feature = "hyper-transport")]
@@ -10,6 +11,11 @@ pub use client::{Client, Error};
 pub use erp4us_owner_http::Scope;
 #[cfg(feature = "hyper-transport")]
 pub use erp4us_owner_http::hyper_transport::{Error as TransportError, HeaderValue, Peer};
+pub use policy::{
+    AvailableProfile, EditableRole, MODEL_ADMIN_PERMISSION, POLICY_WRITE_PERMISSION, Policy,
+    PolicyInputError, PolicyRevision, PolicyRoutes, PolicySelection, PolicyState, ProfileId,
+    ReplacePolicy,
+};
 
 use serde::{Deserialize, Deserializer, de};
 use std::num::NonZeroU32;

@@ -32,6 +32,18 @@ jobs:
           git init -q "$owner"
           git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_OWNER_HTTP_REVISION"
           python3 -B tests/integration/async_owner_reads.py "$owner" "$SDK_REVISION"
+      - name: Verify the locked Registry model policy Git consumer
+        env:
+          BACKEND_MODEL_POLICY_REVISION: 2f374404ce21b405cd0099e9145c2f76b3d0694e
+          SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$PWD/target"
+          owner="$TMPDIR/registry-model-policy"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_MODEL_POLICY_REVISION"
+          python3 -B tests/integration/registry_model_policy.py "$owner" "$SDK_REVISION"
       - name: Exercise service runtime against disposable MongoDB
         env:
           COMPOSE_PROJECT_NAME: sdk-runtime-${{ github.run_id }}-${{ github.run_attempt }}
@@ -147,6 +159,10 @@ jobs:
         run: |
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 151c6af6b83309039ddabef34b4cb0245cc50cf9
           python -B tests/contracts/registry_notification_inbox.py --owner-root backend-preview-owner
+      - name: Verify policy and legacy status fixtures against Registry v1.1
+        run: |
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 2f374404ce21b405cd0099e9145c2f76b3d0694e
+          python -B tests/contracts/registry_model_policy.py --owner-root backend-preview-owner
       - name: Verify NovaMotion v1 readbacks against the owner contracts
         run: |
           # Backend main merge of #315, also used by the downstream rehearsal.

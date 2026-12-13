@@ -1,7 +1,8 @@
 #![cfg(feature = "hyper-transport")]
 
 use erp4us_registry_models::{
-    BudgetState, BudgetUnknownReason, Client, Error, HeaderValue, Peer, Scope, Status,
+    BudgetState, BudgetUnknownReason, Client, Error, HeaderValue, Peer, Policy, PolicyState,
+    ReplacePolicy, Scope, Status,
 };
 use serde_json::Value;
 use std::{io::ErrorKind, time::Duration};
@@ -37,6 +38,25 @@ fn ok(body: &Value) -> String {
 }
 
 async fn exchange(scope: Scope, bearer: &str, reply: String) -> Result<Status, Error> {
+    wire(
+        scope,
+        bearer,
+        "GET /v1/admin/workspace-models HTTP/1.1",
+        None,
+        Some(reply),
+        async |client| client.status().await,
+    )
+    .await
+}
+
+async fn wire<T>(
+    scope: Scope,
+    bearer: &str,
+    request_line: &'static str,
+    body: Option<Value>,
+    reply: Option<String>,
+    operation: impl AsyncFnOnce(Client<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = Peer::new(
         &listener.local_addr().unwrap().to_string(),
@@ -54,14 +74,9 @@ async fn exchange(scope: Scope, bearer: &str, reply: String) -> Result<Status, E
                 assert!(reader.read_until(b'\n', &mut head).await.unwrap() > 0);
                 assert!(head.len() < 4096);
             }
-            assert!(reader.buffer().is_empty(), "unexpected GET body");
-
             let head = String::from_utf8(head).unwrap();
             let mut lines = head.lines();
-            assert_eq!(
-                lines.next(),
-                Some("GET /v1/admin/workspace-models HTTP/1.1")
-            );
+            assert_eq!(lines.next(), Some(request_line));
             let headers = lines
                 .filter_map(|line| line.split_once(": "))
                 .collect::<Vec<_>>();
@@ -74,28 +89,167 @@ async fn exchange(scope: Scope, bearer: &str, reply: String) -> Result<Status, E
             };
             assert_eq!(values("Host"), ["fixture-registry"]);
             assert_eq!(values("Authorization"), [expected_bearer.as_str()]);
-            assert_eq!(values("Accept"), ["application/json"]);
             for (name, value) in scope.headers() {
                 assert_eq!(values(name), [value.as_str()]);
             }
             assert!(values("Transfer-Encoding").is_empty());
-            assert!(values("Content-Length").iter().all(|length| *length == "0"));
-            assert!(values("Content-Type").is_empty());
+            if let Some(expected) = body {
+                assert_eq!(values("Content-Type"), ["application/json"]);
+                let [length] = values("Content-Length")[..] else {
+                    panic!("expected one Content-Length header");
+                };
+                let length: usize = length.parse().unwrap();
+                assert!(length <= 2048);
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes).await.unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
+            } else {
+                assert_eq!(values("Accept"), ["application/json"]);
+                assert!(values("Content-Length").iter().all(|length| *length == "0"));
+                assert!(values("Content-Type").is_empty());
+            }
+            assert!(
+                reader.buffer().is_empty(),
+                "unexpected trailing request body"
+            );
 
-            stream.write_all(reply.as_bytes()).await.unwrap();
-            match stream.read(&mut [0]).await {
-                Ok(0) => (),
-                Err(error) if error.kind() == ErrorKind::ConnectionReset => (),
-                other => panic!("expected Registry exchange to close: {other:?}"),
+            if let Some(reply) = reply {
+                stream.write_all(reply.as_bytes()).await.unwrap();
+                match stream.read(&mut [0]).await {
+                    Ok(0) => (),
+                    Err(error) if error.kind() == ErrorKind::ConnectionReset => (),
+                    other => panic!("expected Registry exchange to close: {other:?}"),
+                }
+            } else {
+                drop(stream);
+                assert!(
+                    timeout(Duration::from_millis(100), listener.accept())
+                        .await
+                        .is_err(),
+                    "SDK retried a write whose response was lost"
+                );
             }
         })
         .await
         .expect("loopback exchange timed out");
     });
     let bearer = HeaderValue::from_str(bearer).unwrap();
-    let result = Client::new(&peer, &bearer, scope).status().await;
+    let result = operation(Client::new(&peer, &bearer, scope)).await;
     server.await.unwrap();
     result
+}
+
+async fn read_policy(reply: String) -> Result<Policy, Error> {
+    wire(
+        SCOPE,
+        BEARER,
+        "GET /v1/admin/workspace-models/policy HTTP/1.1",
+        None,
+        Some(reply),
+        async |client| client.policy().await,
+    )
+    .await
+}
+
+async fn put_policy(data: &Value, reply: Option<String>) -> Result<Policy, Error> {
+    let before: Policy = serde_json::from_value(data["read_before_edit"].clone()).unwrap();
+    let after: Policy = serde_json::from_value(data["read_after_edit"].clone()).unwrap();
+    let replacement = ReplacePolicy::new(before.revision, after.saved.unwrap());
+    wire(
+        SCOPE,
+        BEARER,
+        "PUT /v1/admin/workspace-models/policy HTTP/1.1",
+        Some(data["replace"].clone()),
+        reply,
+        async |client| client.replace_policy(&replacement).await,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn policy_has_explicit_read_replace_and_readback() {
+    let data: Value = serde_json::from_str(include_str!("fixtures/policy-v1.json")).unwrap();
+    let before = read_policy(ok(&data["read_before_edit"])).await.unwrap();
+    assert_eq!(before.state, PolicyState::Disabled);
+    let committed = put_policy(&data, Some(ok(&data["read_after_edit"])))
+        .await
+        .unwrap();
+    assert_eq!(committed.state, PolicyState::Active);
+    assert_ne!(committed.revision, before.revision);
+    let refreshed = read_policy(ok(&data["read_after_edit"])).await.unwrap();
+    assert_eq!(committed, refreshed);
+}
+
+#[tokio::test]
+async fn policy_maps_redacted_errors_and_never_resends_an_unconfirmed_write() {
+    let data: Value = serde_json::from_str(include_str!("fixtures/policy-v1.json")).unwrap();
+    for (status, read_error, write_error) in [
+        (
+            "400 Bad Request",
+            Error::InvalidScope,
+            Error::InvalidPolicyRequest,
+        ),
+        ("401 Unauthorized", Error::Unauthorized, Error::Unauthorized),
+        ("403 Forbidden", Error::Forbidden, Error::Forbidden),
+        (
+            "404 Not Found",
+            Error::UnexpectedStatus(404),
+            Error::WriteUnconfirmed,
+        ),
+        (
+            "408 Request Timeout",
+            Error::UnexpectedStatus(408),
+            Error::PolicyBodyTimeout,
+        ),
+        (
+            "409 Conflict",
+            Error::PolicyNotEnabled,
+            Error::PolicyConflict,
+        ),
+        (
+            "413 Content Too Large",
+            Error::UnexpectedStatus(413),
+            Error::PolicyBodyTooLarge,
+        ),
+        (
+            "415 Unsupported Media Type",
+            Error::UnexpectedStatus(415),
+            Error::PolicyMediaType,
+        ),
+        (
+            "422 Unprocessable Content",
+            Error::UnexpectedStatus(422),
+            Error::InvalidPolicySelection,
+        ),
+        (
+            "503 Service Unavailable",
+            Error::Unavailable,
+            Error::WriteUnconfirmed,
+        ),
+    ] {
+        let response =
+            format!("HTTP/1.1 {status}\r\nContent-Length: 262144\r\n\r\nsynthetic-owner-canary");
+        assert_eq!(read_policy(response.clone()).await, Err(read_error));
+        let error = put_policy(&data, Some(response)).await.unwrap_err();
+        assert_eq!(error, write_error);
+        assert!(!format!("{error} {error:?}").contains("synthetic-"));
+    }
+
+    for response in [
+        reply("200 OK", JSON, &data["read_after_edit"].to_string()),
+        ok(&serde_json::json!({"unexpected": "synthetic-owner-canary"})),
+        reply(
+            "307 Temporary Redirect",
+            "Location: /another-target\r\n",
+            "",
+        ),
+    ] {
+        assert_eq!(
+            put_policy(&data, Some(response)).await,
+            Err(Error::WriteUnconfirmed)
+        );
+    }
+    assert_eq!(put_policy(&data, None).await, Err(Error::WriteUnconfirmed));
 }
 
 #[tokio::test]
