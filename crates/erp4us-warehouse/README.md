@@ -1,6 +1,6 @@
 # Inventory warehouse and stock client
 
-This crate tracks Inventory v1 at [Backend #548](https://github.com/erp4us-org/erp4us/pull/548), merge `08811e72c56f73c3037f2bd8bd8cb2f7cf596532`: [OpenAPI](https://github.com/erp4us-org/erp4us/blob/08811e72c56f73c3037f2bd8bd8cb2f7cf596532/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/08811e72c56f73c3037f2bd8bd8cb2f7cf596532/services/inventory/warehouses-v1.md). It is an opt-in SDK candidate with no HTTP runtime dependency.
+This opt-in SDK candidate tracks the Inventory owner's [v1 OpenAPI](https://github.com/erp4us-org/erp4us/blob/5c822ff9b34748ad27a2823002bb34a3c0903809/contracts/openapi/inventory-v1.yaml) and [warehouse guide](https://github.com/erp4us-org/erp4us/blob/5c822ff9b34748ad27a2823002bb34a3c0903809/services/inventory/warehouses-v1.md). Stock count and paired transfer readback target Backend [#574](https://github.com/erp4us-org/erp4us/pull/574) and [#576](https://github.com/erp4us-org/erp4us/pull/576) at `5c822ff9b34748ad27a2823002bb34a3c0903809`. Existing stock, directory and journal callers retain their APIs. This crate has no HTTP runtime dependency.
 
 Bind a `Client` to a tenant/organization `Scope` and supply an application HTTP adapter. The adapter sends one copy of each scope header, authenticates the actor with a bearer token, percent-encodes query parameters and sends write bodies as JSON. Use a configured trusted Inventory origin and bounded request/response sizes and deadlines. Do not follow redirects, cache responses, log credentials or automatically retry writes. The owner returns the access decision; successful layout or stock reads confer no write authority. Inventory must run `provision-warehouse` before serving the routes.
 
@@ -16,11 +16,30 @@ The default sort is article ascending (SKU, revision, warehouse, location). The 
 
 Rows carry layout codes and names and a root-to-leaf path where available. `location_id: None` denotes a pool row. Its optional physical and reserved quantities remain `None` when the owner never recorded a physical count, even if available pieces are known. `InvalidRequest`, `Unauthorized`, `Forbidden` and `Unavailable` carry the owner's status category.
 
+## Count and reconcile an exact bin
+
+| Client operations | Required owner grant |
+| --- | --- |
+| `stock_for_count` | `inventory.warehouse-stock.read` |
+| `record_stock_count` | `inventory.warehouse-stock.count.record` |
+| `stock_counts`, `stock_count`, `stock_count_reconciliation` | `inventory.warehouse-stock.count.read` |
+| `reconcile_stock_count` | `inventory.warehouse-stock.count.reconcile` |
+
+1. Select the warehouse and a `StockCountPosition` (direct bin, SKU and exact catalog revision). Call `stock_for_count` **before** counting and keep the returned `count_snapshot` unchanged. The two integer revisions identify the reviewed layout and the exact bin balance. Zero is a valid stock revision for historical balances. If the owner omits the snapshot (for example an older owner, no balance, or an inactive bin), there is no countable snapshot.
+2. Record `RecordStockCount` with a caller-generated `count_id`, the same position and snapshot, the observed quantity, `Unit::Each` and a reason. The owner accepts 0 through 2,147,483,647 whole EA as canonical decimal strings. The returned signed variance is observed minus expected physical stock. Recording alone changes no stock: the status is `Matched` for zero variance and `Discrepancy` otherwise.
+3. Use `StockCountBrowse::new(position, limit)` with an optional exact position and a limit of 1–50 (default 50). Follow `Page::next` for ascending count UUID order with the same filter, scope and warehouse. Use `stock_count` for one observation. The status includes `Reconciled` and a movement UUID once a posting exists; an unposted count has no reconciliation (`NotFound` on that read).
+4. To approve a discrepancy, call `reconcile_stock_count` with its count UUID, a new movement UUID and an approval reason. Inventory checks the recorded snapshot, preserves holds and posts one signed adjustment. Read the immutable actor, time, reason, delta and before/after balances with `stock_count_reconciliation`. Count adjustments are read through this route.
+
+`StockCountOutcome::Committed` means HTTP `201`; `Replayed` means `200`. A count replay returns its original observation with the **current** status, so it can already be `Reconciled`. An adjustment replay returns the original posting. After a lost or invalid acknowledgment or `503`, read back if granted or manually replay the identical intent, path, scope and verified actor. The SDK sends each write once. `OwnerError::StockCountConflict` carries `StaleSnapshot` (refresh and recount), `ReservationConflict` (holds are retained), `ReplayConflict`, `InactivePosition`, or `NoDiscrepancy`. A malformed count problem fails as `InvalidResponse`; `401`, `403` and `404` remain distinct. The HTTP adapter should retain structured `409` bodies for count writes and enforce response limits during collection. The SDK caps count pages at 128 KiB, individual evidence at 8 KiB and count conflict bodies at 1 KiB before decoding.
+
+Run `provision-warehouse` at the new owner revision to provision the count indexes. Do not reconcile outstanding counts across a rollback interval with older located-stock writers: they do not maintain the stock snapshot revisions.
+
 ## Movement journal, transfer and reversal
 
 - `Client::journal` and `Client::extended_journal` require `inventory.warehouse-stock.journal.read`. Start with `JournalBrowse::new(limit)` (1–50, default 50) and follow `Page::next` unchanged within the same tenant, organization and warehouse. Inventory returns newest first. Each page observes committed rows, so refresh from the first page for new postings. An empty page can also mean there is no recorded history for that warehouse in the selected scope.
 - `Client::transfer` requires `inventory.warehouse-stock.transfer`. Review the active source and destination locations and the current layout revision before submitting a `Transfer` with a distinct movement UUID, exact catalog item, 1–1,000,000 free whole EA and a business reference. Both locations must belong to the same warehouse. Inventory decides whether stock is free and the revision still matches.
 - `Client::transfer_between_warehouses` uses the same grant and the source warehouse in the path. Wrap a `Transfer` (with the source `expected_revision`) in `CrossWarehouseTransfer` and supply the other warehouse ID and its reviewed `destination_expected_revision`. Both warehouses must be in the selected scope. Inventory writes both balances and journals atomically and leaves holds and the legacy pool unchanged. Correct a crossing transfer with a new transfer back; `reverse_transfer` cannot reverse it.
+- `Client::post_inter_warehouse_transfer` sends the same typed intent with explicit `EA` and an optional posting reason to the newer owner. `Client::inter_warehouse_transfer` requires the separate `inventory.warehouse-stock.journal.read` grant and accepts either participating warehouse and the movement UUID from the acknowledgment or journal. Both routes return the same historical detail: the exact endpoints, layout revisions, SKU/revision, quantity, actor, time and reference/reason. When reconciliation is available it includes both before/after balances and their stock revisions. A null destination `before` means that no balance existed there before posting. Legacy `reconciliation: null` means the owner did not record before/after evidence for that transfer; do not reconstruct it from current balances.
 - `Client::reverse_transfer` requires `inventory.warehouse-stock.reverse`. Use the original transfer ID in the path and a new movement UUID, the reviewed layout revision, and a reason. Inventory derives the original item and full quantity, swaps the endpoints and links the new posting through `references.reverses`. A posted original can be reversed once, provided both locations are active and the destination has enough free stock.
 
 The journal preserves catalog and legacy article identities, recorded actors and available producer references. An absent endpoint is different from an endpoint with `location_id: None` (the unlocated pool). Physical postings return their signed `quantity` as `warehouse_delta`. A same-warehouse move has a positive moved quantity and zero delta.
@@ -69,6 +88,21 @@ Use `action: "journal"` with `warehouse_id` and optional `limit` to traverse jou
 
 Use `action: "stock_directory"` with `query` (for example `{"sku":"BOLT-8","revision":"A","sort":"physical","order":"desc","limit":1}`) to walk pages. For `action: "transfer_between_warehouses"`, use the source `warehouse_id` and add `destination_warehouse_id` and `destination_expected_revision` to the transfer `command` object.
 
+For counts, use `action: "stock_for_count"` with `warehouse_id` and `position`
+(`location_id`, `sku`, optional `revision`). Use the resulting snapshot in
+`action: "record_stock_count"` with `warehouse_id` and `command`, for example:
+
+```json
+{"scope":{"tenant_id":"ddcae139-c1e8-47d2-8b48-349cb6f30ce5","organization_id":"3e793fb5-75a7-45f6-8f66-45a58fcec674"},"action":"record_stock_count","warehouse_id":"00000000-0000-0000-0000-000000000101","command":{"count_id":"00000000-0000-0000-0000-000000000102","location_id":"00000000-0000-0000-0000-000000000103","sku":"BOLT-9","revision":"B.2","unit":"EA","snapshot":{"warehouse_revision":1,"stock_revision":0},"observed_physical":"18","reason":"Physical bin count"}}
+```
+
+Walk the directory with `action: "stock_counts"` and `warehouse_id`, optional
+`position` and `limit`. Use `warehouse_id` and `count_id` for `stock_count` and
+`stock_count_reconciliation`. For `reconcile_stock_count`, also supply a
+`command` with `movement_id` and `reason`. For `post_inter_warehouse_transfer`,
+supply the same fields as `transfer_between_warehouses`, plus an optional
+top-level `reason`. Use `warehouse_id` and `transfer_id` for `inter_warehouse_transfer`.
+
 For `action: "reserve"` supply `warehouse_id` and a `command` containing `reservation_id`, `location_id`, `expected_revision`, `sku`, optional `revision`, `quantity` (a canonical decimal string) and `business_reference`. For `action: "reservation"` supply `warehouse_id` and `reservation_id`. For `action: "settle"` add `command`, for example `{"action":"release","reason":"Pick cancelled"}`. Allocation and settlement writes emit `{"outcome":"committed","result":…}` or `{"outcome":"replayed","result":…}` with the typed owner evidence under `result`.
 
 For `action: "admit_order_line"` supply `line` and `command`, for example:
@@ -98,3 +132,42 @@ The workflow removes its Compose project and volumes on exit. The admission fixt
 The #548 workflow starts with synthetic 100 EA in NORTH and sends 30 EA to SOUTH. It checks the owner's raw acknowledgment, loses the first response, and verifies that an explicit replay leaves 70/30 and one matching issue/receipt pair. It walks the two owner pages, compares the typed result to the original response, preserves unknown legacy counts, and checks denied permissions, both foreign scope axes, stale revisions and stock held by a reservation. It compares both extended journal reads with the owner responses and verifies that the original journal read fails explicitly on either side. The Rust adapter tests additionally cover malformed replies and status mapping with synthetic responses; those tests do not establish owner authorization or persistence.
 
 For the joined settlement proof, build Inventory and Sales from `96678f4781ea083cb949204e1f2794a987fdbb50` and add `--settlement` to the same command. This is the `order-settlement-owner` CI job. It also checks denied reads and writes, stale and conflicting requests, release and consume with zero and partial shortages, per-bin balance reconciliation, and exact replay after a lost response and Inventory restart.
+
+For the count and transfer reconciliation proof, use a clean Backend checkout
+at `5c822ff9b34748ad27a2823002bb34a3c0903809`, the locked toolchain, the contract
+Python dependencies and the assigned disposable Compose project:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+CARGO_TARGET_DIR="$TMPDIR/owner-target" \
+  cargo build --manifest-path "$OWNER_ROOT/Cargo.toml" --locked -p inventory
+python -B tests/integration/warehouse_workflow.py --reconciliation \
+  --owner-root "$OWNER_ROOT" --inventory "$TMPDIR/owner-target/debug/inventory" \
+  --example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow"
+```
+
+This mode uses the existing `warehouse-owner` job and compares real Inventory
+exchanges to the raw SHA-256-verified OpenAPI at the exact Backend pin. It checks
+20→18 EA with 5 held, replay, independent permissions, both foreign scope axes,
+stale counts on both sides of a transfer, paired journal and before/after
+evidence, and old transfer rows without reconciliation.
+
+## Pin in a Cargo consumer
+
+In the consuming workspace, declare the SDK at the reviewed full Git commit
+SHA and keep the matching `Cargo.lock`:
+
+```toml
+[dependencies]
+erp4us-warehouse = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<reviewed-full-SDK-commit-SHA>" }
+```
+
+Pin any direct `erp4us-owner-http` dependency used for `Client::with_transport`
+to the same SDK commit. In a disposable consumer checkout, resolve intentionally
+with `cargo update -p erp4us-warehouse` (or `cargo generate-lockfile` for a new
+workspace). Review the lock diff and confirm the exact Git source and SHA for
+`erp4us-warehouse` and `erp4us-owner-http` in `cargo metadata --locked --format-version 1`.
+Run the relevant `cargo test --locked` and confirm `Cargo.lock` has no further
+changes. Commit the reviewed manifest and lock together; restore both together
+if rolling back. The SDK and Backend evidence pins are independent.

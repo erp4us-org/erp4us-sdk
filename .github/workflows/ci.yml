@@ -209,6 +209,27 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
+      - name: Exercise stock counts and paired transfers against pinned Inventory #574/#576
+        env:
+          COMPOSE_PROJECT_NAME: sdk-reconciliation-${{ github.run_id }}-${{ github.run_attempt }}
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          owner="$TMPDIR/backend-warehouse-reconciliation"
+          revision=5c822ff9b34748ad27a2823002bb34a3c0903809
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$revision"
+          git -C "$owner" switch --detach FETCH_HEAD
+          trap 'git -C "$owner" diff --exit-code -- Cargo.lock && git diff --exit-code -- Cargo.lock' EXIT
+          python -m pip install -r tests/contracts/requirements.txt
+          CARGO_TARGET_DIR="$TMPDIR/reconciliation-owner-target" \
+            cargo build --manifest-path "$owner/Cargo.toml" --locked -p inventory
+          python -B tests/integration/warehouse_workflow.py --reconciliation \
+            --owner-root "$owner" \
+            --inventory "$TMPDIR/reconciliation-owner-target/debug/inventory" \
+            --example target/debug/examples/warehouse_workflow
       - name: Exercise the scoped Article client against pinned Master Data #523
         env:
           COMPOSE_PROJECT_NAME: sdk-article-${{ github.run_id }}-${{ github.run_attempt }}

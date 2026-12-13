@@ -3,12 +3,15 @@ use crate::{
     ExtendedMovement, InterWarehouseTransfer, JournalBrowse, LayoutRevision, Location,
     LocationDetail, LocationPage, Movement, MovementOutcome, OrderAdmission, OrderLine,
     OrderSettlement, OrderSettlementRequest, OrderSettlementStatus, Page, Placement,
-    PlacementOutcome, Reservation, ReservationOutcome, ReserveStock, ReverseTransfer,
-    SettleReservation, Settlement, Stock, StockDirectoryBrowse, StockDirectoryRow, StockSelection,
-    Transfer, UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
+    PlacementOutcome, ReconcileStockCount, RecordStockCount, Reservation, ReservationOutcome,
+    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockCount,
+    StockCountBrowse, StockCountConflict, StockCountMovement, StockCountOutcome,
+    StockCountPosition, StockCountStatus, StockDirectoryBrowse, StockDirectoryRow, StockSelection,
+    StockWithCountSnapshot, Transfer, UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
+    reconciliation::count_quantity,
     valid_code, valid_name,
 };
 use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
@@ -17,6 +20,9 @@ use std::fmt;
 use uuid::Uuid;
 
 const WAREHOUSES: &str = "/v1/inventory/warehouses";
+const EVIDENCE_BYTES: usize = 8 * 1024;
+const COUNT_PAGE_BYTES: usize = 128 * 1024;
+const SMALL_RESPONSE_BYTES: usize = 1024;
 
 /// Scope selectors. The Inventory owner verifies identity and grants.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -54,6 +60,8 @@ pub enum OwnerError {
     NotFound,
     /// The owner does not distinguish reasons such as stale layout or insufficient stock.
     Conflict,
+    /// A structured conflict from recording or reconciling a stock count.
+    StockCountConflict(StockCountConflict),
     /// A legacy reservation owns the line. Returned only on settlement readback.
     LegacyReservation,
     PayloadTooLarge,
@@ -364,11 +372,148 @@ where
         }
         let (_, stock): (_, Stock) = self.exchange(
             Method::Get,
-            format!("{}/stock", warehouse_path(warehouse_id)?),
+            stock_path(warehouse_id)?,
             Some(selection),
             &[200],
         )?;
         self.checked(stock.valid_for(warehouse_id, selection), stock)
+    }
+
+    /// Read one direct bin before counting. Uses the existing warehouse stock
+    /// read grant. An absent snapshot does not authorize or enable a count.
+    pub fn stock_for_count(
+        &mut self,
+        warehouse_id: Uuid,
+        position: &StockCountPosition,
+    ) -> Result<StockWithCountSnapshot, ClientError<E>> {
+        position.validate()?;
+        let selection = StockSelection {
+            item: position.item.clone(),
+            location_id: Some(position.location_id),
+        };
+        let (_, evidence): (_, StockWithCountSnapshot) = self.exchange_bounded(
+            Method::Get,
+            stock_path(warehouse_id)?,
+            Some(position),
+            &[200],
+            EVIDENCE_BYTES,
+        )?;
+        self.checked(
+            evidence.stock.valid_for(warehouse_id, &selection)
+                && (evidence.count_snapshot.is_none()
+                    || evidence
+                        .stock
+                        .total
+                        .is_some_and(|total| total.physical.is_some_and(count_quantity))),
+            evidence,
+        )
+    }
+
+    /// Record an observation without changing stock. Retain the original
+    /// snapshot, intent and verified actor for manual replay. A replay
+    /// returns the original observation with its current posting status.
+    pub fn record_stock_count(
+        &mut self,
+        warehouse_id: Uuid,
+        command: &RecordStockCount,
+    ) -> Result<StockCountOutcome<StockCount>, ClientError<E>> {
+        command.validate()?;
+        let (status, row): (_, StockCount) =
+            self.write_count(Method::Post, stock_counts_path(warehouse_id)?, command)?;
+        self.checked(
+            row.valid(warehouse_id)
+                && row.matches_record(command)
+                && (status == 200 || row.status != StockCountStatus::Reconciled),
+            StockCountOutcome::from_response(status, row),
+        )
+    }
+
+    /// Read one count directory page with the count-read grant.
+    pub fn stock_counts(
+        &mut self,
+        warehouse_id: Uuid,
+        browse: &StockCountBrowse,
+    ) -> Result<Page<StockCount, StockCountBrowse>, ClientError<E>> {
+        self.check_continuation(browse.continuation.as_ref(), Some(warehouse_id))?;
+        let (_, wire) = self.exchange_bounded(
+            Method::Get,
+            stock_counts_path(warehouse_id)?,
+            Some(browse),
+            &[200],
+            COUNT_PAGE_BYTES,
+        )?;
+        browse
+            .page(
+                wire,
+                Continuation {
+                    scope: self.scope,
+                    warehouse_id: Some(warehouse_id),
+                    warehouse_revision: None,
+                },
+            )
+            .ok_or(ClientError::InvalidResponse)
+    }
+
+    /// Read the observation and its current posting status with the count-read grant.
+    pub fn stock_count(
+        &mut self,
+        warehouse_id: Uuid,
+        count_id: Uuid,
+    ) -> Result<StockCount, ClientError<E>> {
+        let (_, row): (_, StockCount) = self.exchange_bounded(
+            Method::Get,
+            stock_count_path(warehouse_id, count_id)?,
+            None::<&()>,
+            &[200],
+            EVIDENCE_BYTES,
+        )?;
+        self.checked(row.count_id == count_id && row.valid(warehouse_id), row)
+    }
+
+    /// Post one adjustment with the separate count-reconcile grant.
+    /// The owner uses the original snapshot, and may require a new count.
+    pub fn reconcile_stock_count(
+        &mut self,
+        warehouse_id: Uuid,
+        count_id: Uuid,
+        command: &ReconcileStockCount,
+    ) -> Result<StockCountOutcome<StockCountMovement>, ClientError<E>> {
+        check_id(command.movement_id)?;
+        check(valid_name(&command.reason), ValidationError::Reason)?;
+        let (status, movement): (_, StockCountMovement) = self.write_count(
+            Method::Put,
+            format!(
+                "{}/reconciliation",
+                stock_count_path(warehouse_id, count_id)?
+            ),
+            command,
+        )?;
+        self.checked(
+            movement.valid_for(warehouse_id, count_id)
+                && movement.movement_id == command.movement_id
+                && movement.reason == command.reason,
+            StockCountOutcome::from_response(status, movement),
+        )
+    }
+
+    /// Read the immutable adjustment with the count-read grant. An unposted
+    /// observation has no adjustment and this route returns `NotFound`.
+    pub fn stock_count_reconciliation(
+        &mut self,
+        warehouse_id: Uuid,
+        count_id: Uuid,
+    ) -> Result<StockCountMovement, ClientError<E>> {
+        let (_, movement): (_, StockCountMovement) = self.exchange_bounded(
+            Method::Get,
+            format!(
+                "{}/reconciliation",
+                stock_count_path(warehouse_id, count_id)?
+            ),
+            None::<&()>,
+            &[200],
+            EVIDENCE_BYTES,
+        )?;
+        self.checked(movement.valid_for(warehouse_id, count_id), movement)
     }
 
     /// One committed stock directory page. Inventory authorizes the scoped read.
@@ -626,7 +771,7 @@ where
         source_warehouse_id: Uuid,
         command: &CrossWarehouseTransfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        self.validate_cross_warehouse_transfer(source_warehouse_id, command)?;
+        Self::validate_cross_warehouse_transfer(source_warehouse_id, command)?;
         self.post_movement(
             format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
             command.transfer.movement_id,
@@ -652,7 +797,7 @@ where
             reason: Option<&'a str>,
         }
 
-        self.validate_cross_warehouse_transfer(source_warehouse_id, command)?;
+        Self::validate_cross_warehouse_transfer(source_warehouse_id, command)?;
         check(reason.is_none_or(valid_name), ValidationError::Reason)?;
         let (status, ack) = self.exchange_bounded(
             Method::Post,
@@ -663,7 +808,7 @@ where
                 reason,
             }),
             &[200, 201],
-            1024,
+            SMALL_RESPONSE_BYTES,
         )?;
         self.movement_outcome(status, ack, command.transfer.movement_id)
     }
@@ -684,13 +829,12 @@ where
             ),
             None::<&()>,
             &[200],
-            8 * 1024,
+            EVIDENCE_BYTES,
         )?;
         self.checked(detail.valid_for(warehouse_id, transfer_id), detail)
     }
 
     fn validate_cross_warehouse_transfer(
-        &self,
         source_warehouse_id: Uuid,
         command: &CrossWarehouseTransfer,
     ) -> Result<(), ValidationError> {
@@ -758,8 +902,7 @@ where
         payload: Option<&impl Serialize>,
         expected: &[u16],
     ) -> Result<(u16, R), ClientError<E>> {
-        let response = self.request(method, path, payload)?;
-        let response = Self::check_status(response, expected)?;
+        let response = self.request(method, path, payload, expected)?;
         let value = response
             .decode()
             .map_err(|_| ClientError::InvalidResponse)?;
@@ -774,12 +917,37 @@ where
         expected: &[u16],
         max_bytes: usize,
     ) -> Result<(u16, R), ClientError<E>> {
-        let response = self.request(method, path, payload)?;
-        let response = Self::check_status(response, expected)?;
+        let response = self.request(method, path, payload, expected)?;
         let value = response
             .decode_bounded(max_bytes)
             .map_err(|_| ClientError::InvalidResponse)?;
         Ok((response.status, value))
+    }
+
+    fn write_count<R: DeserializeOwned>(
+        &mut self,
+        method: Method,
+        path: String,
+        command: &impl Serialize,
+    ) -> Result<(u16, R), ClientError<E>> {
+        #[derive(Deserialize)]
+        struct Problem {
+            code: StockCountConflict,
+        }
+
+        let response = self.request(method, path, Some(command), &[200, 201, 409])?;
+        if response.status == 409 {
+            let problem: Problem = response
+                .decode_bounded(SMALL_RESPONSE_BYTES)
+                .map_err(|_| ClientError::InvalidResponse)?;
+            return Err(ClientError::Owner(OwnerError::StockCountConflict(
+                problem.code,
+            )));
+        }
+        let result = response
+            .decode_bounded(EVIDENCE_BYTES)
+            .map_err(|_| ClientError::InvalidResponse)?;
+        Ok((response.status, result))
     }
 
     fn request(
@@ -787,21 +955,20 @@ where
         method: Method,
         path: String,
         payload: Option<&impl Serialize>,
-    ) -> Result<http::Response, ClientError<E>> {
-        let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
-        let response = (self.send)(self.scope, request).map_err(ClientError::Transport)?;
-        Ok(http::Response {
-            status: response.status,
-            location: None,
-            body: response.body,
-        })
-    }
-
-    fn check_status(
-        response: http::Response,
         expected: &[u16],
     ) -> Result<http::Response, ClientError<E>> {
-        http::exchange(|| Ok(response), expected).map_err(|error| match error {
+        let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
+        http::exchange(
+            || {
+                (self.send)(self.scope, request).map(|response| http::Response {
+                    status: response.status,
+                    location: None,
+                    body: response.body,
+                })
+            },
+            expected,
+        )
+        .map_err(|error| match error {
             ExchangeError::Transport(error) => ClientError::Transport(error),
             ExchangeError::Status(status) => ClientError::Owner(status.into()),
         })
@@ -837,6 +1004,19 @@ struct Acknowledgment {
 fn warehouse_path(warehouse: Uuid) -> Result<String, ValidationError> {
     check_id(warehouse)?;
     Ok(format!("{WAREHOUSES}/{warehouse}"))
+}
+
+fn stock_path(warehouse: Uuid) -> Result<String, ValidationError> {
+    Ok(format!("{}/stock", warehouse_path(warehouse)?))
+}
+
+fn stock_counts_path(warehouse: Uuid) -> Result<String, ValidationError> {
+    Ok(format!("{}/stock-counts", warehouse_path(warehouse)?))
+}
+
+fn stock_count_path(warehouse: Uuid, count: Uuid) -> Result<String, ValidationError> {
+    check_id(count)?;
+    Ok(format!("{}/{count}", stock_counts_path(warehouse)?))
 }
 
 fn location_path(warehouse: Uuid, location: Uuid) -> Result<String, ValidationError> {

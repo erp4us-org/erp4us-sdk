@@ -4,9 +4,10 @@
 use erp4us_owner_http::{Response, Scope, ScopedTransport};
 use erp4us_warehouse::{
     AdmitOrderLine, Browse, Client, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
-    JournalBrowse, OrderLine, OrderSettlementRequest, Placement, Request, ReserveStock,
-    ReverseTransfer, SettleReservation, StockDirectoryBrowse, StockDirectoryQuery, StockSelection,
-    Transfer, UpdateLocation, UpdateWarehouse,
+    JournalBrowse, OrderLine, OrderSettlementRequest, Placement, ReconcileStockCount,
+    RecordStockCount, Request, ReserveStock, ReverseTransfer, SettleReservation, StockCountBrowse,
+    StockCountPosition, StockDirectoryBrowse, StockDirectoryQuery, StockSelection, Transfer,
+    UpdateLocation, UpdateWarehouse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,6 +63,32 @@ enum Action {
     StockDirectory {
         query: StockDirectoryQuery,
     },
+    StockForCount {
+        warehouse_id: Uuid,
+        position: StockCountPosition,
+    },
+    RecordStockCount {
+        warehouse_id: Uuid,
+        command: RecordStockCount,
+    },
+    StockCounts {
+        warehouse_id: Uuid,
+        position: Option<StockCountPosition>,
+        limit: Option<u8>,
+    },
+    StockCount {
+        warehouse_id: Uuid,
+        count_id: Uuid,
+    },
+    ReconcileStockCount {
+        warehouse_id: Uuid,
+        count_id: Uuid,
+        command: ReconcileStockCount,
+    },
+    StockCountReconciliation {
+        warehouse_id: Uuid,
+        count_id: Uuid,
+    },
     Place {
         warehouse_id: Uuid,
         command: Placement,
@@ -107,6 +134,15 @@ enum Action {
     TransferBetweenWarehouses {
         warehouse_id: Uuid,
         command: CrossWarehouseTransfer,
+    },
+    PostInterWarehouseTransfer {
+        warehouse_id: Uuid,
+        command: CrossWarehouseTransfer,
+        reason: Option<String>,
+    },
+    InterWarehouseTransfer {
+        warehouse_id: Uuid,
+        transfer_id: Uuid,
     },
     ReverseTransfer {
         warehouse_id: Uuid,
@@ -198,6 +234,41 @@ fn run(
             warehouse_id,
             selection,
         } => json!(client.stock(warehouse_id, &selection)?),
+        Action::StockForCount {
+            warehouse_id,
+            position,
+        } => json!(client.stock_for_count(warehouse_id, &position)?),
+        Action::RecordStockCount {
+            warehouse_id,
+            command,
+        } => json!(client.record_stock_count(warehouse_id, &command)?),
+        Action::StockCounts {
+            warehouse_id,
+            position,
+            limit,
+        } => {
+            let mut rows = Vec::new();
+            let mut next = Some(StockCountBrowse::new(position, limit)?);
+            while let Some(browse) = next {
+                let page = client.stock_counts(warehouse_id, &browse)?;
+                rows.extend(page.rows);
+                next = page.next;
+            }
+            json!(rows)
+        }
+        Action::StockCount {
+            warehouse_id,
+            count_id,
+        } => json!(client.stock_count(warehouse_id, count_id)?),
+        Action::ReconcileStockCount {
+            warehouse_id,
+            count_id,
+            command,
+        } => json!(client.reconcile_stock_count(warehouse_id, count_id, &command)?),
+        Action::StockCountReconciliation {
+            warehouse_id,
+            count_id,
+        } => json!(client.stock_count_reconciliation(warehouse_id, count_id)?),
         Action::StockDirectory { query } => {
             let mut rows = Vec::new();
             let mut next = Some(StockDirectoryBrowse::new(query)?);
@@ -263,6 +334,19 @@ fn run(
             warehouse_id,
             command,
         } => json!(client.transfer_between_warehouses(warehouse_id, &command)?),
+        Action::PostInterWarehouseTransfer {
+            warehouse_id,
+            command,
+            reason,
+        } => json!(client.post_inter_warehouse_transfer(
+            warehouse_id,
+            &command,
+            reason.as_deref()
+        )?),
+        Action::InterWarehouseTransfer {
+            warehouse_id,
+            transfer_id,
+        } => json!(client.inter_warehouse_transfer(warehouse_id, transfer_id)?),
         Action::ReverseTransfer {
             warehouse_id,
             transfer_id,
