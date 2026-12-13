@@ -3,9 +3,8 @@ use super::{
     matching_detail, sku_request,
 };
 use crate::{ArticleDetail, CatalogPage, CatalogRequest, OwnerError, Scope, valid_article};
-use erp4us_owner_http::{
-    DecodeError,
-    hyper_transport::{Error, HeaderValue, Peer},
+use erp4us_owner_http::hyper_transport::{
+    Error, HeaderValue, JsonResponseError, Peer, check_json_response,
 };
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -88,33 +87,16 @@ impl<'a> AsyncClient<'a> {
         if request.image_http().is_some() {
             return Err(ClientError::ImageHttpUnsupported);
         }
-        let reply = self
+        let expected = &[200];
+        let result = self
             .peer
-            .send(self.bearer, self.scope, request.http, max_bytes, &[200])
-            .await
-            .map_err(|error| match error {
-                Error::ResponseTooLarge => ClientError::ResponseTooLarge,
-                error => ClientError::Transport(error),
-            })?;
-        if reply.response.status != 200 {
-            return Err(ClientError::Owner(OwnerError::from_status(
-                reply.response.status,
-            )));
-        }
-        reply
-            .metadata
-            .require_json()
-            .map_err(|_| ClientError::InvalidResponse)?;
-        reply
-            .metadata
-            .require_no_store()
-            .map_err(|_| ClientError::InvalidResponse)?;
-        reply
-            .response
-            .decode_bounded(max_bytes)
-            .map_err(|error| match error {
-                DecodeError::TooLarge => ClientError::ResponseTooLarge,
-                DecodeError::InvalidPayload => ClientError::InvalidResponse,
-            })
+            .send(self.bearer, self.scope, request.http, max_bytes, expected)
+            .await;
+        check_json_response(result, max_bytes, expected).map_err(|error| match error {
+            JsonResponseError::Transport(error) => ClientError::Transport(error),
+            JsonResponseError::Status(status) => ClientError::Owner(OwnerError::from_status(status)),
+            JsonResponseError::ResponseTooLarge => ClientError::ResponseTooLarge,
+            JsonResponseError::InvalidResponse => ClientError::InvalidResponse,
+        })
     }
 }

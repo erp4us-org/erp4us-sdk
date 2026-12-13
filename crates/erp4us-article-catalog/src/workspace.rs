@@ -2,8 +2,10 @@
 
 use crate::{Scope, SearchResults, ValidationError, article_path, search_text, valid_article};
 use erp4us_owner_http::{
-    DecodeError, Method, Request,
-    hyper_transport::{Error as TransportError, HeaderValue, Peer},
+    Method, Request,
+    hyper_transport::{
+        Error as TransportError, HeaderValue, JsonResponseError, Peer, check_json_response,
+    },
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -62,32 +64,23 @@ impl<'a> Client<'a> {
             query: None,
             body: Some(json!({ "text": text, "mode": mode, "allow_model": false })),
         };
-        let reply = self
+        let expected = &[200];
+        let result = self
             .peer
-            .send(self.bearer, self.scope, request, MAX_RESPONSE_BYTES, &[200])
-            .await
-            .map_err(|error| match error {
-                TransportError::ResponseTooLarge => Error::ResponseTooLarge,
-                error => Error::Transport(error),
-            })?;
-        if reply.response.status != 200 {
-            return Err(Error::Status(reply.response.status));
-        }
-        reply
-            .metadata
-            .require_json()
-            .map_err(|_| Error::InvalidResponse)?;
-        reply
-            .metadata
-            .require_no_store()
-            .map_err(|_| Error::InvalidResponse)?;
-        reply
-            .response
-            .decode_bounded(MAX_RESPONSE_BYTES)
-            .map_err(|error| match error {
-                DecodeError::TooLarge => Error::ResponseTooLarge,
-                DecodeError::InvalidPayload => Error::InvalidResponse,
-            })
+            .send(
+                self.bearer,
+                self.scope,
+                request,
+                MAX_RESPONSE_BYTES,
+                expected,
+            )
+            .await;
+        check_json_response(result, MAX_RESPONSE_BYTES, expected).map_err(|error| match error {
+            JsonResponseError::Transport(error) => Error::Transport(error),
+            JsonResponseError::Status(status) => Error::Status(status),
+            JsonResponseError::ResponseTooLarge => Error::ResponseTooLarge,
+            JsonResponseError::InvalidResponse => Error::InvalidResponse,
+        })
     }
 }
 
