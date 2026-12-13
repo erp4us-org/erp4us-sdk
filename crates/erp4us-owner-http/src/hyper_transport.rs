@@ -6,13 +6,15 @@ use hyper::{
     Method as HttpMethod, Request as HttpRequest, Uri,
     body::{Body, Bytes},
     client::conn::http1,
-    header::{self, HeaderValue},
+    header,
     http::uri::Authority,
 };
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::{fmt, time::Duration};
 use tokio::{net::TcpStream, task::JoinSet, time::timeout};
+
+pub use hyper::header::HeaderValue;
 
 /// One operator-configured owner, with a fixed TCP destination and Host header.
 ///

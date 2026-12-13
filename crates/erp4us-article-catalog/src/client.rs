@@ -12,6 +12,11 @@ use uuid::Uuid;
 
 pub use erp4us_owner_http::{Method, Response, Scope};
 
+#[cfg(feature = "hyper-transport")]
+mod async_reads;
+#[cfg(feature = "hyper-transport")]
+pub use async_reads::AsyncClient;
+
 mod images;
 mod management;
 mod substitutions;
@@ -67,6 +72,7 @@ pub enum ClientError<E> {
     ScopeMismatch,
     UnboundContinuation,
     ImageHttpUnsupported,
+    ClassificationUnsupported,
 }
 
 impl<E> fmt::Display for ClientError<E> {
@@ -85,6 +91,9 @@ impl<E> fmt::Display for ClientError<E> {
             Self::UnboundContinuation => formatter.write_str("Article continuation has no scope"),
             Self::ImageHttpUnsupported => {
                 formatter.write_str("Article adapter has not opted into image HTTP")
+            }
+            Self::ClassificationUnsupported => {
+                formatter.write_str("async Article catalog does not support classification")
             }
         }
     }
@@ -270,17 +279,8 @@ where
         request: &CatalogRequest,
     ) -> Result<Page<CatalogPage, CatalogRequest>, ClientError<E>> {
         self.check_continuation(request.continuation)?;
-        let page = self.read(
-            Method::Post,
-            CATALOG_PATH.into(),
-            Some(request),
-            request.opt_in_header(),
-        )?;
-        self.page(
-            page,
-            |page| request.next(page),
-            |next| &mut next.continuation,
-        )
+        let page = self.read_json(catalog_request(request)?)?;
+        catalog_page(self.scope(), request, page)
     }
 
     /// Requires both classification and Article read grants. The adapter sends
@@ -314,35 +314,15 @@ where
     }
 
     pub fn detail(&mut self, id: Uuid) -> Result<ArticleDetail, ClientError<E>> {
-        let detail: ArticleDetail = self.read(Method::Get, article_path(id), None::<&()>, None)?;
-        self.check_detail(&detail)?;
-        if detail.article.id != id {
-            return Err(ClientError::InvalidResponse);
-        }
-        Ok(detail)
+        let detail = self.read_json(detail_request(id)?)?;
+        matching_detail(self.scope(), detail, |article| article.id == id)
     }
 
     /// Case-sensitive lookup for reconciling an uncertain registration.
     /// Finding the SKU establishes current state, not which request created it.
     pub fn find_by_sku(&mut self, sku: &str) -> Result<ArticleDetail, ClientError<E>> {
-        if !valid_sku(sku) {
-            return Err(ClientError::InvalidRequest(ValidationError::Sku));
-        }
-        #[derive(Serialize)]
-        struct SkuQuery<'a> {
-            sku: &'a str,
-        }
-        let detail: ArticleDetail = self.read(
-            Method::Get,
-            "/v1/articles:find-by-sku".into(),
-            Some(&SkuQuery { sku }),
-            None,
-        )?;
-        self.check_detail(&detail)?;
-        if detail.article.sku != sku {
-            return Err(ClientError::InvalidResponse);
-        }
-        Ok(detail)
+        let detail = self.read_json(sku_request(sku)?)?;
+        matching_detail(self.scope(), detail, |article| article.sku == sku)
     }
 
     pub fn register(&mut self, command: &RegisterArticle) -> Result<Registration, WriteError<E>> {
@@ -426,20 +406,11 @@ where
         next: impl FnOnce(&P) -> Result<Option<R>, ValidationError>,
         continuation: impl FnOnce(&mut R) -> &mut ContinuationScope,
     ) -> Result<Page<P, R>, ClientError<E>> {
-        // The existing builders perform the owner-specific cursor checks.
-        let mut next = next(&page).map_err(|_| ClientError::InvalidPosition)?;
-        if let Some(request) = &mut next {
-            *continuation(request) = ContinuationScope::Bound(self.scope());
-        }
-        Ok(Page { page, next })
+        bind_page(self.scope(), page, next, continuation)
     }
 
     fn check_continuation(&self, continuation: ContinuationScope) -> Result<(), ClientError<E>> {
-        match continuation {
-            ContinuationScope::FirstPage => Ok(()),
-            ContinuationScope::Unbound => Err(ClientError::UnboundContinuation),
-            ContinuationScope::Bound(scope) => self.check_scope(scope),
-        }
+        check_continuation(self.scope(), continuation)
     }
 
     fn check_scope(&self, scope: Scope) -> Result<(), ClientError<E>> {
@@ -456,14 +427,6 @@ where
         }
     }
 
-    fn check_detail(&self, detail: &ArticleDetail) -> Result<(), ClientError<E>> {
-        self.check_scope(detail.scope())?;
-        if detail.schema_version != 1 || detail.article.revision == 0 {
-            return Err(ClientError::InvalidResponse);
-        }
-        Ok(())
-    }
-
     fn read<R: DeserializeOwned>(
         &mut self,
         method: Method,
@@ -471,18 +434,13 @@ where
         payload: Option<&impl Serialize>,
         opt_in_header: Option<(&'static str, &'static str)>,
     ) -> Result<R, ClientError<E>> {
-        let http = http::Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
-        self.exchange(
-            Request {
-                http,
-                opt_in_header,
-                additional_opt_in_headers: &[],
-                image_http: None,
-            },
-            200,
-        )?
-        .decode()
-        .map_err(|_| ClientError::InvalidResponse)
+        self.read_json(read_request(method, path, payload, opt_in_header)?)
+    }
+
+    fn read_json<R: DeserializeOwned>(&mut self, request: Request) -> Result<R, ClientError<E>> {
+        self.exchange(request, 200)?
+            .decode()
+            .map_err(|_| ClientError::InvalidResponse)
     }
 
     fn write(
@@ -537,7 +495,7 @@ where
         let detail = response
             .decode()
             .map_err(|_| WriteError::Uncertain(ClientError::InvalidResponse))?;
-        self.check_detail(&detail).map_err(WriteError::Uncertain)?;
+        check_detail(self.scope(), &detail).map_err(WriteError::Uncertain)?;
         Ok(detail)
     }
 
@@ -547,6 +505,110 @@ where
             ExchangeError::Transport(error) => ClientError::Transport(error),
         })
     }
+}
+
+fn read_request<E>(
+    method: Method,
+    path: String,
+    payload: Option<&impl Serialize>,
+    opt_in_header: Option<(&'static str, &'static str)>,
+) -> Result<Request, ClientError<E>> {
+    let http = http::Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
+    Ok(Request {
+        http,
+        opt_in_header,
+        additional_opt_in_headers: &[],
+        image_http: None,
+    })
+}
+
+fn sku_request<E>(sku: &str) -> Result<Request, ClientError<E>> {
+    if !valid_sku(sku) {
+        return Err(ClientError::InvalidRequest(ValidationError::Sku));
+    }
+    #[derive(Serialize)]
+    struct SkuQuery<'a> {
+        sku: &'a str,
+    }
+    read_request(
+        Method::Get,
+        "/v1/articles:find-by-sku".into(),
+        Some(&SkuQuery { sku }),
+        None,
+    )
+}
+
+fn detail_request<E>(id: Uuid) -> Result<Request, ClientError<E>> {
+    read_request(Method::Get, article_path(id), None::<&()>, None)
+}
+
+fn catalog_request<E>(request: &CatalogRequest) -> Result<Request, ClientError<E>> {
+    read_request(
+        Method::Post,
+        CATALOG_PATH.into(),
+        Some(request),
+        request.opt_in_header(),
+    )
+}
+
+fn matching_detail<E>(
+    scope: Scope,
+    detail: ArticleDetail,
+    matches: impl FnOnce(&crate::Article) -> bool,
+) -> Result<ArticleDetail, ClientError<E>> {
+    check_detail(scope, &detail)?;
+    if !matches(&detail.article) {
+        return Err(ClientError::InvalidResponse);
+    }
+    Ok(detail)
+}
+
+fn check_detail<E>(scope: Scope, detail: &ArticleDetail) -> Result<(), ClientError<E>> {
+    if scope != detail.scope() {
+        return Err(ClientError::ScopeMismatch);
+    }
+    if detail.schema_version != 1 || detail.article.revision == 0 {
+        return Err(ClientError::InvalidResponse);
+    }
+    Ok(())
+}
+
+fn check_continuation<E>(
+    scope: Scope,
+    continuation: ContinuationScope,
+) -> Result<(), ClientError<E>> {
+    match continuation {
+        ContinuationScope::FirstPage => Ok(()),
+        ContinuationScope::Unbound => Err(ClientError::UnboundContinuation),
+        ContinuationScope::Bound(bound) if bound == scope => Ok(()),
+        ContinuationScope::Bound(_) => Err(ClientError::ScopeMismatch),
+    }
+}
+
+fn catalog_page<E>(
+    scope: Scope,
+    request: &CatalogRequest,
+    page: CatalogPage,
+) -> Result<Page<CatalogPage, CatalogRequest>, ClientError<E>> {
+    bind_page(
+        scope,
+        page,
+        |page| request.next(page),
+        |next| &mut next.continuation,
+    )
+}
+
+fn bind_page<P, R, E>(
+    scope: Scope,
+    page: P,
+    next: impl FnOnce(&P) -> Result<Option<R>, ValidationError>,
+    continuation: impl FnOnce(&mut R) -> &mut ContinuationScope,
+) -> Result<Page<P, R>, ClientError<E>> {
+    let mut next = next(&page).map_err(|_| ClientError::InvalidPosition)?;
+    if let Some(request) = &mut next {
+        *continuation(request) = ContinuationScope::Bound(scope);
+    }
+    Ok(Page { page, next })
 }
 
 fn next_revision<E>(current: u32) -> Result<u32, WriteError<E>> {
