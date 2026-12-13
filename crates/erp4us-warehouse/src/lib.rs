@@ -1,6 +1,8 @@
-//! Scoped client for the Inventory owner's [warehouse HTTP API].
+//! Scoped client for the Inventory owner's [warehouse HTTP API] and opt-in
+//! [verified purchase receiving contract].
 //!
 //! [warehouse HTTP API]: https://github.com/erp4us-org/erp4us/blob/08811e72c56f73c3037f2bd8bd8cb2f7cf596532/services/inventory/warehouses-v1.md
+//! [verified purchase receiving contract]: https://github.com/erp4us-org/erp4us/blob/f704c2b1662f0747117ef987bcd5338aa795ab86/contracts/openapi/inventory-v1.yaml
 
 mod admission;
 mod browse;
@@ -9,6 +11,7 @@ mod directory;
 mod journal;
 mod layout;
 mod order_settlement;
+mod purchase_receipt;
 mod reconciliation;
 mod reservation;
 mod stock;
@@ -34,9 +37,14 @@ pub use order_settlement::{
     BinSettlementEffect, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
     SettleOrderLine,
 };
+pub use purchase_receipt::{
+    ConfirmPurchaseReceipt, PreparePurchaseReceipt, PurchaseReceipt, PurchaseReceiptAllocation,
+    PurchaseReceiptBinStock, PurchaseReceiptConflict, PurchaseReceiptDestination,
+    PurchaseReceiptIntent, PurchaseReceiptLine, PurchaseReceiptOutcome, ReceiptAcceptanceTime,
+};
 pub use reconciliation::{
-    InterWarehouseTransfer, LocatedQuantities, StockRevision, TransferBalance, TransferEndpoint,
-    TransferPositionChange, TransferReconciliation,
+    InterWarehouseTransfer, LocatedBalance, LocatedQuantities, StockRevision, TransferBalance,
+    TransferEndpoint, TransferPositionChange, TransferReconciliation,
 };
 pub use reservation::{
     Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,
@@ -71,6 +79,7 @@ pub enum ValidationError {
     Reason,
     StockDirectoryFilters,
     SameWarehouse,
+    ReceiptAcceptanceTime,
 }
 
 impl fmt::Display for ValidationError {

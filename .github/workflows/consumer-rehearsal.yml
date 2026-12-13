@@ -121,3 +121,39 @@ jobs:
           export TMPDIR="$RUNNER_TEMP"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/joined-timing-target"
           python -B tests/integration/joined_receipt_timing.py backend-joined-timing
+  verified-purchase-receipts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: sdk-verified-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          # Backend #577/#578 receiving proof; independent of the adoption and historical timing pins.
+          ref: f704c2b1662f0747117ef987bcd5338aa795ab86
+          path: backend-verified-receipts
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tests/contracts/requirements.txt
+      - name: Exercise the scoped warehouse example with the exact receiving owners
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/verified-receipt-target"
+          cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+          python -B tests/integration/verified_purchase_receipts.py backend-verified-receipts \
+            --example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow"
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-verified-receipts diff --exit-code -- Cargo.lock

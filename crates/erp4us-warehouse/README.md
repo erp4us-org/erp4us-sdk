@@ -74,6 +74,68 @@ The settlement methods target [Inventory v1 at Backend #535](https://github.com/
 
 If a write returns a transport failure, `Unavailable` (`503`) or an invalid success response, it may have committed. Read back the lifecycle or manually resubmit the **unchanged** request with the original verified actor. The SDK never retries or refreshes revisions automatically. A write `Conflict` (`409`) can mean a stale revision, a legacy claim, mismatched admission evidence, zero consumption, or a different terminal intent or actor. Read status before reviewing a new decision. An exact replay continues to use the original revision after later edits.
 
+## Verified purchase receiving
+
+The [Inventory v1 receiving contract][receiving-contract] at Backend
+`f704c2b1662f0747117ef987bcd5338aa795ab86` is an opt-in synthetic Preview. The
+located flow requires a non-Automation `preview-receiving-proof` build with
+`ERP4US_INVENTORY_RECEIVING_PROOF=1`. A receipt route `404` is
+`OwnerError::PurchaseReceiptNotFoundOrUnavailable`: this response cannot tell
+a disabled route from an absent or inaccessible record. Confirm capability from
+the owner's deployment configuration. `401`, `403` and `503` are distinct.
+The client never falls back to another endpoint or removes a selected bin.
+
+| Client operations | Required owner grant |
+| --- | --- |
+| `prepare_purchase_receipt`, `reopen_purchase_receipt`, `confirm_purchase_receipt` | `inventory.purchase-receipt.post` |
+| `purchase_receipt_allocation` | `inventory.purchase-receipt.read` |
+| `journal`, `extended_journal` | `inventory.warehouse-stock.journal.read` |
+
+1. Use `Client::with_transport` at the selected tenant and organization.
+   `PurchaseReceiptLine` identifies the Sales order/line with the saved
+   material plan and the issued purchase order/line. For a new preparation
+   or posting, Inventory verifies `procurement.purchase-order.receipt-source.read`
+   and separation of duties through Procurement with the receiver's current
+   verified identity. Inventory resolves the plan and exact SKU/revision. A
+   Procurement receipt-source read or observation alone is not physical receipt
+   evidence and does not confer an Inventory grant.
+2. With `PreparePurchaseReceipt`, send 1–1,000,000 whole EA and explicit
+   `acknowledged_receipt_id: null` for the first lot. Optionally select an active
+   bin in the warehouse already pinned by the plan. Omit `destination` entirely
+   for legacy unlocated receiving. Preparation assigns the receipt ID and binds
+   the lot without moving any stock.
+3. After physical acceptance, send `ConfirmPurchaseReceipt` with exactly the
+   prepared ID, pieces and optional destination. If known, use
+   `ReceiptAcceptanceTime` for the attested RFC 3339 instant with offset and
+   up to millisecond precision. `posted_at` is the Inventory posting time.
+   A located receipt includes immutable `bin_stock` before and after the
+   transaction, with exact stock revisions. `before: null` means no prior balance
+   for the exact item. Physical and reserved increase by the full lot; available
+   stays unchanged. Unlocated receipts omit both `destination` and `bin_stock`.
+   The journal links the posting by `references.receipt_id`. `allocation_after`
+   is the allocation at posting; `purchase_receipt_allocation` reads the current
+   allocation separately. Pool-only production cannot consume these bin holds.
+4. Preserve the original scope, path, verified actor and exact request when an
+   outcome is uncertain. `reopen_purchase_receipt` reads that actor's current
+   prepared intent or original confirmed receipt. Alternatively, deliberately replay
+   the unchanged request, including the same effective acceptance instant or
+   unknown. `PurchaseReceiptOutcome::Committed` is `201` and `Replayed` is `200`;
+   a preparation replay can return an already confirmed receipt. The client
+   sends once per call. Advance the slot only for a distinct accepted lot by
+   explicitly acknowledging the current confirmed receipt in the next prepare
+   request. A successful advance closes the preceding slot to further confirmation.
+   Keep the first posting evidence if needed after that point; the v1 proof has
+   no arbitrary historical receipt lookup.
+
+`OwnerError::PurchaseReceiptConflict` carries `ReceiptIntentNotCurrent`,
+`ReceiptIntentChanged`, `OverReceipt`, `PlanIneligible`, or
+`ReceiptDestinationUnavailable`. Keep structured `409` bodies and enforce
+limits during HTTP collection. The owner accepts up to 1 KiB request bodies;
+the SDK limits response JSON to 16 KiB and conflict JSON to 1 KiB. Invalid
+success or conflict evidence fails as `InvalidResponse`.
+
+[receiving-contract]: https://github.com/erp4us-org/erp4us/blob/f704c2b1662f0747117ef987bcd5338aa795ab86/contracts/openapi/inventory-v1.yaml
+
 ## Runnable workflow
 
 `examples/warehouse_workflow.rs` uses the typed client for all operations. Its first stdin line is an action, for example:
@@ -115,6 +177,19 @@ For `action: "order_admission"` use the same `line` and omit `command`. The PUT 
 
 For `action: "order_settlement"` supply `line`. For `action: "settle_order_line"` supply `request` with `scope` (matching the outer adapter scope), `line`, `actor` (the authenticated actor's UUID), and `command` with `action`, `reason`, `warehouse_id`, `expected_warehouse_revision`, `expected_order_revision`, `confirmation_event_id` and `commitments`. The result uses the same GET and PUT output shapes as admission, with lifecycle or terminal evidence respectively.
 
+For a located receipt use `action: "prepare_purchase_receipt"`, for example:
+
+```json
+{"scope":{"tenant_id":"ddcae139-c1e8-47d2-8b48-349cb6f30ce5","organization_id":"3e793fb5-75a7-45f6-8f66-45a58fcec674"},"action":"prepare_purchase_receipt","line":{"order_id":"00000000-0000-0000-0000-000000000101","line_id":"00000000-0000-0000-0000-000000000102","purchase_order_id":"00000000-0000-0000-0000-000000000103","purchase_line_id":"00000000-0000-0000-0000-000000000104"},"command":{"pieces":"4","acknowledged_receipt_id":null,"destination":{"warehouse_id":"00000000-0000-0000-0000-000000000105","location_id":"00000000-0000-0000-0000-000000000106"}}}
+```
+
+For `action: "confirm_purchase_receipt"` use the same `line` and a `command`
+with the returned `receipt_id`, `pieces`, prepared `destination` (if present)
+and optional `effective_accepted_at`. Use the same `line` without a command
+for `reopen_purchase_receipt` or `purchase_receipt_allocation`. Like the other
+example actions, the writes return `{"outcome":…,"result":…}` and the reads
+return evidence directly.
+
 The [live workflow](../../tests/integration/warehouse_workflow.py) connects the example to the real HTTP owners with synthetic signed identities and a disposable authenticated MongoDB replica set. Build the owners from a clean checkout at `08811e72c56f73c3037f2bd8bd8cb2f7cf596532` with `cargo build --locked -p inventory -p sales`. From the SDK root:
 
 ```sh
@@ -153,6 +228,28 @@ exchanges to the raw SHA-256-verified OpenAPI at the exact Backend pin. It check
 stale counts on both sides of a transfer, paired journal and before/after
 evidence, and old transfer rows without reconciliation.
 
+For the [verified receiving proof](../../tests/integration/verified_purchase_receipts.py),
+use the exact Backend receipt pin and Python contract dependencies. The fixture
+reuses the joined receipt-timing Compose setup and NovaMotion issuance helpers:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+owner=$(mktemp -d "$TMPDIR/receiving-owner.XXXXXX")
+git init -q "$owner"
+git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git \
+  f704c2b1662f0747117ef987bcd5338aa795ab86
+cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+# Use the assigned COMPOSE_PROJECT_NAME on the disposable Docker runner.
+python -B tests/integration/verified_purchase_receipts.py "$owner" \
+  --example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow"
+```
+
+The proof checks 4+6 EA on one issued line across two bins, denied and malformed
+commands, a lost reply and replay after Inventory restart, exact before/after
+evidence, mixed legacy lots, one journal posting per accepted lot, and the
+route with receiving disabled. It compares SDK exchanges against the pinned
+Inventory OpenAPI and removes the Compose project and volumes on exit.
+
 ## Pin in a Cargo consumer
 
 In the consuming workspace, declare the SDK at the reviewed full Git commit
@@ -163,10 +260,12 @@ SHA and keep the matching `Cargo.lock`:
 erp4us-warehouse = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<reviewed-full-SDK-commit-SHA>" }
 ```
 
-Pin any direct `erp4us-owner-http` dependency used for `Client::with_transport`
-to the same SDK commit. In a disposable consumer checkout, resolve intentionally
-with `cargo update -p erp4us-warehouse` (or `cargo generate-lockfile` for a new
-workspace). Review the lock diff and confirm the exact Git source and SHA for
+For the receipt operations, choose a reviewed SDK commit containing this
+receiving client. Pin any direct `erp4us-owner-http` dependency used for
+`Client::with_transport` to the same SDK commit. In a disposable consumer
+checkout, resolve intentionally with `cargo update -p erp4us-warehouse`
+(or `cargo generate-lockfile` for a new workspace). Review the lock diff and
+confirm the exact Git source and SHA for
 `erp4us-warehouse` and `erp4us-owner-http` in `cargo metadata --locked --format-version 1`.
 Run the relevant `cargo test --locked` and confirm `Cargo.lock` has no further
 changes. Commit the reviewed manifest and lock together; restore both together

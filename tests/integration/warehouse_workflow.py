@@ -40,6 +40,7 @@ ERRORS = {400: "InvalidRequest", 401: "Unauthorized", 403: "Forbidden",
 WAREHOUSES = "/v1/inventory/warehouses"
 STOCK_DIRECTORY = "/v1/inventory/stock"
 ADMISSIONS = "/v1/inventory/order-admissions/"
+RESERVATIONS = "/v1/inventory/reservations/"
 SALES = "/v1/sales/orders/"
 QUOTATIONS = "/v1/sales/quotations"
 ARTICLES = "/v1/articles"
@@ -111,7 +112,8 @@ def replica_set(extra_owners=()):
         subprocess.run(COMPOSE + ["down", "--volumes"], check=True, timeout=60)
 
 
-def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_headers=()):
+def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_headers=(),
+             allow_unmarked_404=False):
     headers = {"Accept": "application/json", **headers}
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
@@ -119,6 +121,8 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
     assert path in (WAREHOUSES, STOCK_DIRECTORY, ARTICLES, PARTNERS, SALES.rstrip("/"), "/v1/sales/order-directory",
                     QUOTATIONS) or path.startswith(
         (WAREHOUSES + "/", ADMISSIONS, SALES, QUOTATIONS + "/")
+    ) or (
+        path.startswith(RESERVATIONS) and path.endswith(("/receipts", "/receipts/intent"))
     )
     if outgoing.get("query"):
         path += "?" + urlencode({
@@ -136,7 +140,8 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
         reply = conn.getresponse()
         raw = reply.read(1024 * 1024 + 1)
         assert len(raw) <= 1024 * 1024, "fixture response exceeds the adapter limit"
-        assert reply.getheader("Cache-Control") == "no-store"
+        if not (allow_unmarked_404 and reply.status == 404):
+            assert reply.getheader("Cache-Control") == "no-store"
         if reply.status in (200, 201):
             assert reply.getheader("Content-Type").split(";")[0] == "application/json"
         if raw_body:
@@ -154,7 +159,8 @@ def exchange(port, outgoing, headers, bearer, *, raw_body=False, response_header
 
 
 def run_example(example, port, scope, bearer, action, *, expected, drop_commit=False,
-                observe=None, sdk_error=None, count_conflict=None, **options):
+                observe=None, sdk_error=None, count_conflict=None, owner_error=None,
+                allow_unmarked_404=False, **options):
     tenant, organization = scope
     operation = {"scope": {"tenant_id": tenant, "organization_id": organization},
                  "action": action, **options}
@@ -176,7 +182,8 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
                     result = message["result"]
                     break
                 assert dict(message["headers"]) == expected_headers and len(message["headers"]) == 2
-                reply = exchange(port, message["request"], expected_headers, bearer, raw_body=observe is not None)
+                reply = exchange(port, message["request"], expected_headers, bearer,
+                                 raw_body=observe is not None, allow_unmarked_404=allow_unmarked_404)
                 if observe is not None:
                     observe(message["request"], reply)
                 statuses.append(reply["status"])
@@ -198,6 +205,9 @@ def run_example(example, port, scope, bearer, action, *, expected, drop_commit=F
             if count_conflict is not None:
                 assert expected[-1] == 409
                 error = f"StockCountConflict({count_conflict})"
+            if owner_error is not None:
+                assert error is not None
+                error = owner_error
             expected_stderr = f"warehouse owner: {error}\n" if error else ""
             if sdk_error is not None:
                 assert result is None and not expected_stderr
