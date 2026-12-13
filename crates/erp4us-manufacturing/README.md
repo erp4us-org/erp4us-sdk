@@ -1,4 +1,4 @@
-# Manufacturing BOM client
+# Manufacturing client
 
 `erp4us-manufacturing` is an opt-in Rust binding for the revision-aware routes in
 the [Manufacturing v1.1.0 OpenAPI](https://github.com/erp4us-org/erp4us/blob/5960c766a05e2732095e2a0a5d996a8a58a6ffbf/contracts/openapi/manufacturing-v1.yaml),
@@ -20,13 +20,14 @@ redirects, caching and automatic write retries. Manufacturing enforces grants
 and verifies the scope; the SDK scope is only a selector.
 
 Async callers can use `AsyncClient::with_transport(AsyncScopedTransport::new(
-scope, send))` for the four reads. The adapter receives the shared
+scope, send))` for the four BOM reads and the [production-run operations](#production-runs).
+The adapter receives the shared
 `erp4us_owner_http::Request` and the response byte ceiling before collection.
 It returns `ResponseWithMetadata`; preserve each initial `Content-Type` header
 separately. A successful response must have exactly one `application/json`.
 Preserve non-success status codes and bounded problem bodies so callers can
-read evidence such as the revisions in `ambiguous_revision`. No async writes
-are added; use the existing request DTOs with the owner authoring flow.
+read evidence such as the revisions in `ambiguous_revision`. Use the existing
+synchronous client for BOM authoring.
 
 | Client operations | Owner grants and behavior |
 | --- | --- |
@@ -140,4 +141,61 @@ covers the owner separately. Consumer coordination is tracked in
 [Backend #438](https://github.com/erp4us-org/erp4us/issues/438) and
 [Backend #511](https://github.com/erp4us-org/erp4us/issues/511).
 
+## Production runs
+
+These opt-in async operations use the release and completion resources in the
+[pinned Manufacturing v1.1.0 OpenAPI][run-owner]. The four operations are marked
+`proposed` there and implemented in the owner's isolated preview configuration.
+Only opt in for a Manufacturing endpoint configured to serve them.
+
+| `AsyncClient` method | Manufacturing grant | Result |
+| --- | --- | --- |
+| `release_production_run` | `manufacturing.production-run.read` and `manufacturing.production-run.release`; the owner also checks Inventory's scoped material-plan and readiness grants for a new release | `201` new instructions or `200` original instructions |
+| `record_production_run_completion` | `manufacturing.production-run.read` and `manufacturing.production-run.complete`; the owner requires a configured completing actor distinct from the releaser | `202` newly recorded actuals or `200` original actuals |
+| `production_run_release`, `production_run_completion` | `manufacturing.production-run.read` | `200` saved snapshot or `404` when it is not visible |
+
+Use the exact `ProductionRunKey` (Sales order ID, line ID, SKU and revision)
+for all four calls. Prepare `ReleaseProductionRun` with a caller-generated
+command ID and the expected frozen plan ID. For completion, send a separate
+command ID, the released run ID and the measured output and direct inputs.
+`MeasuredPieces::new` takes `0..=1_000_000` whole EA and encodes a decimal
+string. A measured zero is real input; Manufacturing decides whether the
+measurements match the instructions. An unpinned input sends `"revision": null`.
+Neither snapshot establishes that Inventory has posted stock.
+
+Use the shared `erp4us-owner-http` Hyper adapter (enable `hyper-transport`)
+and bind the original verified bearer and scope. For a run client, retain
+response bodies for `200`, `201`, `202` and `409` within the supplied cap:
+
+```rust
+let transport = erp4us_manufacturing::AsyncScopedTransport::new(
+    scope,
+    |scope, request, cap| peer.send(&verified_bearer, scope, request, cap, &[200, 201, 202, 409]),
+);
+let manufacturing = erp4us_manufacturing::AsyncClient::with_transport(transport);
+let outcome = manufacturing.release_production_run(&run_key, &release_command).await;
+```
+
+`RunWriteOutcome` distinguishes new and replayed owner replies. A `409`
+retains the owner's typed conflict code when available. Transport failures,
+`503` and unusable success responses yield `ProductionRunError::Uncertain`.
+Use the corresponding authorized GET and compare its exact pin, plan or run,
+and measurements as applicable. A `404` after an interrupted request does not
+prove that a still-running command cannot commit. Readback does not expose
+the command ID or actor. If the caller explicitly chooses to replay, preserve
+the original command ID, body, selector, actor and scope. No method retries
+or issues a readback automatically.
+
+Adopt via an exact SDK Cargo Git SHA and commit the consumer lock. Roll back
+the call site and pin/lock together. The
+[pinned rehearsal](../../tests/integration/manufacturing_runs.py) compiles
+the existing Backend Manufacturing SDK dependencies with the exact candidate
+in a disposable archive. It sends HTTP via the shared adapter to the real
+router and MongoDB store using the owner's synthetic readiness fixture, then
+validates the captured command and response bodies against the pinned
+OpenAPI. It covers denial, conflicts, lost replies, readback and replay;
+live Inventory readiness, the completion relay and stock posting are outside
+this SDK HTTP proof.
+
+[run-owner]: https://github.com/erp4us-org/erp4us/blob/167fd072d1d9a66a45126f02c9aa65ccb6281b2d/contracts/openapi/manufacturing-v1.yaml#L119
 [ui-adapter]: https://github.com/erp4us-org/erp4us-ui/blob/main/src/bom-revision-api.ts

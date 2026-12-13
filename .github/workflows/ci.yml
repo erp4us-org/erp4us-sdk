@@ -369,6 +369,34 @@ jobs:
           export TMPDIR="$RUNNER_TEMP"
           export CARGO_TARGET_DIR="$TMPDIR/documents-client-target"
           python -B tests/integration/documents_client.py "$TMPDIR/backend-documents" "$SDK_REVISION"
+  manufacturing-run-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BACKEND_REVISION: 167fd072d1d9a66a45126f02c9aa65ccb6281b2d
+      SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      COMPOSE_PROJECT_NAME: sdk-manufacturing-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Verify the exact Git SDK against the Manufacturing router and replica set
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/manufacturing-target"
+          owner="$TMPDIR/backend-manufacturing"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_REVISION"
+          python -m pip install -r tests/contracts/requirements.txt
+          python -B tests/integration/manufacturing_runs.py "$owner" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -505,7 +533,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
+    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -514,17 +542,19 @@ jobs:
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
           PIM_RESULT: ${{ needs.article-pim-owner.result }}
           DOCUMENTS_STORAGE_RESULT: ${{ needs.documents-storage-owner.result }}
+          MANUFACTURING_RESULT: ${{ needs.manufacturing-run-owner.result }}
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
           QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s manufacturing-run-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$MANUFACTURING_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
           test "$PIM_RESULT" = success
           test "$DOCUMENTS_STORAGE_RESULT" = success
+          test "$MANUFACTURING_RESULT" = success
           test "$SETTLEMENT_RESULT" = success
           test "$SALES_RESULT" = success
           test "$QUOTATION_RESULT" = success
