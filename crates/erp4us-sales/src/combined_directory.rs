@@ -80,21 +80,28 @@ impl CombinedDirectoryEntry {
             Self::Legacy {
                 order_number,
                 order,
-            } if order_number.is_none() || order.state != OrderState::Draft => (
-                order.id,
-                order_number,
-                &order.customer,
-                std::slice::from_ref(&order.line),
-            ),
+            } => {
+                if order.state == OrderState::Draft && order_number.is_some() {
+                    return false;
+                }
+                (
+                    order.id,
+                    order_number,
+                    &order.customer,
+                    std::slice::from_ref(&order.line),
+                )
+            }
             Self::PartialDelivery {
                 order_number,
                 order,
-            } if order_number.as_ref()
-                == match &order.state {
+            } => {
+                let detail_number = match &order.state {
                     PartialOrderState::Draft => None,
                     PartialOrderState::Confirmed { order_number, .. } => Some(order_number),
-                } =>
-            {
+                };
+                if order_number.as_ref() != detail_number {
+                    return false;
+                }
                 (
                     order.id,
                     order_number,
@@ -102,7 +109,6 @@ impl CombinedDirectoryEntry {
                     order.lines.as_slice(),
                 )
             }
-            _ => return false,
         };
         match filter {
             None => true,
