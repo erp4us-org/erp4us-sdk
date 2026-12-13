@@ -12,6 +12,7 @@ use std::{collections::HashSet, fmt, future::Future, num::NonZeroU32, str::FromS
 use uuid::Uuid;
 
 const PARTIAL_ORDERS: &str = "/v1/sales/partial-orders";
+const CONFIRMED_LINE_MAX_BYTES: usize = 2048;
 
 /// Explicit opt-in; legacy Sales shipment terms retain their own type.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -238,6 +239,7 @@ where
                 PARTIAL_ORDERS.into(),
                 Some(command),
                 &[200, 201],
+                ORDER_READ_MAX_BYTES,
             )
             .await
             .and_then(|order: PartialOrder| {
@@ -256,6 +258,7 @@ where
                 format!("{PARTIAL_ORDERS}/{id}"),
                 None::<&()>,
                 &[200],
+                ORDER_READ_MAX_BYTES,
             )
             .await?;
         (order.id == id)
@@ -280,6 +283,7 @@ where
                 format!("{PARTIAL_ORDERS}/{id}/confirmation"),
                 Some(command),
                 &[200],
+                ORDER_READ_MAX_BYTES,
             )
             .await
             .and_then(|order: PartialOrder| {
@@ -309,6 +313,7 @@ where
                 format!("{PARTIAL_ORDERS}/{order_id}/lines/{line_id}"),
                 None::<&()>,
                 &[200],
+                CONFIRMED_LINE_MAX_BYTES,
             )
             .await?;
         (line.order_id == order_id
@@ -325,11 +330,12 @@ where
         path: String,
         payload: Option<&impl Serialize>,
         expected: &[u16],
+        max_bytes: usize,
     ) -> Result<R, Error<E>> {
         check_scope(self.transport.scope())?;
         let request = Request::encode(method, path, payload).map_err(|_| Error::Encode)?;
         let reply = check_exchange(
-            self.transport.send(request, ORDER_READ_MAX_BYTES).await,
+            self.transport.send(request, max_bytes).await,
             |reply| reply.response.status,
             expected,
         )
@@ -337,10 +343,11 @@ where
         reply
             .metadata
             .require_json()
+            .and_then(|()| reply.metadata.require_no_store())
             .map_err(Error::ResponseMetadata)?;
         reply
             .response
-            .decode_bounded(ORDER_READ_MAX_BYTES)
+            .decode_bounded(max_bytes)
             .map_err(|_| Error::InvalidResponse)
     }
 }

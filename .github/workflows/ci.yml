@@ -168,6 +168,10 @@ jobs:
           # Backend main merge of #315, also used by the downstream rehearsal.
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 9f5b2d998fab0195d781b595b658fe0c8d885f8e
           python -B tests/contracts/test_novamotion_readback.py --owner-root backend-preview-owner -v
+      - name: Verify the partial-order and fulfillment fixtures against Backend #588
+        run: |
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 00cc878317a2c984f1fedaaff316ad1686b99f8f
+          python -B tests/contracts/partial_fulfillment.py backend-preview-owner
       - name: Verify immutable Manufacturing BOM and gross requirements exchanges
         run: |
           # Backend #349 is an offline contract pin, independent of the runtime rehearsal.
@@ -431,6 +435,22 @@ jobs:
             --inventory backend-sales-owner/target/debug/inventory \
             --example target/debug/examples/sales_orders \
             --warehouse-example target/debug/examples/warehouse_workflow
+      - name: Exercise the exact SDK Git consumer against Backend #588
+        env:
+          BACKEND_PARTIAL_REVISION: 00cc878317a2c984f1fedaaff316ad1686b99f8f
+          SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMPOSE_PROJECT_NAME: sdk-partial-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          owner="$TMPDIR/backend-partial-owner"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_PARTIAL_REVISION"
+          git -C "$owner" switch --detach FETCH_HEAD
+          trap 'git -C "$owner" diff --exit-code -- Cargo.lock && git diff --exit-code -- Cargo.lock' EXIT
+          export CARGO_TARGET_DIR="$TMPDIR/partial-owner-target"
+          cargo build --manifest-path "$owner/Cargo.toml" --locked -p sales -p inventory -p master-data -p manufacturing
+          python3 -B tests/integration/partial_fulfillment_live.py "$owner" "$SDK_REVISION" \
+            --owner-binaries "$CARGO_TARGET_DIR/debug"
       - name: Verify both standalone locks
         if: always()
         run: |
