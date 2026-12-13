@@ -207,7 +207,7 @@ impl Peer {
     ) -> JoinHandle<Request> {
         let listener = self.listener.clone();
         tokio::spawn(async move {
-            timeout(2 * DEADLINE, async {
+            timeout(2 * DEADLINE, async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let request = Request::read(&mut socket).await;
                 socket.write_all(wire.as_ref()).await.unwrap();
@@ -259,6 +259,10 @@ async fn signed_path_style_operations_keep_object_keys_and_put_modes_on_the_wire
             Some("application/octet-stream")
         );
         assert_eq!(request.body, [0, 0xff]);
+        assert_eq!(
+            request.header("x-amz-content-sha256"),
+            Some("06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8")
+        );
         request.assert_signed();
     }
 
@@ -292,7 +296,7 @@ async fn signed_path_style_operations_keep_object_keys_and_put_modes_on_the_wire
     );
     storage.ping().await.unwrap();
     let request = reply.await.unwrap();
-    assert_eq!(request.line, "HEAD /fixture-bucket HTTP/1.1");
+    assert_eq!(request.line, "HEAD /fixture-bucket/ HTTP/1.1");
     request.assert_signed();
 }
 

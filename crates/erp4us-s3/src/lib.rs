@@ -223,9 +223,9 @@ fn status<E>(error: &SdkError<E, HttpResponse>) -> Option<u16> {
 }
 
 fn failure<E>(error: &SdkError<E, HttpResponse>) -> StorageError {
-    if matches!(error, SdkError::TimeoutError(_)) {
-        StorageError::Timeout
-    } else {
-        StorageError::Unavailable
+    match error {
+        SdkError::TimeoutError(_) => StorageError::Timeout,
+        SdkError::DispatchFailure(error) if error.is_timeout() => StorageError::Timeout,
+        _ => StorageError::Unavailable,
     }
 }
