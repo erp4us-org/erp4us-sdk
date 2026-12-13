@@ -56,6 +56,9 @@ owner problems. Callers can still supply their own adapters without opting in.
 The [Manufacturing Article recipe](docs/migration/async-manufacturing-article-reads.md)
 uses the Article SDK's opt-in async client for Master Data exact lookup and
 catalog lifecycle facts.
+The [Registry Workspace Article goals client](crates/erp4us-article-catalog/README.md#registry-workspace-article-goals)
+uses the same transport for deterministic search and the separately opt-in
+Article evidence preview.
 
 The [`scoped_owner_reads` example](crates/erp4us-warehouse/examples/scoped_owner_reads.rs)
 uses one `ScopedTransport` for the Article catalog, Partner catalog and

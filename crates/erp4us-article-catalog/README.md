@@ -24,6 +24,70 @@ See the [migration guide](../../docs/migration/current-owner-queries.md).
 
 [facets]: https://github.com/erp4us-org/erp4us/blob/caeac7e205d9995e9ab44654e4de652f9b8eba4c/contracts/openapi/master-data-v1.yaml
 
+## Registry Workspace Article goals
+
+With `hyper-transport`, use `workspace::Client::new(&registry_peer,
+&original_authorization, scope)` on a trusted private HTTP boundary. Use the
+same verified caller and selected tenant/organization for every read. Registry
+derives the actor from the bearer, checks `master-data.article.read`, and
+forwards the original bearer and scope to Master Data. Neither a client-side
+scope selector nor a returned evidence link authorizes another read.
+
+`search(text)` sends `POST /v1/workspace/goals` with `text`,
+`mode: "article_search_v1"` and `allow_model: false`. The existing response is
+`{"kind":"answer","source":"deterministic","evidence":"/v1/articles:search","data":{"matches":[...],"truncated":false}}`
+or `{"kind":"no_match","source":"deterministic","evidence":"/v1/articles:search"}`.
+The SDK retains the order, Article fields and truncation of the up-to-ten
+ranked results. An empty truncated answer is distinct from a definite miss.
+
+`article_evidence_preview(text)` explicitly selects `article_evidence_v1`.
+It mirrors the [internal pilot][workspace-evidence] at Backend #250 merge
+`59cc4c09d69b53f4babec2e715a2dd894c76a341`; there is no portable Registry
+OpenAPI or stable retrieval contract at this pin. Its response is
+`{"kind":"article_evidence","classical":{...},"retrieval":{"coverage":"...","items":[...]}}`.
+`classical` is the unchanged search result. Each of at most five items carries
+`profile` (`catalog` or `service_parts`), `article_id` (UUID), `revision`
+(positive `u32`), `source` (exact `/v1/articles/{article_id}` with canonical
+UUID) and `observed_at_unix_seconds` (signed UTC Unix seconds). The SDK
+rejects mismatched source paths and duplicate ID/revision pairs and never
+follows paths returned by Registry. The observation time is when Registry
+verified the owner record; it is not the Article modification time.
+
+- `disabled`: no eligible fixture profiles; `unavailable`: all selected
+  profiles failed. Both have empty evidence.
+- `incomplete`: partial failure, an unverifiable owner read (including a stale
+  revision), or more verified items than fit. The retained items remain useful.
+- `complete` (`CompleteWithinBounds` in Rust): the selected lookups and
+  verification completed within the pilot's bounds. It can be empty, makes no
+  claim about records outside those bounds, and does not change `classical`.
+
+The original Registry statuses (including `401`, `403`, `422`, `429`, and
+`503`) remain distinct from a successful response with unavailable retrieval.
+Each operation uses one bounded exchange (up to 256 KiB for the response)
+and requires `application/json` and `no-store` on success. Use `search` to
+roll back from the preview; an unsupported mode is never retried automatically.
+Only the owner's disposable, in-process fixtures can supply pilot evidence.
+
+The [pinned owner rehearsal](../../tests/integration/workspace_article_goals.py)
+builds the SDK probe and both Backend owners with their committed Cargo locks.
+It uses synthetic identities, disposable MongoDB and no model config. It
+compares the typed search with the raw owner response and checks exact
+evidence, a foreign Article, denied grants and selectors, a stale revision,
+and partial and total fixture outages. To reproduce on a disposable Docker
+runner with Python 3.13, OpenSSL and the pinned Rust toolchain:
+
+```sh
+# Set COMPOSE_PROJECT_NAME to the assigned disposable project.
+python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
+python -B tests/integration/workspace_article_goals.py /path/to/clean/backend-at-59cc4c0
+```
+
+The fixture removes its Compose volumes on exit. This is HTTP interoperability
+with the pinned owners; adopting a new SDK Git revision in Backend remains
+separate.
+
+[workspace-evidence]: https://github.com/erp4us-org/erp4us/blob/59cc4c09d69b53f4babec2e715a2dd894c76a341/docs/rfc/federated-knowledge.md#article-evidence-pilot
+
 ## Use the scoped client
 
 Construct `Client::new(scope, send)` with a `Scope` and a transport callback

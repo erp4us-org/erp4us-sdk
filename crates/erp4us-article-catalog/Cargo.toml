@@ -18,5 +18,9 @@ uuid.workspace = true
 [dev-dependencies]
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "time"] }
 
+[[example]]
+name = "workspace_article_probe"
+required-features = ["hyper-transport"]
+
 [lints]
 workspace = true

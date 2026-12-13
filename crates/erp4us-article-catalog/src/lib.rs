@@ -21,6 +21,8 @@ mod images;
 mod management;
 mod pageable;
 mod substitutions;
+#[cfg(feature = "hyper-transport")]
+pub mod workspace;
 pub use catalog::*;
 pub use classified::*;
 #[cfg(feature = "hyper-transport")]
@@ -147,6 +149,14 @@ pub struct Article {
     pub sku: String,
     pub name: String,
     pub revision: u32,
+}
+
+#[cfg(feature = "hyper-transport")]
+fn valid_article(article: &Article) -> bool {
+    !article.id.is_nil()
+        && article.revision > 0
+        && valid_sku(&article.sku)
+        && valid_name(&article.name)
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
