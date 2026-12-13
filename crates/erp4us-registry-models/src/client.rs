@@ -2,7 +2,8 @@ use crate::{HeaderValue, Peer, Scope, Status, TransportError};
 use erp4us_owner_http::{DecodeError, Method, Request};
 use std::fmt;
 
-const STATUS_MAX_BYTES: usize = 16 * 1024;
+// Registry may repeat strings from its 16 KiB workspace file in four profiles.
+const STATUS_MAX_BYTES: usize = 128 * 1024;
 
 /// A scoped status reader for an operator-configured, private Registry peer.
 ///
