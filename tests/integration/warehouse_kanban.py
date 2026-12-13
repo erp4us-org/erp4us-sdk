@@ -77,7 +77,7 @@ def exercise(example, inventory, owner, contract, uris, db):
 
         def run(action, *expected, subject=owner.OPERATOR, selected=scope, kanban=True, **options):
             bearer = identity.token(subject=subject) if subject else None
-            return run_example(example, port, selected, bearer, action, expected=expected or (200,),
+            return run_example(example, port, selected, bearer, action, expected=list(expected or (200,)),
                                observe=observe if kanban else None, **options)
 
         def setup(command, *expected, subject=WRITER):
