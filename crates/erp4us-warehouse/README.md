@@ -34,6 +34,60 @@ Rows carry layout codes and names and a root-to-leaf path where available. `loca
 
 Run `provision-warehouse` at the new owner revision to provision the count indexes. Do not reconcile outstanding counts across a rollback interval with older located-stock writers: they do not maintain the stock snapshot revisions.
 
+## Managed Kanban replenishment
+
+The [Inventory OpenAPI](https://github.com/erp4us-org/erp4us/blob/944cc33be3d5e45296bea782d0167e95354b8818/contracts/openapi/inventory-v1.yaml)
+and [owner guide](https://github.com/erp4us-org/erp4us/blob/944cc33be3d5e45296bea782d0167e95354b8818/services/inventory/warehouses-v1.md#managed-kanban-from-warehouse-stock)
+at Backend [#582](https://github.com/erp4us-org/erp4us/pull/582) define these
+operations on the existing scoped Warehouse client:
+
+| Client operations | Required owner grant |
+| --- | --- |
+| `kanban_point`, `kanban_requests`, `kanban_request` | `inventory.kanban.read` |
+| `setup_kanban_point` | `inventory.kanban.setup` |
+| `signal_kanban_empty` | `inventory.kanban.signal` |
+| `fulfill_kanban_request` | `inventory.kanban.fulfill` |
+
+1. Configure a point with two distinct bins, a required catalog revision and an
+   exact container size from 1 through 1,000,000 EA. Use `expected_revision: 0`
+   to create an active point. Edits use the current point revision. Disable by
+   sending the unchanged terms with `active: false`. If setup has an uncertain
+   outcome, read the point before attempting another write.
+2. Keep one stable `SignalKanbanEmpty::request_id` per empty occurrence. The
+   signal freezes the point revision and terms without holding or moving stock.
+   `KanbanRequestBrowse::new(point_id, status, limit)` accepts optional exact
+   filters and 1–50 rows (default 50). Follow `Page::next` unchanged in the same
+   scope. Pages are ordered by request UUID and reflect current committed state.
+3. Use the request's frozen bins and catalog identity to review the two stock
+   snapshots. Use `stock_for_count` with its separate read grant. An active
+   destination with no balance uses its `location` read's layout revision with
+   `StockRevision::new(0)`; zero is also the historical unversioned stock
+   revision. An absent balance is not a reported quantity. Within a warehouse
+   both snapshots use the same layout revision. Fulfillment sends only the two
+   reviewed snapshots to the exact request path. Inventory moves the entire
+   container of free stock and returns the committed movement ID.
+4. Read the completion's movement using `extended_journal` with the separate
+   journal grant. Match both `references.movement_id` and
+   `references.business_reference` (`kanban:<request_id>`). For a cross-warehouse
+   refill, `inter_warehouse_transfer` can also read the immutable pair from
+   either warehouse. Read current balances separately.
+
+`KanbanOutcome::Committed` corresponds to `201`; `Replayed` corresponds to
+`200`. A signal replay may return a request that has since completed. The
+SDK sends each write once. After a lost or invalid acknowledgment or `503`,
+read the request or explicitly replay the original signal or fulfillment with
+the same actor, scope and payload. The owner's `409` has no reason code:
+stale revisions, changed replay, inactive configuration or insufficient free
+stock may all conflict. The client preserves `401`, `403`, `404` and `409` as
+distinct redacted categories and bounds decoding to 8 KiB per record and
+128 KiB per page. Use `Client::with_transport` with the same bounded adapter
+and verified bearer as other Warehouse operations.
+
+Provision the owner with `provision-warehouse` before using the endpoints.
+Point edits leave outstanding requests' frozen terms intact; disabled points
+pause fulfillment. If rolling the owner back, keep its Kanban records with
+stock and journal data and suspend Kanban commands until the routes return.
+
 ## Movement journal, transfer and reversal
 
 - `Client::journal` and `Client::extended_journal` require `inventory.warehouse-stock.journal.read`. Start with `JournalBrowse::new(limit)` (1–50, default 50) and follow `Page::next` unchanged within the same tenant, organization and warehouse. Inventory returns newest first. Each page observes committed rows, so refresh from the first page for new postings. An empty page can also mean there is no recorded history for that warehouse in the selected scope.
@@ -298,6 +352,31 @@ evidence, mixed legacy lots, one journal posting per accepted lot, and the
 route with receiving disabled. It compares SDK exchanges against the pinned
 Inventory OpenAPI and removes the Compose project and volumes on exit.
 
+For the [1000 EA managed Kanban example](../../tests/integration/warehouse_kanban.py),
+use the exact owner checkout at `944cc33be3d5e45296bea782d0167e95354b8818`, the
+Python contract dependencies, and the assigned disposable Compose project:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/sdk-target"
+cargo build --locked -p erp4us-warehouse --example warehouse_workflow
+CARGO_TARGET_DIR="$TMPDIR/owner-target" \
+  cargo build --manifest-path "$OWNER_ROOT/Cargo.toml" --locked -p inventory
+python -B tests/integration/warehouse_kanban.py \
+  --owner-root "$OWNER_ROOT" --inventory "$TMPDIR/owner-target/debug/inventory" \
+  --example "$CARGO_TARGET_DIR/debug/examples/warehouse_workflow"
+```
+
+The existing JSON-lines example accepts `setup_kanban_point` (`point_id` and
+`command`), `kanban_point` (`point_id`), `signal_kanban_empty` (`command`),
+`kanban_request` (`request_id`), `kanban_requests` (optional `point_id`,
+`status`, `limit`; at most two pages), and `fulfill_kanban_request`
+(`request_id` and `command`). See the [pinned command fixture](tests/fixtures/managed-kanban-v1.json).
+The live driver reuses the owner's synthetic identities and stock seed against
+an authenticated MongoDB replica set. It drops the first signal and
+fulfillment replies, replays with the original actors, and checks the linked
+journal pair and both balances after Inventory restarts. `--fixtures-only`
+checks fixture byte parity and the SHA-256-pinned OpenAPI without Docker.
+
 ## Pin in a Cargo consumer
 
 In the consuming workspace, declare the SDK at the reviewed full Git commit
@@ -306,6 +385,7 @@ SHA and keep the matching `Cargo.lock`:
 ```toml
 [dependencies]
 erp4us-warehouse = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<reviewed-full-SDK-commit-SHA>" }
+erp4us-owner-http = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<reviewed-full-SDK-commit-SHA>" }
 ```
 
 For receiving and source-bin debit reads, choose a reviewed SDK commit
