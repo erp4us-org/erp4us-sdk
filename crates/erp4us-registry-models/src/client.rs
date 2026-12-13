@@ -1,5 +1,8 @@
 use crate::{HeaderValue, Peer, Policy, ReplacePolicy, Scope, Status, TransportError};
-use erp4us_owner_http::{DecodeError, Method, Request, ResponseWithMetadata};
+use erp4us_owner_http::{
+    Method, Request,
+    hyper_transport::{JsonResponseError, check_no_store_json_response},
+};
 use serde::de::DeserializeOwned;
 use std::fmt;
 
@@ -36,16 +39,7 @@ impl<'a> Client<'a> {
             query: None,
             body: None,
         };
-        let reply = self.send(request).await?;
-        match reply.response.status {
-            200 => {}
-            400 => return Err(Error::InvalidScope),
-            401 => return Err(Error::Unauthorized),
-            403 => return Err(Error::Forbidden),
-            503 => return Err(Error::Unavailable),
-            status => return Err(Error::UnexpectedStatus(status)),
-        }
-        decode(&reply)
+        self.send(request).await.map_err(read_error)
     }
 
     /// Read or refresh the saved policy, active routes and available profiles.
@@ -56,16 +50,10 @@ impl<'a> Client<'a> {
             query: None,
             body: None,
         };
-        let reply = self.send(request).await?;
-        match reply.response.status {
-            200 => decode(&reply),
-            400 => Err(Error::InvalidScope),
-            401 => Err(Error::Unauthorized),
-            403 => Err(Error::Forbidden),
-            409 => Err(Error::PolicyNotEnabled),
-            503 => Err(Error::Unavailable),
-            status => Err(Error::UnexpectedStatus(status)),
-        }
+        self.send(request).await.map_err(|error| match error {
+            JsonResponseError::Status(409) => Error::PolicyNotEnabled,
+            error => read_error(error),
+        })
     }
 
     /// Submit one conditional PUT. This never retries, follows a redirect,
@@ -75,48 +63,49 @@ impl<'a> Client<'a> {
     pub async fn replace_policy(&self, replacement: &ReplacePolicy) -> Result<Policy, Error> {
         let request = Request::encode(Method::Put, POLICY_PATH.into(), Some(replacement))
             .map_err(|_| Error::InvalidPolicyRequest)?;
-        let reply = self.send(request).await.map_err(|error| match error {
-            Error::Transport(TransportError::InvalidRequest | TransportError::Connect) => error,
+        self.send(request).await.map_err(|error| match error {
+            JsonResponseError::Transport(
+                error @ (TransportError::InvalidRequest | TransportError::Connect),
+            ) => Error::Transport(error),
+            JsonResponseError::Status(400) => Error::InvalidPolicyRequest,
+            JsonResponseError::Status(401) => Error::Unauthorized,
+            JsonResponseError::Status(403) => Error::Forbidden,
+            JsonResponseError::Status(408) => Error::PolicyBodyTimeout,
+            JsonResponseError::Status(409) => Error::PolicyConflict,
+            JsonResponseError::Status(413) => Error::PolicyBodyTooLarge,
+            JsonResponseError::Status(415) => Error::PolicyMediaType,
+            JsonResponseError::Status(422) => Error::InvalidPolicySelection,
             _ => Error::WriteUnconfirmed,
-        })?;
-        match reply.response.status {
-            200 => decode(&reply).map_err(|_| Error::WriteUnconfirmed),
-            400 => Err(Error::InvalidPolicyRequest),
-            401 => Err(Error::Unauthorized),
-            403 => Err(Error::Forbidden),
-            408 => Err(Error::PolicyBodyTimeout),
-            409 => Err(Error::PolicyConflict),
-            413 => Err(Error::PolicyBodyTooLarge),
-            415 => Err(Error::PolicyMediaType),
-            422 => Err(Error::InvalidPolicySelection),
-            _ => Err(Error::WriteUnconfirmed),
-        }
+        })
     }
 
-    async fn send(&self, request: Request) -> Result<ResponseWithMetadata, Error> {
-        self.peer
-            .send(self.bearer, self.scope, request, MAX_RESPONSE_BYTES, &[200])
-            .await
-            .map_err(|error| match error {
-                TransportError::ResponseTooLarge => Error::ResponseTooLarge,
-                error => Error::Transport(error),
-            })
+    async fn send<T: DeserializeOwned>(&self, request: Request) -> Result<T, JsonResponseError> {
+        let expected = &[200];
+        let result = self
+            .peer
+            .send(
+                self.bearer,
+                self.scope,
+                request,
+                MAX_RESPONSE_BYTES,
+                expected,
+            )
+            .await;
+        check_no_store_json_response(result, MAX_RESPONSE_BYTES, expected)
     }
 }
 
-fn decode<T: DeserializeOwned>(reply: &ResponseWithMetadata) -> Result<T, Error> {
-    reply
-        .metadata
-        .require_json()
-        .and_then(|()| reply.metadata.require_no_store())
-        .map_err(|_| Error::InvalidResponse)?;
-    reply
-        .response
-        .decode_bounded(MAX_RESPONSE_BYTES)
-        .map_err(|error| match error {
-            DecodeError::TooLarge => Error::ResponseTooLarge,
-            DecodeError::InvalidPayload => Error::InvalidResponse,
-        })
+fn read_error(error: JsonResponseError) -> Error {
+    match error {
+        JsonResponseError::Status(400) => Error::InvalidScope,
+        JsonResponseError::Status(401) => Error::Unauthorized,
+        JsonResponseError::Status(403) => Error::Forbidden,
+        JsonResponseError::Status(503) => Error::Unavailable,
+        JsonResponseError::Status(status) => Error::UnexpectedStatus(status),
+        JsonResponseError::Transport(error) => Error::Transport(error),
+        JsonResponseError::ResponseTooLarge => Error::ResponseTooLarge,
+        JsonResponseError::InvalidResponse => Error::InvalidResponse,
+    }
 }
 
 /// A redacted error; never includes peer, bearer, headers or response data.

@@ -459,14 +459,16 @@ impl std::error::Error for JsonResponseError {}
 /// Pass the same response limit and accepted statuses used to collect the
 /// body in [`Peer::send`]. Other statuses are returned without validating
 /// metadata or decoding the body. The caller maps status and write uncertainty.
-pub fn check_json_response<T: DeserializeOwned>(
+pub fn check_no_store_json_response<T: DeserializeOwned>(
     result: Result<ResponseWithMetadata, Error>,
     max_response_bytes: usize,
     expected: &[u16],
 ) -> Result<T, JsonResponseError> {
     let reply = check_exchange(result, |reply| reply.response.status, expected).map_err(
         |error| match error {
-            ExchangeError::Transport(Error::ResponseTooLarge) => JsonResponseError::ResponseTooLarge,
+            ExchangeError::Transport(Error::ResponseTooLarge) => {
+                JsonResponseError::ResponseTooLarge
+            }
             ExchangeError::Transport(error) => JsonResponseError::Transport(error),
             ExchangeError::Status(status) => JsonResponseError::Status(status),
         },
@@ -490,6 +492,31 @@ mod tests {
     use super::*;
     use serde_json::json;
     use uuid::Uuid;
+
+    #[test]
+    fn checks_collected_json_at_the_byte_limit() {
+        let reply = || {
+            Ok(ResponseWithMetadata {
+                response: Response {
+                    status: 200,
+                    location: None,
+                    body: b"true".to_vec(),
+                },
+                metadata: ResponseMetadata {
+                    content_type: vec![b"application/json".to_vec()],
+                    cache_control: vec![b"no-store".to_vec()],
+                },
+            })
+        };
+        assert_eq!(
+            check_no_store_json_response::<bool>(reply(), 4, &[200]),
+            Ok(true)
+        );
+        assert_eq!(
+            check_no_store_json_response::<bool>(reply(), 3, &[200]),
+            Err(JsonResponseError::ResponseTooLarge)
+        );
+    }
 
     #[test]
     fn preserves_the_original_bearer_and_marks_the_wire_header_sensitive() {

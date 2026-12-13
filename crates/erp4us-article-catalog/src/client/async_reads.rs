@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{ArticleDetail, CatalogPage, CatalogRequest, OwnerError, Scope, valid_article};
 use erp4us_owner_http::hyper_transport::{
-    Error, HeaderValue, JsonResponseError, Peer, check_json_response,
+    Error, HeaderValue, JsonResponseError, Peer, check_no_store_json_response,
 };
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -92,9 +92,11 @@ impl<'a> AsyncClient<'a> {
             .peer
             .send(self.bearer, self.scope, request.http, max_bytes, expected)
             .await;
-        check_json_response(result, max_bytes, expected).map_err(|error| match error {
+        check_no_store_json_response(result, max_bytes, expected).map_err(|error| match error {
             JsonResponseError::Transport(error) => ClientError::Transport(error),
-            JsonResponseError::Status(status) => ClientError::Owner(OwnerError::from_status(status)),
+            JsonResponseError::Status(status) => {
+                ClientError::Owner(OwnerError::from_status(status))
+            }
             JsonResponseError::ResponseTooLarge => ClientError::ResponseTooLarge,
             JsonResponseError::InvalidResponse => ClientError::InvalidResponse,
         })

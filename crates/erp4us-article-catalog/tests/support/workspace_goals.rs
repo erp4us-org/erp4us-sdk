@@ -215,35 +215,48 @@ async fn preserves_status_and_requires_bounded_uncached_json() {
     let listener = listener().await;
     let peer = peer(&listener, TEST_DEADLINE);
     let statuses = [302, 401, 403, 422, 429, 503];
-    let mut exchanges = statuses.iter().map(|status| {
-        goal(PREVIEW_MODE, format!("HTTP/1.1 {status} fixture\r\nLocation: /wrong\r\nContent-Length: 1000000\r\n\r\n"))
-    }).collect::<Vec<_>>();
-    exchanges.extend([
-        goal(
-            SEARCH_MODE,
-            reply(
-                "200 OK",
-                "Content-Type: application/json\r\n",
-                &no_match().to_string(),
-            ),
-        ),
-        goal(
-            SEARCH_MODE,
-            format!("HTTP/1.1 200 OK\r\n{SUCCESS_HEADERS}Content-Length: 262145\r\n\r\n"),
-        ),
-    ]);
+    let mut exchanges = statuses
+        .iter()
+        .map(|status| {
+            goal(
+                PREVIEW_MODE,
+                format!(
+                    "HTTP/1.1 {status} fixture\r\n\
+                     Location: /synthetic-location\r\n\
+                     Content-Length: 1000000\r\n\r\nsynthetic-owner-body"
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let malformed_headers = [
+        "Content-Type: application/json\r\n",
+        "Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n",
+        "Content-Type: application/json\r\nCache-Control: no-store\r\ncache-control: no-store\r\n",
+    ];
+    let body = no_match().to_string();
+    exchanges.extend(
+        malformed_headers
+            .iter()
+            .map(|headers| goal(SEARCH_MODE, reply("200 OK", headers, &body))),
+    );
+    exchanges.push(goal(
+        SEARCH_MODE,
+        format!("HTTP/1.1 200 OK\r\n{SUCCESS_HEADERS}Content-Length: 262145\r\n\r\n"),
+    ));
     let server = owner(listener, exchanges);
     let client = Client::new(&peer, &BEARER_HEADER, SCOPE);
     assert!(matches!(client.search(" \t").await, Err(Error::Input(_))));
     for status in statuses {
+        let error = client.article_evidence_preview(TEXT).await.unwrap_err();
+        assert!(matches!(error, Error::Status(actual) if actual == status));
+        assert!(!format!("{error} {error:?}").contains("synthetic-"));
+    }
+    for headers in malformed_headers {
         assert!(
-            matches!(client.article_evidence_preview(TEXT).await, Err(Error::Status(actual)) if actual == status)
+            matches!(client.search(TEXT).await, Err(Error::InvalidResponse)),
+            "{headers:?}"
         );
     }
-    assert!(matches!(
-        client.search(TEXT).await,
-        Err(Error::InvalidResponse)
-    ));
     assert!(matches!(
         client.search(TEXT).await,
         Err(Error::ResponseTooLarge)

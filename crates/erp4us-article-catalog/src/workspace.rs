@@ -4,7 +4,7 @@ use crate::{Scope, SearchResults, ValidationError, article_path, search_text, va
 use erp4us_owner_http::{
     Method, Request,
     hyper_transport::{
-        Error as TransportError, HeaderValue, JsonResponseError, Peer, check_json_response,
+        Error as TransportError, HeaderValue, JsonResponseError, Peer, check_no_store_json_response,
     },
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -75,11 +75,13 @@ impl<'a> Client<'a> {
                 expected,
             )
             .await;
-        check_json_response(result, MAX_RESPONSE_BYTES, expected).map_err(|error| match error {
-            JsonResponseError::Transport(error) => Error::Transport(error),
-            JsonResponseError::Status(status) => Error::Status(status),
-            JsonResponseError::ResponseTooLarge => Error::ResponseTooLarge,
-            JsonResponseError::InvalidResponse => Error::InvalidResponse,
+        check_no_store_json_response(result, MAX_RESPONSE_BYTES, expected).map_err(|error| {
+            match error {
+                JsonResponseError::Transport(error) => Error::Transport(error),
+                JsonResponseError::Status(status) => Error::Status(status),
+                JsonResponseError::ResponseTooLarge => Error::ResponseTooLarge,
+                JsonResponseError::InvalidResponse => Error::InvalidResponse,
+            }
         })
     }
 }

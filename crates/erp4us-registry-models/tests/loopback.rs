@@ -93,6 +93,7 @@ async fn wire<T>(
                 assert_eq!(values(name), [value.as_str()]);
             }
             assert!(values("Transfer-Encoding").is_empty());
+            let is_write = body.is_some();
             if let Some(expected) = body {
                 assert_eq!(values("Content-Type"), ["application/json"]);
                 let [length] = values("Content-Length")[..] else {
@@ -120,13 +121,14 @@ async fn wire<T>(
                     Err(error) if error.kind() == ErrorKind::ConnectionReset => (),
                     other => panic!("expected Registry exchange to close: {other:?}"),
                 }
-            } else {
-                drop(stream);
+            }
+            drop(stream);
+            if is_write {
                 assert!(
                     timeout(Duration::from_millis(100), listener.accept())
                         .await
                         .is_err(),
-                    "SDK retried a write whose response was lost"
+                    "SDK sent a policy replacement more than once"
                 );
             }
         })
@@ -238,6 +240,7 @@ async fn policy_maps_redacted_errors_and_never_resends_an_unconfirmed_write() {
     for response in [
         reply("200 OK", JSON, &data["read_after_edit"].to_string()),
         ok(&serde_json::json!({"unexpected": "synthetic-owner-canary"})),
+        format!("HTTP/1.1 200 OK\r\n{JSON}{NO_STORE}Content-Length: 131073\r\n\r\n"),
         reply(
             "307 Temporary Redirect",
             "Location: /another-target\r\n",
