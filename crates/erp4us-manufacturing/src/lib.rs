@@ -1,9 +1,10 @@
-//! Scoped Rust client for Manufacturing BOM structure and requirements preview DTOs.
+//! Scoped Rust client for Manufacturing BOM structure, requirements and production runs.
 
 mod authoring;
 mod client;
 mod error;
 mod preview;
+mod production_run;
 mod read;
 mod values;
 
@@ -13,6 +14,11 @@ pub use erp4us_owner_http::{AsyncScopedTransport, Response, Scope, ScopedTranspo
 pub use error::{Error, InputError, Issue, Problem, ProblemCode, Severity};
 pub use preview::{
     GROSS_REQUIREMENTS_PATH, GrossMaterial, GrossNode, GrossRequirements, GrossRequirementsDemand,
+};
+pub use production_run::{
+    MeasuredPieces, ProductionRun, ProductionRunError, ProductionRunInput, ProductionRunKey,
+    RecordProductionRunCompletion, RecordedProductionRunCompletion, ReleaseProductionRun,
+    ReleasedProductionRun, RunConflict, RunWriteOutcome,
 };
 pub use read::*;
 pub use values::{Unit, WholeEa};

@@ -252,10 +252,10 @@ where
     }
 }
 
-/// Scoped BOM reads over the caller's existing awaitable owner HTTP adapter.
+/// Scoped BOM reads and production runs over the awaitable owner HTTP adapter.
 /// The adapter owns identity, routing, deadlines, cancellation and body limits.
 pub struct AsyncClient<T> {
-    transport: AsyncScopedTransport<T>,
+    pub(crate) transport: AsyncScopedTransport<T>,
 }
 
 impl<T, F, E> AsyncClient<T>
@@ -560,7 +560,7 @@ fn check_page_limit<E>(limit: Option<u32>) -> Result<(), Error<E>> {
     Ok(())
 }
 
-fn decode_read<R: DeserializeOwned, E>(
+pub(crate) fn decode_read<R: DeserializeOwned, E>(
     response: Response,
     matches: impl FnOnce(&R) -> bool,
 ) -> Result<R, Error<E>> {
@@ -582,7 +582,7 @@ fn check_response<E>(response: Result<Response, E>, status: u16) -> Result<Respo
     Ok(response)
 }
 
-fn check_scope<E>(scope: Scope) -> Result<(), Error<E>> {
+pub(crate) fn check_scope<E>(scope: Scope) -> Result<(), Error<E>> {
     if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
         return Err(Error::InvalidInput(InputError::Scope));
     }

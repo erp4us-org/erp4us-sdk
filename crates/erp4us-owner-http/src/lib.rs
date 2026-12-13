@@ -6,7 +6,7 @@ pub mod hyper_transport;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{fmt, future::Future, marker::PhantomData};
-use uuid::Uuid;
+pub use uuid::Uuid;
 
 /// Scope selectors. Only the owner can verify the caller's identity and grants.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
