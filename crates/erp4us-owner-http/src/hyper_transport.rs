@@ -1,6 +1,9 @@
 //! A single HTTP/1 exchange on a trusted internal plaintext connection.
 
-use crate::{Method, Request, Response, ResponseMetadata, ResponseWithMetadata, Scope};
+use crate::{
+    DecodeError, ExchangeError, Method, Request, Response, ResponseMetadata, ResponseWithMetadata,
+    Scope, check_exchange,
+};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Method as HttpMethod, Request as HttpRequest, Uri,
@@ -10,6 +13,7 @@ use hyper::{
     http::uri::Authority,
 };
 use hyper_util::rt::TokioIo;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{fmt, time::Duration};
 use tokio::{net::TcpStream, task::JoinSet, time::timeout};
@@ -427,11 +431,92 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Redacted validation outcomes for a bounded, uncached JSON exchange.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JsonResponseError {
+    Transport(Error),
+    Status(u16),
+    ResponseTooLarge,
+    InvalidResponse,
+}
+
+impl fmt::Display for JsonResponseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Transport(error) => error.fmt(formatter),
+            Self::Status(status) => write!(formatter, "unexpected owner HTTP status {status}"),
+            Self::ResponseTooLarge => Error::ResponseTooLarge.fmt(formatter),
+            Self::InvalidResponse => formatter.write_str("invalid owner HTTP JSON response"),
+        }
+    }
+}
+
+impl std::error::Error for JsonResponseError {}
+
+/// Validate an already awaited exchange whose success contract requires exactly
+/// one `Content-Type: application/json` and one `Cache-Control: no-store`.
+///
+/// Pass the same response limit and accepted statuses used to collect the
+/// body in [`Peer::send`]. Other statuses are returned without validating
+/// metadata or decoding the body. The caller maps status and write uncertainty.
+pub fn check_no_store_json_response<T: DeserializeOwned>(
+    result: Result<ResponseWithMetadata, Error>,
+    max_response_bytes: usize,
+    expected: &[u16],
+) -> Result<T, JsonResponseError> {
+    let reply = check_exchange(result, |reply| reply.response.status, expected).map_err(
+        |error| match error {
+            ExchangeError::Transport(Error::ResponseTooLarge) => {
+                JsonResponseError::ResponseTooLarge
+            }
+            ExchangeError::Transport(error) => JsonResponseError::Transport(error),
+            ExchangeError::Status(status) => JsonResponseError::Status(status),
+        },
+    )?;
+    reply
+        .metadata
+        .require_json()
+        .and_then(|()| reply.metadata.require_no_store())
+        .map_err(|_| JsonResponseError::InvalidResponse)?;
+    reply
+        .response
+        .decode_bounded(max_response_bytes)
+        .map_err(|error| match error {
+            DecodeError::TooLarge => JsonResponseError::ResponseTooLarge,
+            DecodeError::InvalidPayload => JsonResponseError::InvalidResponse,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use uuid::Uuid;
+
+    #[test]
+    fn checks_collected_json_at_the_byte_limit() {
+        let reply = || {
+            Ok(ResponseWithMetadata {
+                response: Response {
+                    status: 200,
+                    location: None,
+                    body: b"true".to_vec(),
+                },
+                metadata: ResponseMetadata {
+                    content_type: vec![b"application/json".to_vec()],
+                    cache_control: vec![b"no-store".to_vec()],
+                },
+            })
+        };
+        assert_eq!(
+            check_no_store_json_response::<bool>(reply(), 4, &[200]),
+            Ok(true)
+        );
+        assert_eq!(
+            check_no_store_json_response::<bool>(reply(), 3, &[200]),
+            Err(JsonResponseError::ResponseTooLarge)
+        );
+    }
 
     #[test]
     fn preserves_the_original_bearer_and_marks_the_wire_header_sensitive() {
