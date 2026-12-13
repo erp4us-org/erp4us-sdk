@@ -45,14 +45,18 @@ fn business_number(value: &str, prefix: &str) -> bool {
 
 impl Money {
     fn valid(value: &str) -> bool {
-        value.split_once('.').is_some_and(|(whole, fraction)| {
-            (1..=10).contains(&whole.len())
-                && (whole.len() == 1 || !whole.starts_with('0'))
-                && whole.bytes().all(|byte| byte.is_ascii_digit())
-                && fraction.len() == 2
-                && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        valid_money(value, 10)
     }
+}
+
+pub(crate) fn valid_money(value: &str, max_whole_digits: usize) -> bool {
+    value.split_once('.').is_some_and(|(whole, fraction)| {
+        (1..=max_whole_digits).contains(&whole.len())
+            && (whole.len() == 1 || !whole.starts_with('0'))
+            && whole.bytes().all(|byte| byte.is_ascii_digit())
+            && fraction.len() == 2
+            && fraction.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 impl Pieces {
