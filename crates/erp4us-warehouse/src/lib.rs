@@ -27,7 +27,7 @@ pub use directory::{
 pub use journal::{
     CrossWarehouseTransfer, ExtendedMovement, ExtendedMovementEndpoint, ExtendedMovementKind,
     JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
-    MovementReferences, ReverseTransfer, Transfer,
+    MovementReferences, ProductionBinDebit, ReverseTransfer, Transfer,
 };
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,

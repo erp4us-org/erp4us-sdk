@@ -569,6 +569,142 @@ fn original_journal_types_are_source_compatible() {
     assert_eq!(serde_json::to_value(row).unwrap(), legacy_dispatch());
 }
 
+// Synthetic IDs and time, with the wire shape from the Inventory journal
+// serializer and the mixed 4 + 6 located / 10 pool regression in Backend #580
+// (89106b1284e75fbacf83c547ddd8410c4f102d3b).
+const PRODUCTION_JOURNAL: &str = include_str!("fixtures/production-journal.json");
+
+#[test]
+fn production_journal_preserves_both_receipt_debits_and_the_separate_pool_rows() {
+    let expected: Value = serde_json::from_str(PRODUCTION_JOURNAL).unwrap();
+    let mut transport = erp4us_owner_http::ScopedTransport::new(
+        erp4us_owner_http::Scope {
+            tenant_id: SCOPE.tenant_id,
+            organization_id: SCOPE.organization_id,
+        },
+        |scope: erp4us_owner_http::Scope, request: Request| {
+            assert_eq!(scope.headers(), SCOPE.headers());
+            assert_eq!(request.method, Method::Get);
+            assert_eq!(
+                request.path,
+                format!("/v1/inventory/warehouses/{WAREHOUSE}/stock-movements")
+            );
+            assert_eq!(request.query, Some(json!({"limit": 4})));
+            assert!(request.body.is_none());
+            Ok::<_, Infallible>(erp4us_owner_http::Response {
+                status: 200,
+                location: None,
+                body: PRODUCTION_JOURNAL.as_bytes().to_vec(),
+            })
+        },
+    );
+    let mut client = Client::with_transport(&mut transport).unwrap();
+    let browse = JournalBrowse::new(Some(4)).unwrap();
+    let page = client.journal(WAREHOUSE, &browse).unwrap();
+    let extended = client.extended_journal(WAREHOUSE, &browse).unwrap();
+    assert!(page.next.is_none());
+    assert!(extended.next.is_none());
+    assert_eq!(serde_json::to_value(&page.rows).unwrap(), expected["rows"]);
+    assert_eq!(
+        serde_json::to_value(&extended.rows).unwrap(),
+        expected["rows"]
+    );
+
+    let debits: Vec<_> = page
+        .rows
+        .iter()
+        .map(Movement::production_bin_debit)
+        .collect();
+    assert!(
+        extended
+            .rows
+            .iter()
+            .map(|row| row.production_bin_debit())
+            .eq(debits.iter().copied())
+    );
+    let [Some(first), Some(second), None, None] = debits.as_slice() else {
+        panic!("expected two bin debits, a pool debit and a pool output");
+    };
+    assert_eq!(first.posting_id, MOVEMENT);
+    assert_eq!(first.posting_id, second.posting_id);
+    assert_eq!(first.plan_id, Uuid::from_u128(107));
+    assert_eq!(first.plan_id, second.plan_id);
+    assert_eq!(
+        (
+            first.receipt_id,
+            first.source_location_id,
+            first.warehouse_delta.get()
+        ),
+        (Uuid::from_u128(106), Uuid::from_u128(104), -6)
+    );
+    assert_eq!(
+        (
+            second.receipt_id,
+            second.source_location_id,
+            second.warehouse_delta.get()
+        ),
+        (Uuid::from_u128(105), BIN, -4)
+    );
+    // The warehouse view counts each input row once, not the projection on
+    // top of its row, and keeps the separate output item out of the input sum.
+    let input_delta: i64 = page
+        .rows
+        .iter()
+        .filter(|row| row.item == page.rows[0].item)
+        .map(|row| row.warehouse_delta.get())
+        .sum();
+    assert_eq!(input_delta, -20);
+}
+
+#[test]
+fn production_journal_rejects_inconsistent_bin_evidence_without_returning_a_partial_page() {
+    let valid: Value = serde_json::from_str(PRODUCTION_JOURNAL).unwrap();
+    let assert_invalid = |body: Value| {
+        let mut client = Client::new(SCOPE, |_, _| response(200, body.clone())).unwrap();
+        assert!(
+            matches!(
+                client.extended_journal(WAREHOUSE, &JournalBrowse::default()),
+                Err(ClientError::InvalidResponse)
+            ),
+            "accepted inconsistent row: {}",
+            body["rows"][1]
+        );
+    };
+    for (field, invalid) in [
+        ("kind", json!("dispatch-posting")),
+        ("source", Value::Null),
+        (
+            "source",
+            json!({"location_id": BIN, "warehouse_id": WAREHOUSE}),
+        ),
+        ("source", json!({"location_id": Uuid::nil()})),
+        ("destination", json!({"location_id": null})),
+        ("warehouse_delta", json!("-6")),
+        ("quantity", Value::Null),
+        ("quantity", json!("-06")),
+    ] {
+        let mut malformed = valid.clone();
+        malformed["rows"][1][field] = invalid;
+        assert_invalid(malformed);
+    }
+    for invalid in ["0", "4"] {
+        let mut malformed = valid.clone();
+        malformed["rows"][1]["quantity"] = json!(invalid);
+        malformed["rows"][1]["warehouse_delta"] = json!(invalid);
+        assert_invalid(malformed);
+    }
+    for link in ["receipt_id", "posting_id", "plan_id"] {
+        let mut malformed = valid.clone();
+        malformed["rows"][1]["references"]
+            .as_object_mut()
+            .unwrap()
+            .remove(link);
+        assert_invalid(malformed.clone());
+        malformed["rows"][1]["references"][link] = Value::Null;
+        assert_invalid(malformed);
+    }
+}
+
 #[test]
 fn journal_cursor_is_opaque_and_bound_to_scope_and_warehouse() {
     let response_body = json!({"rows":[legacy_dispatch()], "next_after":"0012abcdef"});
@@ -645,6 +781,7 @@ fn journal_rejects_malformed_pages_and_movement_evidence() {
     };
     for (field, invalid) in [
         ("kind", json!("reservation")),
+        ("kind", json!("stock-count-adjustment")),
         ("unit", json!("KG")),
         ("item", json!({"sku":"BOOK-1"})),
         ("quantity", json!("-02")),

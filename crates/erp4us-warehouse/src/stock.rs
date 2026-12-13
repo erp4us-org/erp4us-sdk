@@ -65,9 +65,13 @@ impl Each {
 
     pub(crate) fn validate_posting(self) -> Result<(), ValidationError> {
         check(
-            (1..=1_000_000).contains(&self.get()),
+            Self::is_posting_quantity(self.get()),
             ValidationError::Quantity,
         )
+    }
+
+    pub(crate) fn is_posting_quantity(pieces: u64) -> bool {
+        (1..=1_000_000).contains(&pieces)
     }
 }
 
