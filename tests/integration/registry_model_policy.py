@@ -101,17 +101,20 @@ def prepare(owner, root):
     ]:
         policy["principals"][subject]["grants"] = [scope | {"permissions": permissions} for scope in scopes]
     write(policy_path, policy)
+    observer_bundle = owner / "tests/integration/fixtures/observer-bundle/examples/article-observer/bundle-v1.json"
     write(root / "approval.json", {
-        "publisherId": "synthetic:sdk-publisher", "bundleSha256": "a" * 64,
+        "publisherId": "synthetic:sdk-publisher",
+        "bundleSha256": sha256(observer_bundle.read_bytes()).hexdigest(),
         "tenantId": identity.TENANT, "organizationId": identity.ORGANIZATION,
         "operatorActorId": identity.ACTOR,
     })
     profile = {
-        "capability": "text", "loopback_mock": True, "cost": "free",
+        "capability": "text", "loopback_mock": True, "json_mode": True, "cost": "free",
         "openai": {"endpoint": "127.0.0.1:9", "model": "synthetic-policy", "max_input_tokens": 4096},
     }
     write(root / "workspace.json", {
         "master_data": "127.0.0.1:9",
+        "inventory": "127.0.0.1:9",
         "model": {
             "scope": {"tenant": identity.TENANT, "organization": identity.ORGANIZATION},
             "egress": "loopback_no_upstream", "calls_per_minute": 10,
@@ -158,7 +161,7 @@ def start_registry(port, uri, *, editable):
         if ready.returncode == 0:
             return
         sleep(0.25)
-    raise AssertionError("Registry policy fixture did not start")
+    raise AssertionError(f"Registry policy fixture on loopback port {port} did not start")
 
 
 def live_proof(owner, registry, consumer, root):
