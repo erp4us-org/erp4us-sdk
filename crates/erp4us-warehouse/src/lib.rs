@@ -9,6 +9,7 @@ mod browse;
 mod client;
 mod directory;
 mod journal;
+mod kanban;
 mod layout;
 mod order_settlement;
 mod purchase_receipt;
@@ -28,6 +29,10 @@ pub use journal::{
     CrossWarehouseTransfer, ExtendedMovement, ExtendedMovementEndpoint, ExtendedMovementKind,
     JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
     MovementReferences, ProductionBinDebit, ReverseTransfer, Transfer,
+};
+pub use kanban::{
+    FulfillKanbanRequest, KanbanBin, KanbanCompletion, KanbanOutcome, KanbanPoint, KanbanRequest,
+    KanbanRequestBrowse, KanbanStatus, KanbanTerms, SetupKanbanPoint, SignalKanbanEmpty,
 };
 pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,
