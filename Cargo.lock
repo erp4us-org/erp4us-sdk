@@ -956,6 +956,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp4us-documents"
+version = "0.1.0"
+dependencies = [
+ "erp4us-owner-http",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "erp4us-identity"
 version = "0.1.0"
 dependencies = [

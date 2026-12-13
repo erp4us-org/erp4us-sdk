@@ -4,9 +4,9 @@ use crate::{Method, Request, Response, ResponseMetadata, ResponseWithMetadata, S
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Method as HttpMethod, Request as HttpRequest, Uri,
-    body::{Body, Bytes},
+    body::Body,
     client::conn::http1,
-    header,
+    header::{HeaderMap, HeaderName},
     http::uri::Authority,
 };
 use hyper_util::rt::TokioIo;
@@ -14,7 +14,54 @@ use serde_json::Value;
 use std::{fmt, time::Duration};
 use tokio::{net::TcpStream, task::JoinSet, time::timeout};
 
-pub use hyper::header::HeaderValue;
+pub use hyper::body::Bytes;
+pub use hyper::header::{self, HeaderValue};
+
+/// An owner-generated request for an endpoint that needs explicit body framing.
+/// Like [`Request`], `path` is an origin-form path and `query` is unencoded.
+pub struct BoundedRequest {
+    pub method: Method,
+    pub path: String,
+    pub query: Option<Value>,
+    pub body: RequestBody,
+}
+
+pub enum RequestBody {
+    Empty,
+    Json(Value),
+    /// Exact bytes; callers must enforce the owner's upload size limit.
+    Binary {
+        content_type: &'static str,
+        bytes: Bytes,
+    },
+}
+
+/// Bounded response and initial headers. Neither header values nor body bytes
+/// are logged by `Debug`.
+#[derive(Debug)]
+pub struct BoundedResponse {
+    pub message: ResponseWithMetadata,
+    headers: InitialHeaders,
+}
+
+struct InitialHeaders(HeaderMap);
+
+impl fmt::Debug for InitialHeaders {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("InitialHeaders { .. }")
+    }
+}
+
+impl BoundedResponse {
+    /// Initial values in wire order, keeping repeated headers distinct.
+    pub fn header_values(&self, name: HeaderName) -> impl Iterator<Item = &[u8]> {
+        self.headers
+            .0
+            .get_all(name)
+            .into_iter()
+            .map(HeaderValue::as_bytes)
+    }
+}
 
 /// One operator-configured owner, with a fixed TCP destination and Host header.
 ///
@@ -74,6 +121,26 @@ impl Peer {
         .await
     }
 
+    /// Use the same single exchange, deadline and response limit as [`Self::send`].
+    /// In addition to JSON, accepts an empty POST or a binary PUT, and makes
+    /// initial headers available for owner-specific validation. Trailer headers
+    /// cannot supply or override evidence.
+    pub async fn send_bounded(
+        &self,
+        bearer: &HeaderValue,
+        scope: Scope,
+        request: BoundedRequest,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<BoundedResponse, Error> {
+        self.exchange_request(
+            || self.bounded_request(bearer, Some(scope), request),
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+    }
+
     /// Read a caller-bound owner endpoint, such as a verified session, which
     /// authenticates the bearer without scope selectors. This sends only a GET
     /// with no query or body. Use an owner-defined path, never a browser target.
@@ -108,8 +175,23 @@ impl Peer {
         max_response_bytes: usize,
         body_statuses: &[u16],
     ) -> Result<ResponseWithMetadata, Error> {
+        self.exchange_request(
+            || self.request(bearer, scope, request),
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+        .map(|response| response.message)
+    }
+
+    async fn exchange_request(
+        &self,
+        request: impl FnOnce() -> Result<HttpRequest<Full<Bytes>>, Error>,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<BoundedResponse, Error> {
         timeout(self.deadline, async {
-            let request = self.request(bearer, scope, request)?;
+            let request = request()?;
             let socket = TcpStream::connect((self.address.0.as_str(), self.address.1))
                 .await
                 .map_err(|_| Error::Connect)?;
@@ -124,6 +206,29 @@ impl Peer {
         bearer: &HeaderValue,
         scope: Option<Scope>,
         request: Request,
+    ) -> Result<HttpRequest<Full<Bytes>>, Error> {
+        let body = match (request.method, request.body) {
+            (Method::Get, None) => RequestBody::Empty,
+            (Method::Post | Method::Put, Some(body)) => RequestBody::Json(body),
+            _ => return Err(Error::InvalidRequest),
+        };
+        self.bounded_request(
+            bearer,
+            scope,
+            BoundedRequest {
+                method: request.method,
+                path: request.path,
+                query: request.query,
+                body,
+            },
+        )
+    }
+
+    fn bounded_request(
+        &self,
+        bearer: &HeaderValue,
+        scope: Option<Scope>,
+        request: BoundedRequest,
     ) -> Result<HttpRequest<Full<Bytes>>, Error> {
         let (scheme, token) = bearer
             .to_str()
@@ -154,13 +259,17 @@ impl Peer {
             }
         }
         let body = match (request.method, request.body) {
-            (Method::Get, None) => {
+            (Method::Get, RequestBody::Empty) => {
                 wire = wire
                     .method(HttpMethod::GET)
                     .header(header::ACCEPT, "application/json");
                 Bytes::new()
             }
-            (method @ (Method::Post | Method::Put), Some(body)) => {
+            (Method::Post, RequestBody::Empty) => {
+                wire = wire.method(HttpMethod::POST);
+                Bytes::new()
+            }
+            (method @ (Method::Post | Method::Put), RequestBody::Json(body)) => {
                 wire = wire
                     .method(if method == Method::Post {
                         HttpMethod::POST
@@ -171,6 +280,18 @@ impl Peer {
                 serde_json::to_vec(&body)
                     .map_err(|_| Error::InvalidRequest)?
                     .into()
+            }
+            (
+                Method::Put,
+                RequestBody::Binary {
+                    content_type,
+                    bytes,
+                },
+            ) => {
+                wire = wire
+                    .method(HttpMethod::PUT)
+                    .header(header::CONTENT_TYPE, content_type);
+                bytes
             }
             _ => return Err(Error::InvalidRequest),
         };
@@ -223,7 +344,7 @@ async fn exchange(
     request: HttpRequest<Full<Bytes>>,
     max_response_bytes: usize,
     body_statuses: &[u16],
-) -> Result<ResponseWithMetadata, Error> {
+) -> Result<BoundedResponse, Error> {
     let (mut client, connection) = http1::handshake(TokioIo::new(socket))
         .await
         .map_err(|_| Error::Exchange)?;
@@ -263,16 +384,19 @@ async fn exchange(
     } else {
         Vec::new()
     };
-    Ok(ResponseWithMetadata {
-        response: Response {
-            status,
-            location: None,
-            body,
+    Ok(BoundedResponse {
+        message: ResponseWithMetadata {
+            response: Response {
+                status,
+                location: None,
+                body,
+            },
+            metadata: ResponseMetadata {
+                content_type: values(header::CONTENT_TYPE),
+                cache_control: values(header::CACHE_CONTROL),
+            },
         },
-        metadata: ResponseMetadata {
-            content_type: values(header::CONTENT_TYPE),
-            cache_control: values(header::CACHE_CONTROL),
-        },
+        headers: InitialHeaders(parts.headers),
     })
 }
 
@@ -384,6 +508,48 @@ mod tests {
                 Err(Error::InvalidRequest)
             ));
         }
+    }
+
+    #[test]
+    fn explicit_post_and_binary_put_preserve_body_framing() {
+        let peer = Peer::new("owner:8090", "owner", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("Bearer synthetic-verified-caller");
+        let scope = Scope {
+            tenant_id: Uuid::from_u128(1),
+            organization_id: Uuid::from_u128(2),
+        };
+        let bytes = Bytes::from_static(b"\x00\xff\n");
+        let put = peer
+            .bounded_request(
+                &bearer,
+                Some(scope),
+                BoundedRequest {
+                    method: Method::Put,
+                    path: "/upload".into(),
+                    query: None,
+                    body: RequestBody::Binary {
+                        content_type: "application/pdf",
+                        bytes: bytes.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(put.body().size_hint().exact(), Some(bytes.len() as u64));
+        assert_eq!(put.headers()[header::CONTENT_TYPE], "application/pdf");
+        let post = peer
+            .bounded_request(
+                &bearer,
+                Some(scope),
+                BoundedRequest {
+                    method: Method::Post,
+                    path: "/finalize".into(),
+                    query: None,
+                    body: RequestBody::Empty,
+                },
+            )
+            .unwrap();
+        assert_eq!(post.body().size_hint().exact(), Some(0));
+        assert!(!post.headers().contains_key(header::CONTENT_TYPE));
     }
 
     #[test]

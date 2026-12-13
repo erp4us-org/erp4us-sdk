@@ -1,0 +1,95 @@
+# Documents owner client
+
+`erp4us-documents` is an opt-in Rust consumer for the Documents owner's
+[HTTP OpenAPI 1.0.0](https://github.com/erp4us-org/erp4us/blob/26952a23262d92d67656ea38068caabd3ad3fc39/contracts/openapi/documents-v1.yaml),
+as implemented in Backend [#591](https://github.com/erp4us-org/erp4us/pull/591).
+Pin the crate by full SDK Git SHA and commit the consumer lockfile. Package
+publishing is disabled.
+
+Construct a `Peer` from trusted Documents configuration and a `Client` from
+that peer, the original verified `Authorization` header, the selected
+tenant and organization, and a per-file byte limit. The bundled HTTP/1
+transport is plaintext for a private trusted hop. It forwards both scope
+selectors once, applies one total deadline per request, and does not follow
+redirects, cache or retry. Documents and the owners of the linked entities
+decide access on every operation. No successful Documents payload echoes the
+tenant/organization selectors; the client tags upload and version evidence
+with the scope used to obtain it and checks entity, document, upload and
+version identifiers where the operation provides a reference to compare.
+
+## Read, upload and recover
+
+- Use `directory` with a `Reference` to browse documents linked to an entity.
+  An unfiltered directory requires the owner's directory permission. Continue
+  with `next_cursor` under the same actor, scope and filters even if a page is
+  empty; Documents controls cursor validity. `document`, `versions` and
+  `version` read current metadata and immutable metadata separately.
+- Build a `StageUpload` with a stable command ID, either a `NewDocument` or
+  a `NewVersion` target, the file name, declared MIME type, nonzero byte count
+  and `Sha256::digest(&bytes)`. Save this declaration and the upload ID once
+  known. `stage` distinguishes `Write::Created` (201) and `Write::Replayed`
+  (200). Documents can normalize text and applies its own content and
+  attachment policy. The client sends the original declaration on each
+  caller-directed replay.
+- `put_content` takes exact `Bytes`, checks size and SHA-256 against the scoped
+  upload evidence, and sends the declared MIME type as `Content-Type`.
+  Documents performs file structure verification and persistence. The
+  `application/octet-stream` entry on the OpenAPI PUT does not add a permitted
+  stage media type. Files are buffered within a caller-chosen cap; metadata
+  replies have a separate 2 MiB limit.
+- `finalize` returns an immutable `Version` and authorized current metadata.
+  On replay, the current document can have advanced while the released version
+  remains unchanged. `get_upload` reports the owner state, expiry, nullable
+  release version and reason. A `Staged` upload can also represent a write in
+  progress; expiry is interpreted by the owner and does not invalidate historical
+  evidence of an already released upload.
+
+After an uncertain mutation, explicitly decide how to reconcile. A transport
+failure, invalid success response or cancellation is not a negative receipt.
+If the stage response is lost, replay the identical declaration with the same
+command ID and actor. If a PUT or finalize response is lost, read back the known
+upload ID, then choose the same PUT or finalize again as appropriate; confirmed
+immutable versions can also be fetched by number. Owner status codes are surfaced
+without raw error bodies. A 503 or 409 is never turned into automatic replay.
+
+## Download
+
+Pass the `Version` from immutable readback or finalize to `create_download_grant`.
+The grant carries the owner's `expires_at` and is bound to the peer, original
+bearer, scope and version evidence. Keep it in memory: it cannot be serialized
+and its debug output omits the secret. `redeem` sends the secret in the JSON
+POST body to the canonical relative Documents route. Documents decides expiry
+and rechecks access. The client checks `no-store`, `nosniff`, attachment, exact
+MIME and SHA-256 headers, body length and SHA-256 against the immutable version
+before returning any bytes. There is no client-side access to object storage.
+
+## Verification
+
+`cargo test --locked -p erp4us-documents -p erp4us-owner-http --features
+erp4us-owner-http/hyper-transport` covers scope, strict shapes and headers,
+bounded binary content and explicit recovery after lost replies.
+
+The existing SDK `documents-storage-owner` job also runs
+[`documents_client.py`](../../tests/integration/documents_client.py) on the
+exact SDK head. The disposable downstream Cargo project resolves both the
+client and transport from that Git SHA and verifies its reconciled lock.
+The pinned Backend owner builds with its original lock. With the owner's
+existing synthetic identity, Master Data, MongoDB and Garage fixtures, the
+loopback relay loses already accepted stage, PUT and finalize responses.
+Typed readback and replay recover one release, and a subsequent version leaves
+the first version and bytes intact. The proof also covers linked-reader access,
+tenant/organization denials and owner-decided grant expiry.
+
+To reproduce, fetch the exact Backend pin in a disposable local repository,
+install `tests/contracts/requirements.txt`, and run on an isolated Docker
+runner with the manifest and lock from the exact published Git commit:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/documents-client-target"
+python -B tests/integration/documents_client.py "$BACKEND_CHECKOUT" "$(git rev-parse HEAD)"
+```
+
+`--locked-only` verifies the standalone Git consumer without starting the
+owner or stores. Keep the target directory separate from rehearsals at other
+Backend revisions. This is a private synthetic HTTP proof; it does not qualify
+public HTTPS/OIDC, recovery after retention or a deployed owner configuration.
