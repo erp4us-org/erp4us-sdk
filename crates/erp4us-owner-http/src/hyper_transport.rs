@@ -49,8 +49,8 @@ impl Peer {
     /// its own grants. Pass an owner-generated request, never a browser target.
     ///
     /// GET accepts an optional flat object of unencoded string, number or
-    /// boolean query values. POST sends a JSON body. Paths are already encoded
-    /// origin-form paths without a query or fragment. Other shapes are rejected.
+    /// boolean query values. POST and PUT require a JSON body. Paths are already
+    /// encoded origin-form paths without a query or fragment. Other shapes are rejected.
     ///
     /// Collect a body only for the operation's `body_statuses` and reject
     /// selected bodies exceeding `max_response_bytes`. Other statuses return
@@ -115,9 +115,13 @@ impl Peer {
                     .header(header::ACCEPT, "application/json");
                 Bytes::new()
             }
-            (Method::Post, Some(body)) => {
+            (method @ (Method::Post | Method::Put), Some(body)) => {
                 wire = wire
-                    .method(HttpMethod::POST)
+                    .method(if method == Method::Post {
+                        HttpMethod::POST
+                    } else {
+                        HttpMethod::PUT
+                    })
                     .header(header::CONTENT_TYPE, "application/json");
                 serde_json::to_vec(&body)
                     .map_err(|_| Error::InvalidRequest)?
