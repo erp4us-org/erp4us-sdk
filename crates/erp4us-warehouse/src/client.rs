@@ -1,11 +1,11 @@
 use crate::{
     AdmitOrderLine, Allocation, Browse, CreateLocation, CreateWarehouse, CrossWarehouseTransfer,
-    ExtendedMovement, JournalBrowse, LayoutRevision, Location, LocationDetail, LocationPage,
-    Movement, MovementOutcome, OrderAdmission, OrderLine, OrderSettlement, OrderSettlementRequest,
-    OrderSettlementStatus, Page, Placement, PlacementOutcome, Reservation, ReservationOutcome,
-    ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockDirectoryBrowse,
-    StockDirectoryRow, StockSelection, Transfer, UpdateLocation, UpdateWarehouse, ValidationError,
-    Warehouse,
+    ExtendedMovement, InterWarehouseTransfer, JournalBrowse, LayoutRevision, Location,
+    LocationDetail, LocationPage, Movement, MovementOutcome, OrderAdmission, OrderLine,
+    OrderSettlement, OrderSettlementRequest, OrderSettlementStatus, Page, Placement,
+    PlacementOutcome, Reservation, ReservationOutcome, ReserveStock, ReverseTransfer,
+    SettleReservation, Settlement, Stock, StockDirectoryBrowse, StockDirectoryRow, StockSelection,
+    Transfer, UpdateLocation, UpdateWarehouse, ValidationError, Warehouse,
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
@@ -626,6 +626,74 @@ where
         source_warehouse_id: Uuid,
         command: &CrossWarehouseTransfer,
     ) -> Result<MovementOutcome, ClientError<E>> {
+        self.validate_cross_warehouse_transfer(source_warehouse_id, command)?;
+        self.post_movement(
+            format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
+            command.transfer.movement_id,
+            command,
+        )
+    }
+
+    /// Post between warehouses with an explicit whole-EA unit and, optionally,
+    /// a posting reason. The owner returns a generic conflict for this operation.
+    /// Keep the same payload, scope and verified actor for manual replay.
+    pub fn post_inter_warehouse_transfer(
+        &mut self,
+        source_warehouse_id: Uuid,
+        command: &CrossWarehouseTransfer,
+        reason: Option<&str>,
+    ) -> Result<MovementOutcome, ClientError<E>> {
+        #[derive(Serialize)]
+        struct Posting<'a> {
+            #[serde(flatten)]
+            command: &'a CrossWarehouseTransfer,
+            unit: crate::Unit,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'a str>,
+        }
+
+        self.validate_cross_warehouse_transfer(source_warehouse_id, command)?;
+        check(reason.is_none_or(valid_name), ValidationError::Reason)?;
+        let (status, ack) = self.exchange_bounded(
+            Method::Post,
+            format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
+            Some(&Posting {
+                command,
+                unit: crate::Unit::Each,
+                reason,
+            }),
+            &[200, 201],
+            1024,
+        )?;
+        self.movement_outcome(status, ack, command.transfer.movement_id)
+    }
+
+    /// Read immutable posting evidence from either participant using the
+    /// separate journal-read grant. It is not a read of current stock.
+    pub fn inter_warehouse_transfer(
+        &mut self,
+        warehouse_id: Uuid,
+        transfer_id: Uuid,
+    ) -> Result<InterWarehouseTransfer, ClientError<E>> {
+        check_id(transfer_id)?;
+        let (_, detail): (_, InterWarehouseTransfer) = self.exchange_bounded(
+            Method::Get,
+            format!(
+                "{}/stock-transfers/{transfer_id}",
+                warehouse_path(warehouse_id)?
+            ),
+            None::<&()>,
+            &[200],
+            8 * 1024,
+        )?;
+        self.checked(detail.valid_for(warehouse_id, transfer_id), detail)
+    }
+
+    fn validate_cross_warehouse_transfer(
+        &self,
+        source_warehouse_id: Uuid,
+        command: &CrossWarehouseTransfer,
+    ) -> Result<(), ValidationError> {
         command
             .transfer
             .validate(source_warehouse_id, command.destination_warehouse_id)?;
@@ -633,11 +701,6 @@ where
         check(
             source_warehouse_id != command.destination_warehouse_id,
             ValidationError::SameWarehouse,
-        )?;
-        self.post_movement(
-            format!("{}/stock-transfers", warehouse_path(source_warehouse_id)?),
-            command.transfer.movement_id,
-            command,
         )
     }
 
@@ -668,13 +731,17 @@ where
         expected_id: Uuid,
         command: &impl Serialize,
     ) -> Result<MovementOutcome, ClientError<E>> {
-        #[derive(Deserialize)]
-        struct Acknowledgment {
-            #[serde(deserialize_with = "id")]
-            movement_id: Uuid,
-        }
         let (status, ack): (_, Acknowledgment) =
             self.exchange(Method::Post, path, Some(command), &[200, 201])?;
+        self.movement_outcome(status, ack, expected_id)
+    }
+
+    fn movement_outcome(
+        &self,
+        status: u16,
+        ack: Acknowledgment,
+        expected_id: Uuid,
+    ) -> Result<MovementOutcome, ClientError<E>> {
         let movement_id = ack.movement_id;
         let outcome = if status == 201 {
             MovementOutcome::Committed { movement_id }
@@ -691,25 +758,53 @@ where
         payload: Option<&impl Serialize>,
         expected: &[u16],
     ) -> Result<(u16, R), ClientError<E>> {
-        let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
-        let response = http::exchange(
-            || {
-                (self.send)(self.scope, request).map(|response| http::Response {
-                    status: response.status,
-                    location: None,
-                    body: response.body,
-                })
-            },
-            expected,
-        )
-        .map_err(|error| match error {
-            ExchangeError::Transport(error) => ClientError::Transport(error),
-            ExchangeError::Status(status) => ClientError::Owner(status.into()),
-        })?;
+        let response = self.request(method, path, payload)?;
+        let response = Self::check_status(response, expected)?;
         let value = response
             .decode()
             .map_err(|_| ClientError::InvalidResponse)?;
         Ok((response.status, value))
+    }
+
+    fn exchange_bounded<R: DeserializeOwned>(
+        &mut self,
+        method: Method,
+        path: String,
+        payload: Option<&impl Serialize>,
+        expected: &[u16],
+        max_bytes: usize,
+    ) -> Result<(u16, R), ClientError<E>> {
+        let response = self.request(method, path, payload)?;
+        let response = Self::check_status(response, expected)?;
+        let value = response
+            .decode_bounded(max_bytes)
+            .map_err(|_| ClientError::InvalidResponse)?;
+        Ok((response.status, value))
+    }
+
+    fn request(
+        &mut self,
+        method: Method,
+        path: String,
+        payload: Option<&impl Serialize>,
+    ) -> Result<http::Response, ClientError<E>> {
+        let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
+        let response = (self.send)(self.scope, request).map_err(ClientError::Transport)?;
+        Ok(http::Response {
+            status: response.status,
+            location: None,
+            body: response.body,
+        })
+    }
+
+    fn check_status(
+        response: http::Response,
+        expected: &[u16],
+    ) -> Result<http::Response, ClientError<E>> {
+        http::exchange(|| Ok(response), expected).map_err(|error| match error {
+            ExchangeError::Transport(error) => ClientError::Transport(error),
+            ExchangeError::Status(status) => ClientError::Owner(status.into()),
+        })
     }
 
     fn checked<R>(&self, valid: bool, value: R) -> Result<R, ClientError<E>> {
@@ -731,6 +826,12 @@ where
         }
         Ok(())
     }
+}
+
+#[derive(Deserialize)]
+struct Acknowledgment {
+    #[serde(deserialize_with = "id")]
+    movement_id: Uuid,
 }
 
 fn warehouse_path(warehouse: Uuid) -> Result<String, ValidationError> {

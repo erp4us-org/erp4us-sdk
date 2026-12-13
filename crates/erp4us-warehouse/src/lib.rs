@@ -9,6 +9,7 @@ mod directory;
 mod journal;
 mod layout;
 mod order_settlement;
+mod reconciliation;
 mod reservation;
 mod stock;
 
@@ -31,6 +32,10 @@ pub use layout::{
 pub use order_settlement::{
     BinSettlementEffect, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
     SettleOrderLine,
+};
+pub use reconciliation::{
+    InterWarehouseTransfer, LocatedQuantities, StockRevision, TransferBalance, TransferEndpoint,
+    TransferPositionChange, TransferReconciliation,
 };
 pub use reservation::{
     Allocation, BusinessReference, Reservation, ReservationOutcome, ReserveStock,
