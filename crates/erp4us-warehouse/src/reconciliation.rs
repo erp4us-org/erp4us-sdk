@@ -17,7 +17,7 @@ impl StockRevision {
         self.0
     }
 
-    fn follows(self, previous: Self) -> bool {
+    pub(crate) fn follows(self, previous: Self) -> bool {
         previous.0.checked_add(1) == Some(self.0)
     }
 }
@@ -76,12 +76,15 @@ pub struct TransferEndpoint {
     pub warehouse_revision: LayoutRevision,
 }
 
+/// Exact balance and stock revision of one direct bin.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TransferBalance {
+pub struct LocatedBalance {
     pub stock_revision: StockRevision,
     #[serde(flatten)]
     pub quantities: LocatedQuantities,
 }
+
+pub use LocatedBalance as TransferBalance;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct TransferPositionChange {

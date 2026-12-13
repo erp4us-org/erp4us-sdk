@@ -3,7 +3,7 @@ use crate::{
     ExtendedMovement, InterWarehouseTransfer, JournalBrowse, LayoutRevision, Location,
     LocationDetail, LocationPage, Movement, MovementOutcome, OrderAdmission, OrderLine,
     OrderSettlement, OrderSettlementRequest, OrderSettlementStatus, Page, Placement,
-    PlacementOutcome, ReconcileStockCount, RecordStockCount, Reservation, ReservationOutcome,
+    PlacementOutcome, PurchaseReceiptConflict, ReconcileStockCount, RecordStockCount, Reservation, ReservationOutcome,
     ReserveStock, ReverseTransfer, SettleReservation, Settlement, Stock, StockCount,
     StockCountBrowse, StockCountConflict, StockCountMovement, StockCountOutcome,
     StockCountPosition, StockCountStatus, StockDirectoryBrowse, StockDirectoryRow, StockSelection,
@@ -62,6 +62,9 @@ pub enum OwnerError {
     Conflict,
     /// A structured conflict from recording or reconciling a stock count.
     StockCountConflict(StockCountConflict),
+    PurchaseReceiptConflict(PurchaseReceiptConflict),
+    /// Receipt route returned 404: no visible record or the opt-in route is unavailable.
+    PurchaseReceiptNotFoundOrUnavailable,
     /// A legacy reservation owns the line. Returned only on settlement readback.
     LegacyReservation,
     PayloadTooLarge,
@@ -950,7 +953,7 @@ where
         Ok((response.status, result))
     }
 
-    fn request(
+    pub(crate) fn request(
         &mut self,
         method: Method,
         path: String,
@@ -974,7 +977,7 @@ where
         })
     }
 
-    fn checked<R>(&self, valid: bool, value: R) -> Result<R, ClientError<E>> {
+    pub(crate) fn checked<R>(&self, valid: bool, value: R) -> Result<R, ClientError<E>> {
         valid.then_some(value).ok_or(ClientError::InvalidResponse)
     }
 
