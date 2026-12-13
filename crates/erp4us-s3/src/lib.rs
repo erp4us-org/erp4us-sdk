@@ -14,7 +14,9 @@ use aws_sdk_s3::{
 };
 use std::{fmt, time::Duration};
 
+mod response;
 mod settings;
+use response::BoundResponse;
 pub use settings::{ConfigError, Settings};
 
 /// Redacted operation outcomes. Failed or cancelled writes may have committed.
@@ -105,6 +107,8 @@ impl Storage {
         self.client
             .head_bucket()
             .bucket(&self.bucket)
+            .customize()
+            .interceptor(BoundResponse::Metadata)
             .send()
             .await
             .map(drop)
@@ -132,13 +136,19 @@ impl Storage {
         if mode == PutMode::IfAbsent {
             request = request.if_none_match("*");
         }
-        request.send().await.map(drop).map_err(|error| {
-            if mode == PutMode::IfAbsent && status(&error) == Some(412) {
-                StorageError::PreconditionFailed
-            } else {
-                failure(&error)
-            }
-        })
+        request
+            .customize()
+            .interceptor(BoundResponse::Metadata)
+            .send()
+            .await
+            .map(drop)
+            .map_err(|error| {
+                if mode == PutMode::IfAbsent && status(&error) == Some(412) {
+                    StorageError::PreconditionFailed
+                } else {
+                    failure(&error)
+                }
+            })
     }
 
     /// Read a complete object, bounding both its size and the time to read it.
@@ -155,6 +165,8 @@ impl Storage {
             .get_object()
             .bucket(&self.bucket)
             .key(key)
+            .customize()
+            .interceptor(BoundResponse::Object)
             .send()
             .await
             .map_err(|error| {
@@ -191,6 +203,8 @@ impl Storage {
             .delete_object()
             .bucket(&self.bucket)
             .key(key)
+            .customize()
+            .interceptor(BoundResponse::Metadata)
             .send()
             .await
         {

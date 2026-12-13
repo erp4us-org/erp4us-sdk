@@ -74,7 +74,7 @@ impl Settings<'_> {
             || !self
                 .access_key_id
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                .all(|byte| byte.is_ascii_graphic() && !b"/,".contains(&byte))
         {
             return Err(ConfigError::AccessKey);
         }

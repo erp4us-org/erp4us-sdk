@@ -332,6 +332,32 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-article-pim-owner diff --exit-code -- Cargo.lock
+  documents-storage-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BACKEND_DOCUMENTS_REVISION: c4e0cf7e63b21ffdd1e7b8df05b176d0c3a3b4e8
+      SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Run Documents with the exact Git SDK against pinned Garage and MongoDB
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          owner="$TMPDIR/backend-documents"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_DOCUMENTS_REVISION"
+          python -m pip install -r tests/contracts/requirements.txt
+          python -B tests/integration/documents_s3.py "$owner" "$SDK_REVISION" --live
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -452,7 +478,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, article-pim-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
+    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -460,16 +486,18 @@ jobs:
           CONTRACTS_RESULT: ${{ needs.contracts.result }}
           WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
           PIM_RESULT: ${{ needs.article-pim-owner.result }}
+          DOCUMENTS_STORAGE_RESULT: ${{ needs.documents-storage-owner.result }}
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
           QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
           test "$PIM_RESULT" = success
+          test "$DOCUMENTS_STORAGE_RESULT" = success
           test "$SETTLEMENT_RESULT" = success
           test "$SALES_RESULT" = success
           test "$QUOTATION_RESULT" = success
