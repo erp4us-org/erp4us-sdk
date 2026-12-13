@@ -286,6 +286,15 @@ impl ExtendedMovement {
                     && references.receipt_id.is_some()
                     && references.plan_id.is_some()
             }
+            Standard(ProductionPosting) if source.is_some_and(|bin| bin.location_id.is_some()) => {
+                self.quantity.get() < 0
+                    && source.is_some_and(|bin| bin.warehouse_id.is_none())
+                    && destination.is_none()
+                    && self.warehouse_delta == self.quantity
+                    && references.receipt_id.is_some()
+                    && references.posting_id.is_some()
+                    && references.plan_id.is_some()
+            }
             Standard(PreviewOpening | PurchaseReceipt | ProductionPosting | DispatchPosting) => {
                 let pool = ExtendedMovementEndpoint {
                     location_id: None,
