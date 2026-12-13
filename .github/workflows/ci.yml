@@ -358,7 +358,7 @@ jobs:
       - name: Run Documents with the exact Git SDK against pinned Garage and MongoDB
         run: |
           export TMPDIR="$RUNNER_TEMP"
-          export CARGO_TARGET_DIR="$TMPDIR/documents-owner-target"
+          export CARGO_TARGET_DIR="$TMPDIR/documents-storage-target"
           owner="$TMPDIR/backend-documents"
           git init -q "$owner"
           git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_DOCUMENTS_REVISION" "$BACKEND_DOCUMENTS_CLIENT_REVISION"
@@ -367,7 +367,7 @@ jobs:
       - name: Run the exact Git Documents consumer against the real owner
         run: |
           export TMPDIR="$RUNNER_TEMP"
-          export CARGO_TARGET_DIR="$TMPDIR/documents-owner-target"
+          export CARGO_TARGET_DIR="$TMPDIR/documents-client-target"
           python -B tests/integration/documents_client.py "$TMPDIR/backend-documents" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest

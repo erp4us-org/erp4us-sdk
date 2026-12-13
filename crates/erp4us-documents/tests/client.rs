@@ -135,6 +135,15 @@ fn json_response(status: u16, body: Value) -> Vec<u8> {
     )
 }
 
+fn target_parts(target: &str) -> (&str, Vec<&str>) {
+    let Some((path, query)) = target.split_once('?') else {
+        return (target, Vec::new());
+    };
+    let mut parameters: Vec<_> = query.split('&').collect();
+    parameters.sort_unstable();
+    (path, parameters)
+}
+
 async fn server(steps: Vec<Step>) -> (Peer, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -163,10 +172,14 @@ async fn server(steps: Vec<Step>) -> (Peer, JoinHandle<()>) {
             };
             let headers = std::str::from_utf8(&input[..header_end]).unwrap();
             let mut lines = headers.lines();
+            let mut request_line = lines.next().unwrap().split_whitespace();
+            assert_eq!(request_line.next(), Some(method));
             assert_eq!(
-                lines.next().unwrap(),
-                format!("{method} {} HTTP/1.1", step.path)
+                target_parts(request_line.next().unwrap()),
+                target_parts(&step.path)
             );
+            assert_eq!(request_line.next(), Some("HTTP/1.1"));
+            assert_eq!(request_line.next(), None);
             let values = |name| {
                 lines
                     .clone()

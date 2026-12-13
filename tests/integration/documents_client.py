@@ -32,6 +32,7 @@ PROBE = "documents-client-probe"
 def build_consumer(root, revision, sdk_lock, env):
     root.mkdir()
     (root / "src").mkdir()
+    (root / "rust-toolchain.toml").write_bytes(backend_blob(SDK, revision, "rust-toolchain.toml"))
     shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "src/main.rs")
     (root / "Cargo.toml").write_text(f"""\
 [package]
@@ -128,7 +129,11 @@ def live(tree, target):
         first.write_bytes(docs.pdf("Motor datasheet A", pad=100).replace(b"% x", b"% \xff", 1))
         second.write_bytes(docs.pdf("Motor datasheet B", pad=200))
         with docs.article_pim.master_data(uris["master_data"], directory, log="master-data.log") as md_port:
-            fixture_article = docs.register(docs.Client(md_port), "SDK-MOTOR-01", "SDK fixture motor")
+            md = docs.Client(md_port)
+            fixture_article = docs.register(md, "SDK-MOTOR-01", "SDK fixture motor")
+            path = f"/v1/articles/{fixture_article['id']}/document-attach-check"
+            require(md("GET", path, subject=docs.WHO["author"])[0] == 204,
+                    "Pinned Master Data must authorize the synthetic author's Article attachment")
             with docs.documents(uris["documents"], directory, s3, docs.article_owner(md_port),
                                 log="documents.log") as port, lost_responses(port, docs) as (relay, seen):
                 author, reader = (docs.identity.token(subject=docs.WHO[actor]) for actor in ("author", "reader"))

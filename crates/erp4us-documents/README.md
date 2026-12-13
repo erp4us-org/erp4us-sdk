@@ -85,10 +85,11 @@ install `tests/contracts/requirements.txt`, and run on an isolated Docker
 runner with the manifest and lock from the exact published Git commit:
 
 ```sh
-export CARGO_TARGET_DIR="$TMPDIR/documents-owner-target"
+export CARGO_TARGET_DIR="$TMPDIR/documents-client-target"
 python -B tests/integration/documents_client.py "$BACKEND_CHECKOUT" "$(git rev-parse HEAD)"
 ```
 
 `--locked-only` verifies the standalone Git consumer without starting the
-owner or stores. This is a private synthetic HTTP proof; it does not qualify
+owner or stores. Keep the target directory separate from rehearsals at other
+Backend revisions. This is a private synthetic HTTP proof; it does not qualify
 public HTTPS/OIDC, recovery after retention or a deployed owner configuration.
