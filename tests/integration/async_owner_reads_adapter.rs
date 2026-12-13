@@ -72,11 +72,11 @@ fn reply(status: &str, headers: &str, body: &str) -> Vec<u8> {
 }
 
 async fn request_from(listener: TcpListener, path: String, scope: Scope) -> TcpStream {
-    wire_request(listener, &path, scope, None).await
+    wire_request(&listener, &path, scope, None).await
 }
 
 async fn wire_request(
-    listener: TcpListener,
+    listener: &TcpListener,
     path: &str,
     scope: Scope,
     body: Option<&[u8]>,
@@ -121,6 +121,63 @@ async fn wire_request(
         assert_eq!(matches, [value]);
     }
     stream
+}
+
+#[tokio::test]
+async fn sales_dispatch_reopens_after_lost_reply_and_replays_only_on_explicit_post() {
+    let example: Value =
+        serde_json::from_str(include_str!("fixtures/novamotion-ship-complete-v1.json")).unwrap();
+    let order_id = serde_json::from_value(example["accepted"]["order_id"].clone()).unwrap();
+    let line_id = serde_json::from_value(example["accepted"]["line_id"].clone()).unwrap();
+    let command = serde_json::from_value(example["request"].clone()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let task = tokio::spawn(async move {
+        timeout(FIXTURE_DEADLINE, async {
+            let path = format!("/v1/sales/orders/{order_id}/lines/{line_id}/dispatch");
+            let expected = example["request"].to_string();
+            let headers = format!("{JSON}{NO_STORE}");
+            // Read the complete POST, then drop the socket without any reply.
+            drop(wire_request(&listener, &path, SCOPE, Some(expected.as_bytes())).await);
+            for (body, state) in [
+                (None, &example["accepted"]),
+                (Some(expected.as_bytes()), &example["shipped"]),
+            ] {
+                let mut stream = wire_request(&listener, &path, SCOPE, body).await;
+                let wire = reply("200 OK", &headers, &state.to_string());
+                stream.write_all(&wire).await.unwrap();
+                assert_peer_closed(&mut stream).await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+
+    let peer = Peer::new(&address, HOST, FIXTURE_DEADLINE).unwrap();
+    let transport = AsyncScopedTransport::new(SCOPE, |scope, request, cap| {
+        peer.send(&BEARER_VALUE, scope, request, cap, &[200, 202, 409])
+    });
+    let sales = sales::AsyncClient::with_transport(transport);
+    assert!(matches!(
+        sales.request_dispatch(order_id, line_id, &command).await,
+        Err(sales::Error::DispatchOutcomeUnknown(error))
+            if matches!(*error, sales::Error::Transport(TransportError::Exchange))
+    ));
+    let recovered = sales.dispatch(order_id, line_id).await.unwrap();
+    assert_eq!(recovered.state, sales::DispatchState::Pending);
+    let sales::DispatchRequestOutcome::Replayed(replayed) = sales
+        .request_dispatch(order_id, line_id, &command)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a replay of the saved dispatch");
+    };
+    assert_eq!(replayed.snapshot, recovered.snapshot);
+    assert!(matches!(
+        replayed.state,
+        sales::DispatchState::Shipped { .. }
+    ));
+    task.await.unwrap();
 }
 
 async fn owner(path: String, wire: Vec<u8>, scope: Scope) -> (String, JoinHandle<()>) {
@@ -528,7 +585,7 @@ async fn posts_inventory_preview_and_redacts_response_diagnostics() {
     let task = tokio::spawn(async move {
         timeout(FIXTURE_DEADLINE, async {
             let mut stream = wire_request(
-                listener,
+                &listener,
                 GROSS_REQUIREMENTS_PATH,
                 SCOPE,
                 Some(br#"{"pieces":"2","revision":"R1","sku":"DRIVE"}"#),

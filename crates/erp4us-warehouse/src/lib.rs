@@ -26,9 +26,9 @@ pub use directory::{
     StockSort,
 };
 pub use journal::{
-    CrossWarehouseTransfer, ExtendedMovement, ExtendedMovementEndpoint, ExtendedMovementKind,
-    JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind, MovementQuantity,
-    MovementReferences, ProductionBinDebit, ReverseTransfer, Transfer,
+    CrossWarehouseTransfer, DispatchPosting, ExtendedMovement, ExtendedMovementEndpoint,
+    ExtendedMovementKind, JournalBrowse, Movement, MovementEndpoint, MovementItem, MovementKind,
+    MovementQuantity, MovementReferences, ProductionBinDebit, ReverseTransfer, Transfer,
 };
 pub use kanban::{
     FulfillKanbanRequest, KanbanBin, KanbanCompletion, KanbanOutcome, KanbanPoint, KanbanRequest,

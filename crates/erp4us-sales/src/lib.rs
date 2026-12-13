@@ -2,12 +2,19 @@
 
 mod client;
 mod directory;
+mod dispatch;
 mod order;
 mod quotation;
 mod values;
 
-pub use client::{AsyncClient, Client, Error, ORDER_READ_MAX_BYTES, SalesResponse};
+pub use client::{
+    AsyncClient, Client, DISPATCH_MAX_BYTES, Error, ORDER_READ_MAX_BYTES, SalesResponse,
+};
 pub use directory::{DirectoryEntry, DirectoryFilter, DirectoryPage, DirectoryQuery};
+pub use dispatch::{
+    Dispatch, DispatchConflict, DispatchRequestOutcome, DispatchSnapshot, DispatchState,
+    RequestDispatch,
+};
 pub use erp4us_owner_http::{
     AsyncScopedTransport, Method, Request, Response, Scope, ScopedTransport,
 };

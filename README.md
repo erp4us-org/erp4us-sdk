@@ -11,7 +11,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog and article management client](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
-- `crates/erp4us-sales`: [opt-in Sales HTTP v1 order directory and confirmation client](crates/erp4us-sales/README.md) for Rust consumers.
+- `crates/erp4us-sales`: [opt-in Sales HTTP v1 quotation, order and ship-complete dispatch client](crates/erp4us-sales/README.md) for Rust consumers.
 - `crates/erp4us-procurement`: [opt-in Procurement HTTP v1 issued order and receipt evidence client](crates/erp4us-procurement/README.md) for Rust consumers.
 - `crates/erp4us-registry-models`: [Registry Workspace model status, exact EUR budget and editable assistant policy](crates/erp4us-registry-models/README.md) for authorized Rust operator clients.
 - `crates/erp4us-manufacturing`: [opt-in Manufacturing HTTP v1.1 BOM client](crates/erp4us-manufacturing/README.md) for Rust consumers.

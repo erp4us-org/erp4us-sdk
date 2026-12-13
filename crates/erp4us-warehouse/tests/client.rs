@@ -1,9 +1,9 @@
 use erp4us_warehouse::{
-    Browse, BusinessReference, Client, ClientError, Each, JournalBrowse, LayoutRevision, Method,
-    Movement, MovementEndpoint, MovementItem, MovementKind, MovementOutcome, OwnerError, Page,
-    Placement, PlacementOutcome, Request, ReservationOutcome, ReserveStock, Response,
-    ReverseTransfer, Scope, SettleReservation, SettlementAction, SettlementReason, StockSelection,
-    Transfer, ValidationError,
+    Browse, BusinessReference, Client, ClientError, DispatchPosting, Each, ExtendedMovement,
+    JournalBrowse, LayoutRevision, Method, Movement, MovementEndpoint, MovementItem, MovementKind,
+    MovementOutcome, OwnerError, Page, Placement, PlacementOutcome, Request, ReservationOutcome,
+    ReserveStock, Response, ReverseTransfer, Scope, SettleReservation, SettlementAction,
+    SettlementReason, StockSelection, Transfer, ValidationError,
 };
 use serde_json::{Value, json};
 use std::{cell::Cell, convert::Infallible};
@@ -567,6 +567,68 @@ fn original_journal_types_are_source_compatible() {
     assert!(!is_internal);
     assert_eq!(row.source, Some(MovementEndpoint { location_id: None }));
     assert_eq!(serde_json::to_value(row).unwrap(), legacy_dispatch());
+}
+
+#[test]
+fn dispatch_posting_matches_only_the_exact_committed_pool_debit() {
+    let dispatch = Uuid::from_u128(104);
+    let body = json!({
+        "kind":"dispatch-posting", "recorded_at":"2026-11-28T10:30:02Z",
+        "actor":"fixture-actor", "item":{"sku":"NM-1000","revision":"A"}, "unit":"EA",
+        "quantity":"-10", "warehouse_delta":"-10", "source":{"location_id":null},
+        "destination":null, "references":{"dispatch_id":dispatch,"posting_id":MOVEMENT}
+    });
+    let mut client = Client::new(SCOPE, |scope, request| {
+        assert_eq!(scope, SCOPE);
+        assert_eq!(
+            request.path,
+            format!("/v1/inventory/warehouses/{WAREHOUSE}/stock-movements")
+        );
+        response(
+            200,
+            json!({"rows":[&body, legacy_dispatch()], "next_after":null}),
+        )
+    })
+    .unwrap();
+    let page = client
+        .extended_journal(WAREHOUSE, &JournalBrowse::default())
+        .unwrap();
+
+    let posting = DispatchPosting {
+        dispatch_id: dispatch,
+        posting_id: MOVEMENT,
+        sku: "NM-1000",
+        product_revision: "A",
+        quantity: Each::new(10).unwrap(),
+        posted_at: "2026-11-28T11:30:02+01:00",
+    };
+    assert!(page.rows[0].matches_dispatch_posting(&posting));
+    assert!(!page.rows[1].matches_dispatch_posting(&posting));
+    for (field, value) in [
+        ("kind", json!("production-posting")),
+        ("item", json!({"sku":"NM-1001","revision":"A"})),
+        ("item", json!({"sku":"NM-1000","revision":"B"})),
+        ("item", json!({"sku":"NM-1000","revision":null})),
+        ("source", json!({"location_id":BIN})),
+        ("destination", json!({"location_id":null})),
+        ("recorded_at", json!("2026-11-28T10:30:03Z")),
+        ("quantity", json!("-6")),
+        ("warehouse_delta", json!("0")),
+        (
+            "references",
+            json!({"dispatch_id":dispatch,"posting_id":BIN}),
+        ),
+        (
+            "references",
+            json!({"dispatch_id":BIN,"posting_id":MOVEMENT}),
+        ),
+        ("references", json!({"dispatch_id":dispatch})),
+    ] {
+        let mut altered = body.clone();
+        altered[field] = value;
+        let movement: ExtendedMovement = serde_json::from_value(altered).unwrap();
+        assert!(!movement.matches_dispatch_posting(&posting), "{field}");
+    }
 }
 
 // Synthetic IDs and time, with the wire shape from the Inventory journal

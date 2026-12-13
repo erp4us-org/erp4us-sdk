@@ -4,6 +4,7 @@ use crate::{
     check, check_id, id, nullable_id, valid_name,
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 /// Start at the newest postings with `new`, then pass `Page::next` unchanged.
@@ -210,6 +211,18 @@ pub struct ProductionBinDebit {
     pub warehouse_delta: MovementQuantity,
 }
 
+/// Exact references and stock facts from a Sales dispatch observed as shipped.
+/// Compare against a journal read in the same verified tenant and organization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DispatchPosting<'a> {
+    pub dispatch_id: Uuid,
+    pub posting_id: Uuid,
+    pub sku: &'a str,
+    pub product_revision: &'a str,
+    pub quantity: Each,
+    pub posted_at: &'a str,
+}
+
 impl MovementReferences {
     fn production_bin_debit(
         &self,
@@ -288,6 +301,36 @@ pub struct ExtendedMovement {
 }
 
 impl ExtendedMovement {
+    /// Does this row corroborate the committed full-line debit from the
+    /// unlocated pool? Historical rows without both IDs or the exact catalog
+    /// pin do not match. A missing match is not evidence that dispatch failed.
+    pub fn matches_dispatch_posting(&self, posting: &DispatchPosting<'_>) -> bool {
+        let pool = ExtendedMovementEndpoint {
+            location_id: None,
+            warehouse_id: None,
+        };
+        let MovementItem::Catalog {
+            sku,
+            revision: Some(revision),
+        } = &self.item
+        else {
+            return false;
+        };
+        self.kind == ExtendedMovementKind::Standard(MovementKind::DispatchPosting)
+            && self.unit == Unit::Each
+            && self.source == Some(pool)
+            && self.destination.is_none()
+            && self.references.dispatch_id == Some(posting.dispatch_id)
+            && self.references.posting_id == Some(posting.posting_id)
+            && sku == posting.sku
+            && revision == posting.product_revision
+            && self.quantity.get() < 0
+            && self.quantity.get().unsigned_abs() == posting.quantity.get()
+            && self.quantity == self.warehouse_delta
+            && OffsetDateTime::parse(posting.posted_at, &Rfc3339)
+                .is_ok_and(|at| OffsetDateTime::parse(&self.recorded_at, &Rfc3339) == Ok(at))
+    }
+
     /// The located receipt debit represented by this row, if present.
     /// The source bin belongs to the warehouse requested for this page.
     pub fn production_bin_debit(&self) -> Option<ProductionBinDebit> {
