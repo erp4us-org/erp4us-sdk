@@ -64,6 +64,50 @@ impl Peer {
         max_response_bytes: usize,
         body_statuses: &[u16],
     ) -> Result<ResponseWithMetadata, Error> {
+        self.send_request(
+            bearer,
+            Some(scope),
+            request,
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+    }
+
+    /// Read a caller-bound owner endpoint, such as a verified session, which
+    /// authenticates the bearer without scope selectors. This sends only a GET
+    /// with no query or body. Use an owner-defined path, never a browser target.
+    /// The same deadline, response limits and status handling as [`Self::send`] apply.
+    pub async fn get_authenticated(
+        &self,
+        bearer: &HeaderValue,
+        path: &str,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<ResponseWithMetadata, Error> {
+        self.send_request(
+            bearer,
+            None,
+            Request {
+                method: Method::Get,
+                path: path.into(),
+                query: None,
+                body: None,
+            },
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+    }
+
+    async fn send_request(
+        &self,
+        bearer: &HeaderValue,
+        scope: Option<Scope>,
+        request: Request,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<ResponseWithMetadata, Error> {
         timeout(self.deadline, async {
             let request = self.request(bearer, scope, request)?;
             let socket = TcpStream::connect((self.address.0.as_str(), self.address.1))
@@ -78,7 +122,7 @@ impl Peer {
     fn request(
         &self,
         bearer: &HeaderValue,
-        scope: Scope,
+        scope: Option<Scope>,
         request: Request,
     ) -> Result<HttpRequest<Full<Bytes>>, Error> {
         let (scheme, token) = bearer
@@ -89,8 +133,7 @@ impl Peer {
         if !scheme.eq_ignore_ascii_case("bearer")
             || token.is_empty()
             || token.contains(' ')
-            || scope.tenant_id.is_nil()
-            || scope.organization_id.is_nil()
+            || scope.is_some_and(|scope| scope.tenant_id.is_nil() || scope.organization_id.is_nil())
         {
             return Err(Error::InvalidRequest);
         }
@@ -105,8 +148,10 @@ impl Peer {
             .header(header::HOST, self.host.clone())
             .header(header::CONNECTION, "close")
             .header(header::AUTHORIZATION, bearer);
-        for (name, value) in scope.headers() {
-            wire = wire.header(name, value);
+        if let Some(scope) = scope {
+            for (name, value) in scope.headers() {
+                wire = wire.header(name, value);
+            }
         }
         let body = match (request.method, request.body) {
             (Method::Get, None) => {
@@ -278,7 +323,7 @@ mod tests {
             query: Some(json!({"active": true, "limit": 1, "q": "A%2f+ ä"})),
             body: None,
         };
-        let wire = peer.request(&bearer, scope, request).unwrap();
+        let wire = peer.request(&bearer, Some(scope), request).unwrap();
         assert_eq!(
             wire.uri().path_and_query().unwrap().as_str(),
             "/v1/items/A%2fb?active=true&limit=1&q=A%252f%2B+%C3%A4"
@@ -307,7 +352,35 @@ mod tests {
                 body,
             };
             assert!(matches!(
-                peer.request(&bearer, scope, request),
+                peer.request(&bearer, Some(scope), request),
+                Err(Error::InvalidRequest)
+            ));
+        }
+    }
+
+    #[test]
+    fn scoped_reads_still_require_both_selectors() {
+        let peer = Peer::new("owner:8090", "owner", Duration::from_secs(3)).unwrap();
+        let bearer = HeaderValue::from_static("Bearer synthetic-verified-caller");
+        for (tenant_id, organization_id) in [
+            (Uuid::nil(), Uuid::from_u128(1)),
+            (Uuid::from_u128(1), Uuid::nil()),
+        ] {
+            let request = Request {
+                method: Method::Get,
+                path: "/v1/items".into(),
+                query: None,
+                body: None,
+            };
+            assert!(matches!(
+                peer.request(
+                    &bearer,
+                    Some(Scope {
+                        tenant_id,
+                        organization_id,
+                    }),
+                    request,
+                ),
                 Err(Error::InvalidRequest)
             ));
         }

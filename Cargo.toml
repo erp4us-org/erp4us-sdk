@@ -12,6 +12,7 @@ members = [
     "crates/erp4us-sales",
     "crates/erp4us-service-runtime",
     "crates/erp4us-warehouse",
+    "crates/erp4us-workspace-session",
 ]
 exclude = ["third-party/nkeys-compat"]
 resolver = "3"

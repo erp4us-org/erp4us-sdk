@@ -17,7 +17,7 @@ BACKEND_REVISION = "dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888"
 BACKEND_LOCK = "2120ee8c1a7e7cea7fee089a76129fb7460f945452a35784aefd4bdeee7e7c2d"
 SDK_PACKAGES = {
     "erp4us-manufacturing", "erp4us-owner-http", "erp4us-sales", "erp4us-partner-catalog",
-    "erp4us-procurement",
+    "erp4us-procurement", "erp4us-workspace-session",
 }
 
 
@@ -57,7 +57,8 @@ def rehearse(backend, sdk_revision):
                 f'features = {json.dumps(dependency["features"])} }}'
             )
     for name in sorted(SDK_PACKAGES - {"erp4us-partner-catalog"}):
-        features = ', features = ["hyper-transport"]' if name == "erp4us-owner-http" else ""
+        features = (', features = ["hyper-transport"]'
+                    if name in {"erp4us-owner-http", "erp4us-workspace-session"} else "")
         manifest.append(
             f'{name} = {{ git = "{SDK_URL}", rev = "{sdk_revision}", version = "0.1.0"{features} }}'
         )
@@ -74,6 +75,8 @@ def rehearse(backend, sdk_revision):
         shutil.copyfile(
             Path(__file__).with_name("async_owner_reads_adapter.rs"), root / "tests/owner_reads.rs",
         )
+        session_tests = Path(__file__).resolve().parents[2] / "crates/erp4us-workspace-session/tests"
+        shutil.copyfile(session_tests / "session_wire.rs", root / "tests/session_wire.rs")
         command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
         reconciled = lock.read_bytes()
         before = tomllib.loads(backend_lock.decode())
@@ -86,7 +89,7 @@ def rehearse(backend, sdk_revision):
         }
         require(git_packages == {(name, sdk_source(sdk_revision)) for name in SDK_PACKAGES},
                 "Unexpected SDK Git sources in the reconciled lock")
-        command("cargo", "test", "--locked", "--test", "owner_reads", cwd=root)
+        command("cargo", "test", "--locked", "--test", "owner_reads", "--test", "session_wire", cwd=root)
         require(lock.read_bytes() == reconciled, "Reconciled lock changed during the adapter tests")
         print(f"Verified Backend {BACKEND_REVISION} HTTP dependencies with SDK {sdk_revision}.")
 
