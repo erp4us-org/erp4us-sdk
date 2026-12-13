@@ -4,6 +4,7 @@ mod client;
 mod directory;
 mod dispatch;
 mod order;
+mod partial;
 mod quotation;
 mod values;
 
@@ -22,6 +23,10 @@ pub use erp4us_partner_catalog::Profile;
 pub use order::{
     ConfirmOrder, Confirmation, CreateDraft, Currency, CustomerSnapshot, LineSnapshot, Order,
     OrderState, ShipmentTerms, Unit,
+};
+pub use partial::{
+    ConfirmedPartialLine, CreatePartialOrder, PartialDelivery, PartialLineInput, PartialOrder,
+    PartialOrderState, PartialOrderTotal,
 };
 pub use quotation::{
     ConvertQuotation, CreateQuotation, CustomerDecision, Decision, IssueQuotation, OfferInput,
@@ -48,6 +53,7 @@ pub enum ValidationError {
     CustomerCode,
     ProductRevision,
     Limit,
+    PartialLineCount,
     OrderNumber,
     QuotationNumber,
     Timestamp,
@@ -64,6 +70,7 @@ impl fmt::Display for ValidationError {
             Self::CustomerCode => "invalid Sales customer code",
             Self::ProductRevision => "invalid Sales product revision",
             Self::Limit => "Sales page limit must be between 1 and 50",
+            Self::PartialLineCount => "a partial Sales order must have two to eight lines",
             Self::OrderNumber => "invalid Sales order number",
             Self::QuotationNumber => "invalid Sales quotation number",
             Self::Timestamp => "invalid Sales RFC 3339 timestamp",

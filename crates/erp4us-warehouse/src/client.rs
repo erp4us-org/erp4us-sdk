@@ -96,6 +96,9 @@ pub enum ClientError<E> {
     Transport(E),
     Encode,
     InvalidResponse,
+    ResponseMetadata(http::MetadataError),
+    /// The owner may already have committed the admission or fulfillment write.
+    FulfillmentOutcomeUnknown(Box<ClientError<E>>),
     ScopeMismatch,
     WarehouseMismatch,
     /// Discard the partial traversal and start again from the first page.
@@ -118,6 +121,13 @@ impl<E> fmt::Display for ClientError<E> {
             Self::Transport(_) => formatter.write_str("warehouse transport failed"),
             Self::Encode => formatter.write_str("could not encode warehouse request"),
             Self::InvalidResponse => formatter.write_str("invalid warehouse owner response"),
+            Self::ResponseMetadata(error) => error.fmt(formatter),
+            Self::FulfillmentOutcomeUnknown(error) => {
+                write!(
+                    formatter,
+                    "warehouse fulfillment outcome uncertain: {error}"
+                )
+            }
             Self::ScopeMismatch => formatter.write_str("warehouse request has a different scope"),
             Self::WarehouseMismatch => {
                 formatter.write_str("warehouse cursor has a different resource")

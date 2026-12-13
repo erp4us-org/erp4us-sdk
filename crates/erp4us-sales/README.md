@@ -6,6 +6,8 @@ and the [quotation adoption contract](https://github.com/erp4us-org/erp4us/blob/
 Sales owns the snapshots, eligibility decisions, numbering and transactions.
 The SDK preserves pieces and EUR values as exact wire strings.
 
+For the additive multi-line Sales routes, see the [partial fulfillment guide](../../docs/migration/partial-fulfillment.md).
+
 - Use `Client::create_draft` with a caller-generated order ID, then
   `Client::order` for the latest v1 snapshot.
 - Use `Client::confirm` with a caller-generated command ID and the original

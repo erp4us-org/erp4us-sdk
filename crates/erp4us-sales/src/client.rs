@@ -45,6 +45,8 @@ pub enum Error<E> {
     /// Sales may already have saved the intent. Read back the exact line or
     /// deliberately replay the original command, scope and verified actor.
     DispatchOutcomeUnknown(Box<Error<E>>),
+    /// Sales may already have saved the partial-order command.
+    PartialOrderOutcomeUnknown(Box<Error<E>>),
     PayloadTooLarge,
     UnsupportedMediaType,
     Ineligible,
@@ -53,7 +55,7 @@ pub enum Error<E> {
 }
 
 impl<E> Error<E> {
-    fn from_exchange(error: ExchangeError<E>) -> Self {
+    pub(crate) fn from_exchange(error: ExchangeError<E>) -> Self {
         match error {
             ExchangeError::Transport(error) => Self::Transport(error),
             ExchangeError::Status(status) => match status {
@@ -88,6 +90,9 @@ impl<E> fmt::Display for Error<E> {
             Self::DispatchConflict(_) => "Sales dispatch was rejected",
             Self::DispatchOutcomeUnknown(error) => {
                 return write!(f, "Sales dispatch outcome uncertain: {error}");
+            }
+            Self::PartialOrderOutcomeUnknown(error) => {
+                return write!(f, "Sales partial-order outcome uncertain: {error}");
             }
             Self::PayloadTooLarge => "Sales command payload is too large",
             Self::UnsupportedMediaType => "Sales command media type is unsupported",
@@ -440,7 +445,7 @@ where
 
 /// Awaitable Sales v1 operations using an adapter for the trusted Sales peer.
 pub struct AsyncClient<T> {
-    transport: AsyncScopedTransport<T>,
+    pub(crate) transport: AsyncScopedTransport<T>,
 }
 
 impl<T, F, E> AsyncClient<T>
@@ -588,7 +593,7 @@ fn dispatch_outcome<E>(
     }
 }
 
-fn check_scope<E>(scope: Scope) -> Result<(), Error<E>> {
+pub(crate) fn check_scope<E>(scope: Scope) -> Result<(), Error<E>> {
     if scope.tenant_id.is_nil() || scope.organization_id.is_nil() {
         return Err(Error::InvalidInput(ValidationError::Scope));
     }

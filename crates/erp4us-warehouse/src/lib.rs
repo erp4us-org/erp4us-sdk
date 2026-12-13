@@ -8,6 +8,7 @@ mod admission;
 mod browse;
 mod client;
 mod directory;
+mod fulfillment;
 mod journal;
 mod kanban;
 mod layout;
@@ -24,6 +25,11 @@ pub use client::{Client, ClientError, Method, OwnerError, Request, Response, Sco
 pub use directory::{
     StockDirectoryBrowse, StockDirectoryQuery, StockDirectoryRow, StockOrder, StockPlacement,
     StockSort,
+};
+pub use erp4us_owner_http::AsyncScopedTransport;
+pub use fulfillment::{
+    AsyncClient, DispatchPieces, FulfillmentCommand, FulfillmentEffect, FulfillmentEntry,
+    FulfillmentPosition, FulfillmentRequest, FulfillmentRevision, FulfillmentStatus,
 };
 pub use journal::{
     CrossWarehouseTransfer, DispatchPosting, ExtendedMovement, ExtendedMovementEndpoint,

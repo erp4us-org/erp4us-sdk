@@ -1,0 +1,98 @@
+{
+  "draft_request": {
+    "id": "11000000-0000-4000-8000-000000000001",
+    "customer_id": "11000000-0000-4000-8000-000000000002",
+    "shipment_terms": "partial-delivery",
+    "lines": [
+      {"sku": "FIXTURE-1", "product_revision": "A", "pieces": "10"},
+      {"sku": "FIXTURE-2", "product_revision": "A", "pieces": "3"}
+    ]
+  },
+  "confirmation_request": {
+    "command_id": "11000000-0000-4000-8000-000000000003",
+    "expected_revision": 1
+  },
+  "confirmed_order": {
+    "id": "11000000-0000-4000-8000-000000000001",
+    "status": "confirmed",
+    "revision": 2,
+    "created_at": "2026-01-02T03:04:05Z",
+    "customer": {
+      "id": "11000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "code": "FIXTURE",
+      "name": "Synthetic customer",
+      "profile": {
+        "contact": "Synthetic contact",
+        "address": {"street": "Fixture 1", "postal_code": "00000", "city": "Example", "country": "DE"},
+        "delivery_address": {"street": "Fixture 1", "postal_code": "00000", "city": "Example", "country": "DE"},
+        "payment_days": 30,
+        "currency": "EUR",
+        "language": "de"
+      }
+    },
+    "shipment_terms": "partial-delivery",
+    "lines": [
+      {"id": "22000000-0000-4000-8000-000000000001", "sku": "FIXTURE-1", "product_revision": "A", "name": "Fixture one", "unit": "EA", "pieces": "10", "unit_price": "1.25"},
+      {"id": "22000000-0000-4000-8000-000000000002", "sku": "FIXTURE-2", "product_revision": "A", "name": "Fixture two", "unit": "EA", "pieces": "3", "unit_price": "2.50"}
+    ],
+    "currency": "EUR",
+    "total": "20.00",
+    "order_number": "SO-00000001",
+    "confirmed_at": "2026-01-02T03:05:05Z"
+  },
+  "confirmed_line": {
+    "order_id": "11000000-0000-4000-8000-000000000001",
+    "line_id": "22000000-0000-4000-8000-000000000001",
+    "order_revision": 2,
+    "confirmation_event_id": "22000000-0000-4000-8000-000000000003",
+    "sku": "FIXTURE-1",
+    "product_revision": "A",
+    "unit": "EA",
+    "pieces": "10",
+    "shipment_terms": "partial-delivery"
+  },
+  "admission_request": {
+    "warehouse_id": "33000000-0000-4000-8000-000000000001",
+    "expected_warehouse_revision": 2,
+    "expected_order_revision": 2
+  },
+  "current_status": {
+    "admission": {
+      "order_id": "11000000-0000-4000-8000-000000000001",
+      "line_id": "22000000-0000-4000-8000-000000000001",
+      "order_revision": 2,
+      "confirmation_event_id": "22000000-0000-4000-8000-000000000003",
+      "warehouse_id": "33000000-0000-4000-8000-000000000001",
+      "warehouse_revision": 2,
+      "sku": "FIXTURE-1",
+      "product_revision": "A",
+      "unit": "EA",
+      "requested": "10",
+      "allocated": "6",
+      "shortage": "4",
+      "commitments": [{"location_id": "33000000-0000-4000-8000-000000000002", "quantity": "6"}]
+    },
+    "current_warehouse_revision": 2,
+    "position": {"revision": 4, "shipped": "10", "held": "0", "backordered": "0", "commitments": []}
+  },
+  "allocation_entry": {
+    "command_id": "44000000-0000-4000-8000-000000000001",
+    "actor": "55000000-0000-4000-8000-000000000001",
+    "recorded_at": "2026-01-02T03:07:05Z",
+    "intent": {"action": "allocate", "expected_revision": 2, "expected_warehouse_revision": 2},
+    "position": {"revision": 3, "shipped": "6", "held": "4", "backordered": "0",
+                 "commitments": [{"location_id": "33000000-0000-4000-8000-000000000002", "quantity": "4"}]},
+    "effects": [{"location_id": "33000000-0000-4000-8000-000000000002",
+                 "physical_delta": "0", "held_delta": "4", "free_delta": "-4"}]
+  },
+  "dispatch_entry": {
+    "command_id": "44000000-0000-4000-8000-000000000002",
+    "actor": "55000000-0000-4000-8000-000000000001",
+    "recorded_at": "2026-01-02T03:06:05Z",
+    "intent": {"action": "dispatch", "expected_revision": 1, "expected_warehouse_revision": 2, "pieces": "6"},
+    "position": {"revision": 2, "shipped": "6", "held": "0", "backordered": "4", "commitments": []},
+    "effects": [{"location_id": "33000000-0000-4000-8000-000000000002",
+                 "physical_delta": "-6", "held_delta": "-6", "free_delta": "0"}]
+  }
+}
