@@ -223,6 +223,10 @@ pub(crate) fn validate_offer(
     product_revision: &str,
 ) -> Result<(), ValidationError> {
     check_id(customer_id)?;
+    validate_product(sku, product_revision)
+}
+
+pub(crate) fn validate_product(sku: &str, product_revision: &str) -> Result<(), ValidationError> {
     if !code(sku, 64) {
         return Err(ValidationError::Sku);
     }
