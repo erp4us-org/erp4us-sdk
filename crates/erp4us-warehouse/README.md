@@ -48,6 +48,54 @@ The journal preserves catalog and legacy article identities, recorded actors and
 
 For manual replay after an uncertain result, retain the original command, including both revisions for a crossing, the original transfer path for reversal, warehouse, scope and verified actor. The client sends each write once. `Committed` (`201`) and `Replayed` (`200`) acknowledge the movement UUID; refresh stock and the journal separately. `NotFound` (`404`) can mean a missing or foreign endpoint. `Conflict` (`409`) has no stable reason code: stale revisions, insufficient free stock, inactive layout and changed replay intent can all conflict. Re-read before asking the user to confirm a new intent. Re-run `inventory provision-warehouse` on upgrade to install the directory indexes; existing movements need no backfill. If rolling back the owner, stop crossing transfers first: the earlier owner will not list the receipt rows.
 
+### Source-bin production debits
+
+The [Inventory v1 contract at Backend #580](https://github.com/erp4us-org/erp4us/blob/89106b1284e75fbacf83c547ddd8410c4f102d3b/contracts/openapi/inventory-v1.yaml)
+records a `production-posting` with a local source bin, no destination, and
+negative `quantity` and `warehouse_delta`. The receipt ID links back to the
+original purchase receipt; the posting and plan IDs link to the production
+run's recorded evidence. Use the existing scoped journal-read grant and
+retain the request's tenant, organization and warehouse with any exported
+rows: local endpoints do not echo that scope.
+
+```rust
+let page = client.extended_journal(warehouse_id, &browse)?;
+for row in &page.rows {
+    if let Some(debit) = row.production_bin_debit() {
+        println!(
+            "receipt {} debited {} EA from bin {} (posting {}, plan {})",
+            debit.receipt_id,
+            debit.warehouse_delta.get(),
+            debit.source_location_id,
+            debit.posting_id,
+            debit.plan_id,
+        );
+    }
+}
+```
+
+The original `journal` reader exposes the same accessor. For example, 4 EA
+from one receipt and 6 EA from another appear as separate `-4` and `-6`
+rows with the same posting ID. The accessor is a view of each row. Count the
+row's signed delta once, by item and scope; do not add the accessor's delta
+again or deduplicate by posting ID. A separate pool debit can contribute to
+that same posting. A historical pool row has `source.location_id: null` for a
+debit and no bin evidence. An absent endpoint is different from the pool.
+`None` from the accessor or an empty journal doesn't establish zero stock or
+owner capability. Use stock reads for balances and the separate count
+reconciliation read for count adjustments.
+
+Bin debit production is part of the owner's
+[opt-in, non-Automation execution Preview](https://github.com/erp4us-org/erp4us/blob/89106b1284e75fbacf83c547ddd8410c4f102d3b/docs/rfc/novamotion-execution-preview.md#consume-located-receipt-holds-579).
+The SDK read does not activate that workflow or grant access. Standard images
+and Automation do not gain located-receipt execution. Deploy a compatible
+journal reader before opting in, and keep it for recorded bin debits if new
+execution is stopped. Historical pool rows require no backfill.
+
+Run `cargo test --locked -p erp4us-warehouse --test client production_journal`
+from the SDK root to replay the [synthetic journal page](tests/fixtures/production-journal.json)
+based on the pinned owner's mixed pool and located posting regression.
+
 ## Located allocation and settlement
 
 - `Client::reserve` requires `inventory.warehouse-stock.reserve`. Submit a `ReserveStock` with a caller-generated reservation UUID, one active bin, the reviewed layout revision, exact catalog `Item`, 1–1,000,000 whole EA and a `BusinessReference`. Inventory holds only free stock in that bin. `Allocation` reports the immutable requested, allocated and shortage amounts, including partial and zero allocations. Shortage is neither replenished automatically nor sourced from other bins, the pool or expected receipts.
@@ -260,8 +308,11 @@ SHA and keep the matching `Cargo.lock`:
 erp4us-warehouse = { git = "https://github.com/erp4us-org/erp4us-sdk.git", rev = "<reviewed-full-SDK-commit-SHA>" }
 ```
 
-For the receipt operations, choose a reviewed SDK commit containing this
-receiving client. Pin any direct `erp4us-owner-http` dependency used for
+For receiving and source-bin debit reads, choose a reviewed SDK commit
+containing the applicable support. For the latter, the independent Inventory
+evidence pin is `89106b1284e75fbacf83c547ddd8410c4f102d3b`; the older receiving
+and reconciliation proof pins above still exercise their own contracts.
+Pin any direct `erp4us-owner-http` dependency used for
 `Client::with_transport` to the same SDK commit. In a disposable consumer
 checkout, resolve intentionally with `cargo update -p erp4us-warehouse`
 (or `cargo generate-lockfile` for a new workspace). Review the lock diff and

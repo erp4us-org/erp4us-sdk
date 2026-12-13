@@ -102,6 +102,10 @@ impl MovementQuantity {
     pub fn get(self) -> i64 {
         self.0
     }
+
+    fn is_positive_posting(self) -> bool {
+        u64::try_from(self.get()).is_ok_and(Each::is_posting_quantity)
+    }
 }
 
 impl TryFrom<String> for MovementQuantity {
@@ -194,6 +198,38 @@ fn present_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Uuid>
     id(deserializer).map(Some)
 }
 
+/// One committed production debit for a located receipt in the journal's
+/// warehouse and scope. Several receipts can share a plan and posting ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProductionBinDebit {
+    pub source_location_id: Uuid,
+    pub receipt_id: Uuid,
+    pub posting_id: Uuid,
+    pub plan_id: Uuid,
+    /// Negative whole-EA delta from the same journal row.
+    pub warehouse_delta: MovementQuantity,
+}
+
+impl MovementReferences {
+    fn production_bin_debit(
+        &self,
+        source_location_id: Uuid,
+        quantity: MovementQuantity,
+        warehouse_delta: MovementQuantity,
+    ) -> Option<ProductionBinDebit> {
+        if quantity.get() >= 0 || warehouse_delta != quantity {
+            return None;
+        }
+        Some(ProductionBinDebit {
+            source_location_id,
+            receipt_id: self.receipt_id?,
+            posting_id: self.posting_id?,
+            plan_id: self.plan_id?,
+            warehouse_delta,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Movement {
     pub kind: MovementKind,
@@ -212,6 +248,21 @@ pub struct Movement {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub destination: Option<MovementEndpoint>,
     pub references: MovementReferences,
+}
+
+impl Movement {
+    /// The located receipt debit represented by this row, if present.
+    /// A historical pool posting has no bin debit.
+    pub fn production_bin_debit(&self) -> Option<ProductionBinDebit> {
+        if self.kind != MovementKind::ProductionPosting || self.destination.is_some() {
+            return None;
+        }
+        self.references.production_bin_debit(
+            self.source?.location_id?,
+            self.quantity,
+            self.warehouse_delta,
+        )
+    }
 }
 
 /// A committed journal row, including evidence for transfers between warehouses.
@@ -237,6 +288,23 @@ pub struct ExtendedMovement {
 }
 
 impl ExtendedMovement {
+    /// The located receipt debit represented by this row, if present.
+    /// The source bin belongs to the warehouse requested for this page.
+    pub fn production_bin_debit(&self) -> Option<ProductionBinDebit> {
+        let source = self.source?;
+        if self.kind != ExtendedMovementKind::Standard(MovementKind::ProductionPosting)
+            || self.destination.is_some()
+            || source.warehouse_id.is_some()
+        {
+            return None;
+        }
+        self.references.production_bin_debit(
+            source.location_id?,
+            self.quantity,
+            self.warehouse_delta,
+        )
+    }
+
     /// Convert a validated row only when no warehouse evidence would be lost.
     pub(crate) fn into_legacy(self) -> Option<Movement> {
         let ExtendedMovementKind::Standard(kind) = self.kind else {
@@ -279,12 +347,15 @@ impl ExtendedMovement {
             Standard(PurchaseReceipt)
                 if destination.is_some_and(|bin| bin.location_id.is_some()) =>
             {
-                (1..=1_000_000).contains(&self.quantity.get())
+                self.quantity.is_positive_posting()
                     && source.is_none()
                     && destination.is_some_and(|bin| bin.warehouse_id.is_none())
                     && self.warehouse_delta == self.quantity
                     && references.receipt_id.is_some()
                     && references.plan_id.is_some()
+            }
+            Standard(ProductionPosting) if source.is_some_and(|bin| bin.location_id.is_some()) => {
+                self.production_bin_debit().is_some()
             }
             Standard(PreviewOpening | PurchaseReceipt | ProductionPosting | DispatchPosting) => {
                 let pool = ExtendedMovementEndpoint {
@@ -299,7 +370,7 @@ impl ExtendedMovement {
                 let (Some(source), Some(destination)) = (source, destination) else {
                     return false;
                 };
-                if !(1..=1_000_000).contains(&self.quantity.get())
+                if !self.quantity.is_positive_posting()
                     || references.movement_id.is_none()
                     || source == destination
                 {

@@ -1,0 +1,67 @@
+{
+  "rows": [
+    {
+      "kind": "production-posting",
+      "recorded_at": "2026-03-20T15:00:01.123Z",
+      "actor": "00000000-0000-0000-0000-000000000110",
+      "item": { "sku": "NM-ENDPLATE", "revision": null },
+      "unit": "EA",
+      "quantity": "-6",
+      "warehouse_delta": "-6",
+      "source": { "location_id": "00000000-0000-0000-0000-000000000068" },
+      "destination": null,
+      "references": {
+        "receipt_id": "00000000-0000-0000-0000-00000000006a",
+        "posting_id": "00000000-0000-0000-0000-000000000067",
+        "plan_id": "00000000-0000-0000-0000-00000000006b"
+      }
+    },
+    {
+      "kind": "production-posting",
+      "recorded_at": "2026-03-20T15:00:01.123Z",
+      "actor": "00000000-0000-0000-0000-000000000110",
+      "item": { "sku": "NM-ENDPLATE", "revision": null },
+      "unit": "EA",
+      "quantity": "-4",
+      "warehouse_delta": "-4",
+      "source": { "location_id": "00000000-0000-0000-0000-000000000066" },
+      "destination": null,
+      "references": {
+        "receipt_id": "00000000-0000-0000-0000-000000000069",
+        "posting_id": "00000000-0000-0000-0000-000000000067",
+        "plan_id": "00000000-0000-0000-0000-00000000006b"
+      }
+    },
+    {
+      "kind": "production-posting",
+      "recorded_at": "2026-03-20T15:00:01.123Z",
+      "actor": "00000000-0000-0000-0000-000000000110",
+      "item": { "sku": "NM-ENDPLATE", "revision": null },
+      "unit": "EA",
+      "quantity": "-10",
+      "warehouse_delta": "-10",
+      "source": { "location_id": null },
+      "destination": null,
+      "references": {
+        "posting_id": "00000000-0000-0000-0000-000000000067",
+        "plan_id": "00000000-0000-0000-0000-00000000006b"
+      }
+    },
+    {
+      "kind": "production-posting",
+      "recorded_at": "2026-03-20T15:00:01.123Z",
+      "actor": "00000000-0000-0000-0000-000000000110",
+      "item": { "sku": "NM-1000", "revision": "A" },
+      "unit": "EA",
+      "quantity": "10",
+      "warehouse_delta": "10",
+      "source": null,
+      "destination": { "location_id": null },
+      "references": {
+        "posting_id": "00000000-0000-0000-0000-000000000067",
+        "plan_id": "00000000-0000-0000-0000-00000000006b"
+      }
+    }
+  ],
+  "next_after": null
+}
