@@ -90,6 +90,42 @@ Point edits leave outstanding requests' frozen terms intact; disabled points
 pause fulfillment. If rolling the owner back, keep its Kanban records with
 stock and journal data and suspend Kanban commands until the routes return.
 
+### Opt in to async managed Kanban
+
+The existing `AsyncClient` offers the same six Kanban operations and the two
+readbacks needed to prepare fulfillment: `stock_for_count`
+(`inventory.warehouse-stock.read`) and `location` (`inventory.warehouse.read`).
+Use the synchronous `Client::extended_journal` for movement evidence. Both
+clients use the same commands, revisions, results and cursor checks.
+
+The Warehouse crate does not select a runtime. Supply your own bounded
+`AsyncScopedTransport`, or pin `erp4us-warehouse` and `erp4us-owner-http` to the
+same reviewed SDK Git SHA and enable `hyper-transport` on `erp4us-owner-http`.
+For a configured, trusted private HTTP peer, bind the transport to the verified
+scope and forward the original bearer:
+
+```rust,ignore
+let transport = AsyncScopedTransport::new(scope, |scope, request, max_bytes| {
+    peer.send(&bearer, scope, request, max_bytes, &[200, 201])
+});
+let inventory = AsyncClient::with_transport(transport)?;
+let request = inventory.kanban_request(request_id).await?;
+```
+
+`peer` is the shared `erp4us_owner_http::hyper_transport::Peer` with a
+configured deadline. Inspect [the Git-pinned consumer](../../tests/integration/warehouse_kanban_client.rs)
+for a runnable fixture. A custom transport must enforce the response byte
+limit while receiving, preserve initial response headers, disable redirects
+and caching, and send each write at most once. The async client additionally
+requires exact JSON and `Cache-Control: no-store` headers on accepted replies.
+
+Transport loss, an unusable success reply, or an unexpected/temporary owner
+status can produce `ClientError::KanbanOutcomeUnknown` on writes. A cancelled
+future also does not establish whether the write committed. Read the point or
+request explicitly before deciding what to do. For signal and fulfillment,
+keep the original request ID, revision or snapshots, actor and scope for any
+deliberate exact replay. The SDK does not refresh snapshots or retry writes.
+
 ## Movement journal, transfer and reversal
 
 - `Client::journal` and `Client::extended_journal` require `inventory.warehouse-stock.journal.read`. Start with `JournalBrowse::new(limit)` (1–50, default 50) and follow `Page::next` unchanged within the same tenant, organization and warehouse. Inventory returns newest first. Each page observes committed rows, so refresh from the first page for new postings. An empty page can also mean there is no recorded history for that warehouse in the selected scope.
@@ -373,6 +409,11 @@ The existing JSON-lines example accepts `setup_kanban_point` (`point_id` and
 `kanban_request` (`request_id`), `kanban_requests` (optional `point_id`,
 `status`, `limit`; at most two pages), and `fulfill_kanban_request`
 (`request_id` and `command`). See the [pinned command fixture](tests/fixtures/managed-kanban-v1.json).
+Pass `--sdk-revision <full-pushed-SDK-SHA>` to the same runner to build a
+locked Git consumer and exercise its async path through the existing
+`warehouse-owner` job. This checks exact retry and explicit readback after
+lost replies, stale snapshots and foreign scope, and verifies the linked
+journal and final balances against the same isolated Inventory owner.
 The live driver reuses the owner's synthetic identities and stock seed against
 an authenticated MongoDB replica set. It drops the first signal and
 fulfillment replies, replays with the original actors, and checks the linked

@@ -1,22 +1,31 @@
 """Verify the Warehouse SDK's 1000 EA refill against pinned Inventory #582."""
 
 import argparse
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
+import tomllib
+from urllib.parse import parse_qs, urlsplit
 
+from async_owner_reads import registry_packages
+from consumer import FULL_SHA, SDK_URL, SDK_VERSION, backend_blob, command, require, sdk_source
 from warehouse_reconciliation import OwnerContract
-from warehouse_workflow import owner_http, replica_set, run_example
+from warehouse_workflow import ERRORS, exchange, owner_http, replica_set, run_example
 
 OWNER = "944cc33be3d5e45296bea782d0167e95354b8818"
+OWNER_LOCK = "76d43016f755f8889fe1a5126c591b8e76a18909072206ea132fe43fbe233a4b"
 OPENAPI_SHA256 = "bafc8ab3d574748ddaba38fd1d5910aabd48b9d22784dec19a6e7739a65dff52"
 OWNER_FIXTURE = "contracts/examples/inventory/managed-kanban-v1.json"
-SDK_FIXTURE = (Path(__file__).resolve().parents[2] /
-               "crates/erp4us-warehouse/tests/fixtures/managed-kanban-v1.json")
+SDK = Path(__file__).resolve().parents[2]
+SDK_FIXTURE = SDK / "crates/erp4us-warehouse/tests/fixtures/managed-kanban-v1.json"
 POINTS = "/v1/inventory/kanban/replenishment-points"
 REQUESTS = "/v1/inventory/kanban/requests"
 WRITER = "synthetic-writer"
@@ -58,7 +67,127 @@ class KanbanContract(OwnerContract):
             assert not reply["body"], "Kanban owner failure carries no problem code"
 
 
-def exercise(example, inventory, owner, contract, uris, db):
+def build_consumer(owner, revision, root):
+    require(FULL_SHA.fullmatch(revision), "Expected an exact SDK Git SHA")
+    sdk_lock = backend_blob(SDK, revision, "Cargo.lock")
+    require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "SDK lock differs from the Git pin")
+    owner_lock = backend_blob(owner, OWNER, "Cargo.lock")
+    require(sha256(owner_lock).hexdigest() == OWNER_LOCK, "Inventory lock digest mismatch")
+    before = tomllib.loads(owner_lock.decode())
+    versions = {pkg["name"]: pkg["version"] for pkg in before["package"]}
+    (root / "Cargo.toml").write_text(f"""
+[package]
+name = "warehouse-kanban-proof"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+erp4us-owner-http = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}", features = ["hyper-transport"] }}
+erp4us-warehouse = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}" }}
+serde = {{ version = "={versions['serde']}", features = ["derive"] }}
+serde_json = "={versions['serde_json']}"
+tokio = {{ version = "={versions['tokio']}", features = ["rt", "net", "time"] }}
+uuid = "={versions['uuid']}"
+""", encoding="utf-8")
+    lock = root / "Cargo.lock"
+    lock.write_bytes(owner_lock)
+    (root / "rust-toolchain.toml").write_bytes(backend_blob(owner, OWNER, "rust-toolchain.toml"))
+    (root / "src").mkdir()
+    shutil.copyfile(Path(__file__).with_name("warehouse_kanban_client.rs"), root / "src/main.rs")
+    command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
+    reconciled = lock.read_bytes()
+    after = tomllib.loads(reconciled.decode())
+    require(registry_packages(after) <= registry_packages(before), "Unexpected owner registry lock drift")
+    pins = {(name, sdk_source(revision)) for name in ("erp4us-warehouse", "erp4us-owner-http")}
+    require({(p["name"], p["source"]) for p in after["package"] if p.get("source", "").startswith("git+")}
+            == pins, "Unexpected Git packages in Kanban consumer lock")
+    metadata = json.loads(command("cargo", "metadata", "--locked", "--format-version", "1", cwd=root, capture=True))
+    require({(p["name"], p["source"]) for p in metadata["packages"] if p["name"].startswith("erp4us-")}
+            == pins, "Locked metadata did not resolve the exact SDK revision")
+    output = command("cargo", "build", "--locked", "--message-format", "json", cwd=root, capture=True)
+    executable, = (message["executable"] for message in map(json.loads, output.splitlines())
+                   if message.get("reason") == "compiler-artifact" and message.get("executable"))
+    print(f"Built Kanban consumer from SDK {revision}; lock SHA-256 {sha256(reconciled).hexdigest()}.", flush=True)
+    return Path(executable), reconciled
+
+
+def run_async(example, port, scope, bearer, action, *, expected, drop_commit=False, observe=None, **options):
+    """Observe actual Hyper requests and optionally lose a committed owner reply."""
+    tenant, organization = scope
+    bearer = bearer or "synthetic-invalid-token"
+    selectors = {"X-Erp4us-Tenant": tenant, "X-Erp4us-Organization": organization}
+    replies = []
+
+    class Relay(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def forward(self):
+            for name, value in (selectors | {"Authorization": f"Bearer {bearer}"}).items():
+                assert self.headers.get_all(name) == [value], f"unexpected {name} framing"
+            target = urlsplit(self.path)
+            parameters = parse_qs(target.query, keep_blank_values=True, strict_parsing=True)
+            assert all(len(values) == 1 for values in parameters.values())
+            query = {key: values[0] for key, values in parameters.items()}
+            outgoing = {"method": self.command, "path": target.path}
+            if query:
+                if "limit" in query:
+                    query["limit"] = int(query["limit"])
+                outgoing["query"] = query
+            size = int(self.headers.get("Content-Length", "0"))
+            assert 0 <= size <= 1024
+            if self.command != "GET":
+                assert self.headers.get_all("Content-Type") == ["application/json"] and size > 0
+                outgoing["body"] = json.loads(self.rfile.read(size))
+            else:
+                assert size == 0
+            reply = exchange(port, outgoing, selectors, bearer, raw_body=True,
+                             response_headers=("Content-Type", "Cache-Control"))
+            replies.append(reply)
+            if observe is not None:
+                observe(outgoing, reply)
+            if drop_commit:
+                return
+            self.send_response(reply["status"])
+            for name, values in reply["headers"].items():
+                for value in values:
+                    self.send_header(name, value)
+            body = reply["body"].encode("utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = do_PUT = forward
+
+    with HTTPServer(("127.0.0.1", 0), Relay) as relay:
+        worker = Thread(target=relay.serve_forever, kwargs={"poll_interval": 0.02})
+        worker.start()
+        try:
+            result = subprocess.run([example], input=json.dumps({
+                "scope": {"tenant_id": tenant, "organization_id": organization},
+                "address": f"127.0.0.1:{relay.server_port}",
+                "bearer": f"Bearer {bearer}",
+                "action": action,
+                **options,
+            }), text=True, capture_output=True, timeout=30)
+        finally:
+            relay.shutdown()
+            worker.join()
+    assert [reply["status"] for reply in replies] == expected, action
+    if drop_commit:
+        assert expected == [201] and result.returncode == 1 and not result.stdout
+        assert result.stderr == "warehouse Kanban outcome uncertain: warehouse transport failed\n"
+        return json.loads(replies[0]["body"])
+    if error := ERRORS.get(expected[-1]):
+        assert result.returncode == 1 and not result.stdout
+        assert result.stderr == f"warehouse owner: {error}\n"
+        return None
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def exercise(example, inventory, owner, contract, uris, db, async_example=None):
     identity = owner.identity
     scope = identity.TENANT, identity.ORGANIZATION
     foreign_scopes = [(identity.TENANT, identity.OTHER_ORGANIZATION),
@@ -77,8 +206,12 @@ def exercise(example, inventory, owner, contract, uris, db):
 
         def run(action, *expected, subject=owner.OPERATOR, selected=scope, kanban=True, **options):
             bearer = identity.token(subject=subject) if subject else None
-            return run_example(example, port, selected, bearer, action, expected=list(expected or (200,)),
-                               observe=observe if kanban else None, **options)
+            # The movement journal continues to use the existing synchronous
+            # client; the async slice returns its linked movement ID.
+            runner, executable = ((run_async, async_example)
+                                  if async_example and action != "extended_journal" else (run_example, example))
+            return runner(executable, port, selected, bearer, action, expected=list(expected or (200,)),
+                          observe=observe if kanban else None, **options)
 
         def setup(command, *expected, subject=WRITER):
             return run("setup_kanban_point", *expected, subject=subject, point_id=point, command=command)
@@ -118,6 +251,7 @@ def exercise(example, inventory, owner, contract, uris, db):
             signal(first, 403, subject=owner.READER)
             outstanding = signal(first, 201, drop_commit=True)
             assert wire[-1] == {"method": "POST", "path": REQUESTS, "body": first}
+            assert run("kanban_request", request_id=request_id) == outstanding
             assert signal(first, 200) == {"outcome": "replayed", "result": outstanding}
             assert outstanding["terms"] == terms and outstanding["signaled_by"] == identity.ACTOR
             assert outstanding["status"] == "outstanding" and outstanding["completion"] is None
@@ -145,6 +279,8 @@ def exercise(example, inventory, owner, contract, uris, db):
                 "source_snapshot": before["count_snapshot"],
                 "destination_snapshot": {"warehouse_revision": location["warehouse_revision"], "stock_revision": 0},
             }
+            for other_scope in foreign_scopes:
+                fulfill(snapshots, 404, selected=other_scope)
             fulfill(snapshots, 403, subject=WRITER)
             stale = snapshots | {"source_snapshot": snapshots["source_snapshot"] | {"stock_revision": 0}}
             fulfill(stale, 409)
@@ -159,6 +295,7 @@ def exercise(example, inventory, owner, contract, uris, db):
             assert wire[-1] == {"method": "PUT", "path": f"{REQUESTS}/{request_id}/fulfillment", "body": snapshots}
             assert completed["terms"] == terms and completed["point_revision"] == 1
             assert completed["completion"]["fulfilled_by"] == fulfiller
+            assert run("kanban_request", request_id=request_id) == completed
 
         with owner_http([inventory, "serve"], env) as port:
             assert fulfill(snapshots) == {"outcome": "replayed", "result": completed}
@@ -183,7 +320,8 @@ def exercise(example, inventory, owner, contract, uris, db):
                 assert row["item"] == {"sku": terms["sku"], "revision": terms["revision"]}
             assert stock(source)["total"] == owner.quantities(800, 200)
             assert stock(destination)["total"] == owner.quantities(1000)
-    print("Kanban SDK refill passed: pinned wire, denied/stale/conflicting writes, scoped paging, "
+    print(f"{'Async' if async_example else 'Synchronous'} Kanban SDK refill passed: "
+          "pinned wire, denied/stale/conflicting writes, scoped paging, "
           "1000 EA transfer, exact retries and linked journal pair after restart.")
 
 
@@ -193,13 +331,17 @@ def main():
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--example", type=Path)
     parser.add_argument("--fixtures-only", action="store_true")
+    parser.add_argument("--sdk-revision", help="Build and exercise the async consumer at this exact SDK Git SHA")
+    parser.add_argument("--consumer-build-only", action="store_true")
     args = parser.parse_args()
     root = args.owner_root.resolve()
     contract = KanbanContract(root)
     print(f"Verified Kanban example and OpenAPI at {OWNER}.")
     if args.fixtures_only:
         return
-    if args.inventory is None or args.example is None:
+    if args.consumer_build_only and not args.sdk_revision:
+        parser.error("--consumer-build-only requires --sdk-revision")
+    if not args.consumer_build_only and (args.inventory is None or args.example is None):
         parser.error("--inventory and --example are required for the live rehearsal")
     head = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
     if head != OWNER or subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD"]).returncode:
@@ -207,13 +349,24 @@ def main():
     sys.path.insert(0, str(root / "tests/integration"))
     import inventory_kanban as owner
 
-    with replica_set() as (port, uris, db):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=3):
-                pass
-        except OSError:
-            parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
-        exercise(args.example.resolve(), args.inventory.resolve(), owner, contract, uris, db)
+    with TemporaryDirectory(prefix="warehouse-kanban-proof-") as directory:
+        consumer = Path(directory)
+        if args.sdk_revision:
+            async_example, lock = build_consumer(root, args.sdk_revision, consumer)
+        else:
+            async_example = None
+        if not args.consumer_build_only:
+            with replica_set() as (port, uris, db):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=3):
+                        pass
+                except OSError:
+                    parser.error("the Docker-published Mongo fixture port is unreachable on the runner's loopback")
+                exercise(args.example.resolve(), args.inventory.resolve(), owner, contract, uris, db, async_example)
+        if args.sdk_revision:
+            require((consumer / "Cargo.lock").read_bytes() == lock, "Kanban consumer lock changed")
+            require((SDK / "Cargo.lock").read_bytes() == backend_blob(SDK, args.sdk_revision, "Cargo.lock"),
+                    "SDK lock changed during verification")
 
 
 if __name__ == "__main__":
