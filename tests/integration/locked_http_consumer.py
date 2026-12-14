@@ -7,7 +7,7 @@ import shutil
 import tomllib
 
 from async_owner_reads import registry_packages
-from consumer import FULL_SHA, SDK_URL, backend_blob, command, require, sdk_source
+from consumer import FULL_SHA, SDK_URL, backend_blob, command, require, sdk_crate_version, sdk_source
 
 SDK = Path(__file__).resolve().parents[2]
 
@@ -18,8 +18,7 @@ def build_http_consumer(owner, owner_revision, owner_digest, revision, root, sou
     sdk_lock = backend_blob(SDK, revision, "Cargo.lock")
     require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "SDK lock differs from the Git pin")
     sdk_versions = {
-        crate: tomllib.loads(backend_blob(SDK, revision, f"crates/{crate}/Cargo.toml").decode())
-        ["package"]["version"]
+        crate: sdk_crate_version(SDK, revision, crate)
         for crate in ("erp4us-owner-http", *crates)
     }
     owner_lock = backend_blob(owner, owner_revision, "Cargo.lock")

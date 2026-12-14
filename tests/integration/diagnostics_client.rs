@@ -415,6 +415,46 @@ async fn bounded_replies() {
         responder.join().unwrap();
         assert_eq!(result.err(), Some(expected));
     }
+
+    let indexes: Vec<_> = (0..64)
+        .map(|number| {
+            serde_json::json!({
+                "name": format!("index-{number:02}-{}", "x".repeat(71)), "key_count": 1,
+                "unique": false, "sparse": false, "hidden": false,
+            })
+        })
+        .collect();
+    let collections: Vec<_> = (0..16)
+        .map(|number| {
+            serde_json::json!({
+                "name": format!("collection-{number:02}"), "state": "observed",
+                "stats": null, "indexes": indexes,
+            })
+        })
+        .collect();
+    let body = serde_json::json!({
+        "observed_at_unix_ms": 42, "expires_at_unix_ms": 10_042,
+        "server": {"readiness": "ready", "version": null},
+        "databases": [{"name": "fixture_db", "owner_service": "worker", "storage_bytes": null,
+                       "collections": collections}],
+    })
+    .to_string();
+    assert!(body.len() > MAX_RESPONSE_BYTES);
+    let request = "GET /v1/admin/databases HTTP/1.1";
+    let bearer = HeaderValue::from_static("Bearer synthetic-wire-fixture");
+    let (peer, responder) = reply_from_loopback(request, "200 OK", body);
+    let report = Client::new(&peer).databases(&bearer).await.unwrap();
+    responder.join().unwrap();
+    assert_eq!(
+        report.snapshot_at(42).unwrap().databases[0]
+            .collections
+            .len(),
+        16
+    );
+    let (peer, responder) = reply_from_loopback(request, "200 OK", " ".repeat(256 * 1024 + 1));
+    let result = Client::new(&peer).databases(&bearer).await;
+    responder.join().unwrap();
+    assert_eq!(result.err(), Some(Error::ResponseTooLarge));
 }
 
 async fn rehearse() {

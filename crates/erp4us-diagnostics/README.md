@@ -1,8 +1,9 @@
 # Diagnostics HTTP client
 
-The client supports the four read operations implemented at
-[Backend #612's merge][owner]. Enable `hyper-transport` on an exact SDK Cargo
-Git `rev` and commit the consumer's matching `Cargo.lock`. The wire versions
+The client supports the Diagnostics read operations implemented at
+[Backend #614's merge][owner]. Enable `hyper-transport` on an exact SDK Cargo
+Git `rev` with [component version `0.2.0`](../../docs/component-versions.md#consumer-pin-migration-for-214)
+and commit the consumer's matching `Cargo.lock`. The wire versions
 below are the versions of the pinned owner OpenAPI documents. The routes do
 not send or negotiate an HTTP version header.
 
@@ -10,6 +11,8 @@ not send or negotiate an HTTP version header.
 |---|---|---|---|
 | `application_health` | `/v1/admin/application-health` | `platform.health.read` | [1.2.0][health] and [1.3.0][nats] |
 | `nats` | `/v1/admin/nats` | `platform.nats.read` | [1.3.0][nats] |
+| `services` | `/v1/admin/services` | `platform.services.read` | [1.4.0][catalog-spec] |
+| `databases` | `/v1/admin/databases` | `platform.database.read` | [1.4.0][catalog-spec] |
 | `runtime` | `/v1/admin/runtime` | `platform.runtime.read` | [preview 0.1.0][preview] |
 | `logs` | `/v1/admin/diagnostic-logs` | `platform.logs.read` | [preview 0.1.0][preview] |
 
@@ -37,7 +40,8 @@ async fn inspect_logs(peer: &Peer, operator: &HeaderValue) -> Result<(), Error> 
 }
 ```
 
-- Every successful reply must be uncached JSON and at most 64 KiB. Diagnostics
+- Every successful reply must be uncached JSON. The bound is 64 KiB except
+  for MongoDB metadata, which permits up to 256 KiB for the bounded index inventory. Diagnostics
   preview specifies this ceiling; the SDK also applies it defensively to
   application health and NATS. Application health preserves probe readiness separately
   from nullable fixed JetStream counters and Article Relay heartbeat age/state.
@@ -97,6 +101,45 @@ account-scoped storage and distinctions between backlog, ACK pending and
 redelivery. `unobserved` reports broker-wide connections, traffic rates,
 quarantine and correlation history explicitly as unavailable.
 
+## Service catalog and MongoDB metadata
+
+Use the [Backend #614 owner guide][catalog-guide] to configure the catalog
+and MongoDB allowlist. The two verified platform grants are independent. Both
+reads send no selectors and preserve 401 (`Unauthenticated`), 403 (`Forbidden`)
+and 503 (`Unavailable`). A successful sample can still report an individual
+service or the MongoDB deployment unavailable.
+
+`ServiceCatalog` shows configured membership, probe readiness and an optional
+observed numeric release version. It supplies neither runtime discovery nor
+image identity. `MongoDiagnostics` preserves the authenticated server ping
+separately from collection availability, missing namespaces, unknown sizes and
+counts, zero counts, and null names on redacted indexes. Database size sums
+allocated storage over allowlisted collections, excluding indexes. Counts are
+storage estimates; probes are independent. There is no document explorer in
+this owner contract.
+
+```rust,no_run
+use erp4us_diagnostics::{Client, Error, HeaderValue, Peer};
+use std::time::Instant;
+
+async fn inspect_metadata(peer: &Peer, operator: &HeaderValue) -> Result<(), Error> {
+    let started = Instant::now();
+    let report = Client::new(peer).databases(operator).await?;
+    if let Some(snapshot) = report.snapshot_after(started.elapsed()) {
+        for database in &snapshot.databases {
+            let _allowlisted_bytes = database.storage_bytes; // Preserve None.
+        }
+    } // Otherwise the report is stale. Render no current metrics.
+    Ok(())
+}
+```
+
+Both observations expire after ten seconds. Keep the monotonic request start
+with a retained report and recheck on display, or use `snapshot_at` with a
+clock synchronized to the owner. Replace an earlier success immediately when
+a newer sample reports unavailability. Clear retained results on denial or
+operator change.
+
 ## Restricted Manufacturing restart
 
 The `restart` feature is separate from `hyper-transport` alone. It adds
@@ -105,7 +148,7 @@ reviewed SDK Git revision and commit the resolved consumer lock:
 
 ```toml
 [dependencies]
-erp4us-diagnostics = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", features = ["restart"] }
+erp4us-diagnostics = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", version = "0.2.0", features = ["restart"] }
 ```
 
 The [owner OpenAPI 0.1.0][restart-spec] defines POST
@@ -206,17 +249,19 @@ Reuse [service-runtime](../erp4us-service-runtime/README.md#first-backend-consum
 for owner-side startup/shutdown, bounded readiness and JSON tracing. Neither a
 successful local ping nor formatted JSON is a platform observation: keep the
 service's readiness criteria and redacted event codes local.
-The configured service catalog and MongoDB administration are pending in
-[Backend #613](https://github.com/erp4us-org/erp4us/issues/613).
+The configured service catalog and MongoDB metadata are available in the
+[merged Backend owner][catalog-guide], with opt-in configuration and scoped
+grants. Read them through `Client::services` and `Client::databases` at the
+existing private Diagnostics peer.
 Generic runtime inventory, resource/storage metrics, version availability and
 structured logs across services are pending in
 [Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243).
-This SDK candidate uses only the existing fixed Diagnostics views and
-[Platform's restricted demonstrator adapter][restart-platform] contract.
 To roll back adoption, remove the restart handlers and restore the prior
 SDK pin and lock together; the read-only paths can remain enabled.
 
-[owner]: https://github.com/erp4us-org/erp4us/commit/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0
+[owner]: https://github.com/erp4us-org/erp4us/commit/09284b41193b62644dc779cad5e708720a845708
+[catalog-spec]: https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/contracts/openapi/diagnostics-v1.yaml
+[catalog-guide]: https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/docs/development/diagnostics-catalog.md
 [nats]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/contracts/openapi/diagnostics-v1.yaml
 [nats-guide]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/docs/development/diagnostics-nats.md
 [nats-proof]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/tests/integration/diagnostics.py
@@ -227,5 +272,4 @@ SDK pin and lock together; the read-only paths can remain enabled.
 [platform-proof]: https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464
 [restart-spec]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/contracts/openapi/diagnostics-restart-preview-v1.yaml
 [restart-guide]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/docs/development/diagnostics-restart-preview.md
-[restart-platform]: https://github.com/erp4us-org/erp4us-platform/pull/93
 [operator-ui]: https://github.com/erp4us-org/erp4us/issues/154

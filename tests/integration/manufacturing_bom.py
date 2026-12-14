@@ -12,7 +12,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from consumer import FULL_SHA, backend_blob, command, require, sdk_source
+from consumer import FULL_SHA, backend_blob, command, reconcile_coupled_sdk_pins, require, sdk_crate_version
 from manufacturing_runs import SDK, prove_resolution
 from warehouse_workflow import replica_set
 
@@ -74,12 +74,13 @@ def rehearse(backend, revision, target):
         lock, manifest = tree / "Cargo.lock", tree / "Cargo.toml"
         original_lock = lock.read_bytes()
         require(sha256(original_lock).hexdigest() == LOCK_SHA, "Pinned owner lock digest mismatch")
-        original_manifest = manifest.read_text(encoding="utf-8")
-        require(original_manifest.count(f'rev = "{SDK_BASE}"') == 10, "Unexpected owner SDK declarations")
-        manifest.write_text(original_manifest.replace(f'rev = "{SDK_BASE}"', f'rev = "{revision}"'),
-                            encoding="utf-8")
-        require(original_lock.count(sdk_source(SDK_BASE).encode()) == 10, "Unexpected owner SDK lock sources")
-        reconciled = original_lock.replace(sdk_source(SDK_BASE).encode(), sdk_source(revision).encode())
+        runtime_version = sdk_crate_version(SDK, revision, "erp4us-service-runtime")
+        updated, new_lock = reconcile_coupled_sdk_pins(
+            manifest.read_text(encoding="utf-8"), original_lock.decode(),
+            SDK_BASE, revision, runtime_version,
+        )
+        manifest.write_text(updated, encoding="utf-8")
+        reconciled = new_lock.encode()
         lock.write_bytes(reconciled)
         prove_resolution(tree, revision)
 

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from consumer import (
-    lock_inventory, prepare_manifest, verify_fixtures, verify_resolution,
+    lock_inventory, prepare_manifest, reconcile_coupled_sdk_pins, verify_fixtures, verify_resolution,
     verify_serde_json_lock_transition,
 )
 
@@ -82,6 +82,23 @@ class ConsumerTest(unittest.TestCase):
         self.assertEqual(prepare_manifest(self.manifest, CANDIDATE), dict.fromkeys(SDK_NAMES, OLD))
         expected = original.replace(f'rev = "{OLD}"'.encode(), f'rev = "{CANDIDATE}"'.encode())
         self.assertEqual(self.manifest.read_bytes(), expected)
+
+    def test_coupled_rehearsals_update_only_runtime_version_and_exact_git_revisions(self):
+        names = ["erp4us-service-runtime", *(f"erp4us-fixture-{i}" for i in range(9))]
+        manifest = "\n".join(
+            f'{name} = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0", features = ["mongo"] }}'
+            for name in names
+        )
+        lock = "\n".join(
+            f'[[package]]\nname = "{name}"\nversion = "0.1.0"\nsource = "{source(OLD)}"\n'
+            for name in names
+        )
+        candidate, candidate_lock = reconcile_coupled_sdk_pins(manifest, lock, OLD, CANDIDATE, "0.2.0")
+        self.assertEqual(candidate, manifest.replace(OLD, CANDIDATE).replace('"0.1.0"', '"0.2.0"', 1))
+        self.assertEqual(candidate_lock, lock.replace(OLD, CANDIDATE).replace('"0.1.0"', '"0.2.0"', 1))
+        with self.assertRaisesRegex(SystemExit, "reviewed runtime"):
+            reconcile_coupled_sdk_pins(manifest, lock.replace('"0.1.0"', '"0.3.0"', 1),
+                                      OLD, CANDIDATE, "0.2.0")
 
     def test_rejects_unexpected_pin_without_writing(self):
         cases = {
