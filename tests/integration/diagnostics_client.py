@@ -1,0 +1,179 @@
+"""Rehearse the exact SDK Git client against merged Diagnostics and disposable JetStream."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+from secrets import token_hex
+from select import select
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import time_ns
+from uuid import uuid4
+
+from consumer import backend_blob, command, require
+from locked_http_consumer import SDK, build_http_consumer
+
+OWNER = "52ddcc108ca29ddd1142d1aa7464d870d36015e0"  # Backend #611 merge
+OWNER_LOCK = "a0ca6514c72f6f607e5d07e872620a221da85d318edc8a62d7e1b4e5275f383b"
+OWNER_SPECS = {
+    "diagnostics-v1.yaml": "fc70bbd7e2e4f44dc8c2920722071adf10abd8b606c4e4065cc36b38dea50677",
+    "diagnostics-runtime-preview-v1.yaml": "8d2ccc48d2793af9aa0ff3d5297c58e82d025883dfd73cac9654e633c23bcab4",
+}
+HERE = Path(__file__).resolve().parent
+COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.diagnostics.yaml")]
+EXEC = ["exec", "-T", "--user", "10001:10001"]
+ARTIFACT = "/run/erp4us/diagnostics/observation-v1.json"
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+    path.chmod(0o644)
+
+
+def identity_fixture(owner, root):
+    sys.path.insert(0, str(owner / "tests/integration"))
+    from identity_fixture import AUDIENCE, ISSUER, ORGANIZATION, TENANT, create_issuer, token
+
+    permissions = ["platform.health.read", "platform.runtime.read", "platform.logs.read"]
+    subjects = ["fixture-health", "fixture-runtime", "fixture-logs", "fixture-other-logs"]
+    principals = {
+        subject: {"actor_id": str(uuid4()), "grants": [], "platform_permissions": [permission]}
+        for subject, permission in zip(subjects, [*permissions, permissions[-1]], strict=True)
+    }
+    principals["fixture-tenant"] = {
+        "actor_id": str(uuid4()),
+        "grants": [{"tenant_id": TENANT, "organization_id": ORGANIZATION,
+                    "permissions": ["tenant.admin", *permissions]}],
+    }
+    key = root / "synthetic-signing.key"
+    write_json(root / "issuer-jwks.json", create_issuer(key))
+    write_json(root / "identity-policy.json", {"issuer": ISSUER, "audience": AUDIENCE, "principals": principals})
+    return [
+        *(token(subject=subject, key=key) for subject in subjects),
+        token(subject="fixture-tenant", key=key, platform_permissions=permissions),
+        token(subject="fixture-health", key=key, exp=1),
+    ]
+
+
+def rehearse(owner, root, owner_exe, client_exe):
+    project = os.environ.get("COMPOSE_PROJECT_NAME", "")
+    require(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project)
+            and project not in {"erp4us", "erp4us-preview"}, "Set an isolated COMPOSE_PROJECT_NAME")
+    environment = dict(os.environ, DIAGNOSTICS_TEST_NATS_PASSWORD=token_hex(24))
+
+    def compose(*args):
+        subprocess.run([*COMPOSE, *args], env=environment, check=True, timeout=90)
+
+    def start_owner():
+        compose(
+            *EXEC, "--detach", "runner", "sh", "-ec",
+            'echo "$$" > /tmp/diagnostics.pid; exec /proof/diagnostics >/dev/null 2>&1',
+        )
+
+    def fixture(*, stale=False, invalid=False, recovered=False):
+        now = time_ns() // 1_000_000 - (31_000 if stale else 5)
+        records = [
+            {"observed_at_unix_ms": now - 1000 + index,
+             "service": "manufacturing", "severity": "info", "code": "manufacturing_listening"}
+            for index in range(105)
+        ]
+        if invalid:
+            records[0]["raw_message"] = "synthetic-payload-canary"
+        path = root / "observation-v1.json"
+        write_json(path, {
+            "version": 1, "project": project, "observed_at_unix_ms": now,
+            "services": {"master-data": "present_running", "article-relay": "absent",
+                         "manufacturing": "present_running" if recovered else "present_exited"},
+            "logs": {"generation": generation, "first": 101, "records": records},
+        })
+        compose("cp", str(path), f"runner:{ARTIFACT}.next")
+        compose("exec", "-T", "runner", "mv", f"{ARTIFACT}.next", ARTIFACT)
+
+    generation = str(uuid4())
+    credentials = identity_fixture(owner, root)
+    try:
+        compose("up", "-d", "--wait", "--wait-timeout", "40")
+        compose("exec", "-T", "runner", "mkdir", "-p", "/proof", "/run/erp4us/diagnostics")
+        for path, name in [(owner_exe, "diagnostics"), (client_exe, "consumer"),
+                           (root / "issuer-jwks.json", "issuer-jwks.json"),
+                           (root / "identity-policy.json", "identity-policy.json")]:
+            compose("cp", str(path), f"runner:/proof/{name}")
+        start_owner()
+        with subprocess.Popen(
+            [*COMPOSE, *EXEC, "runner", "/proof/consumer"], env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as consumer:
+            def step(name):
+                consumer.stdin.write(name + "\n")
+                consumer.stdin.flush()
+                readable, _, _ = select([consumer.stdout], [], [], 40)
+                require(readable and consumer.stdout.readline().strip() == name,
+                        f"Diagnostics client failed step {name}")
+
+            try:
+                # The only bearer input is the client's stdin; outputs are step names.
+                consumer.stdin.write("\n".join(credentials) + "\n")
+                step("initial")
+                fixture()
+                step("fresh")
+                fixture(stale=True)
+                step("stale")
+                compose("stop", "-t", "5", "nats")
+                step("broker-down")
+                compose("start", "nats")
+                step("broker-up")
+                fixture(invalid=True)
+                step("invalid")
+                compose(*EXEC, "runner", "sh", "-ec", 'kill "$(cat /tmp/diagnostics.pid)"')
+                step("owner-down")
+                fixture(recovered=True)
+                start_owner()
+                step("owner-up")
+                consumer.stdin.close()
+                require(consumer.wait(timeout=10) == 0, "Diagnostics client failed")
+            finally:
+                if consumer.poll() is None:
+                    consumer.kill()
+    finally:
+        compose("down", "--volumes")
+    print("Verified live Diagnostics grants, runtime states, bounded log continuation, and broker/owner recovery.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("owner", type=Path, help=f"Clean Diagnostics owner checkout at {OWNER}")
+    parser.add_argument("sdk_revision", help="Full Git SHA of the candidate SDK")
+    parser.add_argument("--consumer-build-only", action="store_true")
+    args = parser.parse_args()
+    owner = args.owner.resolve()
+    require(command("git", "rev-parse", "HEAD", cwd=owner, capture=True).strip() == OWNER
+            and not command("git", "status", "--porcelain", cwd=owner, capture=True),
+            f"The owner checkout must be clean at {OWNER}")
+    for spec, digest in OWNER_SPECS.items():
+        require(sha256(backend_blob(owner, OWNER, f"contracts/openapi/{spec}")).hexdigest() == digest,
+                f"Diagnostics OpenAPI digest mismatch: {spec}")
+    with TemporaryDirectory(prefix="diagnostics-client-") as directory:
+        root = Path(directory)
+        exe, consumer_lock = build_http_consumer(
+            owner, OWNER, OWNER_LOCK, args.sdk_revision, root, HERE / "diagnostics_client.rs",
+            "diagnostics-client-proof", ("erp4us-diagnostics",),
+            features={"erp4us-diagnostics": ["hyper-transport"]},
+        )
+        if not args.consumer_build_only:
+            target = Path(os.environ["CARGO_TARGET_DIR"])
+            require(target.is_absolute() and (target / "debug/diagnostics").is_file(),
+                    "Set an absolute CARGO_TARGET_DIR and build the locked Diagnostics owner first")
+            rehearse(owner, root, target / "debug/diagnostics", exe)
+        require((root / "Cargo.lock").read_bytes() == consumer_lock, "Standalone consumer lock changed")
+    require((SDK / "Cargo.lock").read_bytes() == backend_blob(SDK, args.sdk_revision, "Cargo.lock"),
+            "SDK lock changed during verification")
+    require(sha256((owner / "Cargo.lock").read_bytes()).hexdigest() == OWNER_LOCK,
+            "Owner lock changed during verification")
+
+
+if __name__ == "__main__":
+    main()

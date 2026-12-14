@@ -18,8 +18,23 @@ jobs:
       - name: Verify standalone dependency resolution
         run: cargo metadata --locked --format-version 1 > /dev/null
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers -- -D warnings
-      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
+      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/hyper-transport,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers -- -D warnings
+      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/hyper-transport,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
+      - name: Rehearse exact Git SDK against the merged Diagnostics owner and JetStream
+        env:
+          BACKEND_REVISION: 52ddcc108ca29ddd1142d1aa7464d870d36015e0
+          SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          COMPOSE_PROJECT_NAME: sdk-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$PWD/target"
+          owner="$TMPDIR/backend-diagnostics"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_REVISION"
+          git -C "$owner" switch --detach FETCH_HEAD
+          cargo build --manifest-path "$owner/Cargo.toml" --locked -p diagnostics
+          python3 -B tests/integration/diagnostics_client.py "$owner" "$SDK_REVISION"
       - name: Exercise awaitable owner reads with pinned Inventory HTTP dependencies
         env:
           BACKEND_OWNER_HTTP_REVISION: dfa24ecad6dd9d2ef7d6705e67e0b1fcaa4f3888

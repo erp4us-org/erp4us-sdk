@@ -1,0 +1,22 @@
+[package]
+name = "erp4us-diagnostics"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+hyper-transport = ["dep:erp4us-owner-http", "erp4us-owner-http/hyper-transport", "dep:serde_json"]
+
+[dependencies]
+erp4us-owner-http = { workspace = true, optional = true }
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+services:
+  nats:
+    image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    environment:
+      DIAGNOSTICS_TEST_NATS_PASSWORD: ${DIAGNOSTICS_TEST_NATS_PASSWORD:?Generate a disposable test password}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        printf '%s\n' 'authorization { user: platform_diagnostics, password: $$DIAGNOSTICS_TEST_NATS_PASSWORD }' > /tmp/diagnostics.conf
+        exec nats-server -c /tmp/diagnostics.conf -js -m 8222
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+  runner:
+    image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    command: ["sleep", "infinity"]
+    environment:
+      ERP4US_DIAGNOSTICS_PROJECT: ${COMPOSE_PROJECT_NAME:?Choose an isolated test project}
+      ERP4US_IDENTITY_POLICY: /proof/identity-policy.json
+      ERP4US_ISSUER_JWKS: /proof/issuer-jwks.json
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${DIAGNOSTICS_TEST_NATS_PASSWORD:?Generate a disposable test password}
+networks:
+  default:
+    internal: true
