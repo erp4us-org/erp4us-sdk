@@ -7,10 +7,10 @@ license.workspace = true
 publish = false
 
 [features]
-hyper-transport = ["erp4us-owner-http/hyper-transport", "dep:serde_json"]
+hyper-transport = ["dep:erp4us-owner-http", "erp4us-owner-http/hyper-transport", "dep:serde_json"]
 
 [dependencies]
-erp4us-owner-http.workspace = true
+erp4us-owner-http = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 uuid.workspace = true
