@@ -185,9 +185,12 @@ pub struct LogPage {
 }
 
 fn log_records<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<LogRecord>, D::Error> {
-    let records = Vec::deserialize(deserializer)?;
+    let records: Vec<LogRecord> = Vec::deserialize(deserializer)?;
     if records.len() > LogLimit::MAX.get() {
         return Err(de::Error::custom("too many log records"));
+    }
+    if !records.iter().all(LogRecord::allowed) {
+        return Err(de::Error::custom("invalid diagnostic severity for code"));
     }
     Ok(records)
 }
@@ -207,6 +210,31 @@ pub enum LogRecord {
         severity: LogSeverity,
         code: RelayCode,
     },
+}
+
+impl LogRecord {
+    fn allowed(&self) -> bool {
+        matches!(
+            self,
+            Self::Manufacturing {
+                code: ManufacturingCode::ManufacturingListening,
+                severity: LogSeverity::Info,
+                ..
+            } | Self::Manufacturing {
+                code: ManufacturingCode::PlanReadUnavailable,
+                severity: LogSeverity::Error,
+                ..
+            } | Self::ArticleRelay {
+                code: RelayCode::RelayConnected,
+                severity: LogSeverity::Info,
+                ..
+            } | Self::ArticleRelay {
+                code: RelayCode::RelayDeliveryDelayed,
+                severity: LogSeverity::Warning,
+                ..
+            }
+        )
+    }
 }
 
 fn timestamp<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
