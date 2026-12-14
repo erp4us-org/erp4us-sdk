@@ -8,6 +8,7 @@ publish = false
 
 [features]
 hyper-transport = ["dep:erp4us-owner-http", "erp4us-owner-http/hyper-transport", "dep:serde_json"]
+restart = ["hyper-transport"]
 
 [dependencies]
 erp4us-owner-http = { workspace = true, optional = true }
