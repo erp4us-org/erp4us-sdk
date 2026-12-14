@@ -637,6 +637,45 @@ fn dispatch_posting_matches_only_the_exact_committed_pool_debit() {
 const PRODUCTION_JOURNAL: &str = include_str!("fixtures/production-journal.json");
 
 #[test]
+fn original_journal_accepts_standalone_bin_debit_and_credit_without_receipt_refs() {
+    let debit = json!({
+        "kind":"production-posting", "recorded_at":"2026-12-14T12:00:00Z",
+        "actor":"fixture-actor", "item":{"sku":"RAW-BAR","revision":null}, "unit":"EA",
+        "quantity":"-10", "warehouse_delta":"-10", "source":{"location_id":BIN},
+        "destination":null, "references":{"movement_id":MOVEMENT,"posting_id":Uuid::from_u128(104)}
+    });
+    let mut credit = debit.clone();
+    credit["item"] = json!({"sku":"CUT-BLANK","revision":"A"});
+    credit["quantity"] = json!("7");
+    credit["warehouse_delta"] = json!("7");
+    credit["destination"] = json!({"location_id":BIN});
+    credit["source"] = Value::Null;
+    credit["references"]["movement_id"] = json!(Uuid::from_u128(105));
+    let mut client = Client::new(SCOPE, |_, _| {
+        response(200, json!({"rows":[debit, credit], "next_after":null}))
+    })
+    .unwrap();
+    let page = client
+        .journal(WAREHOUSE, &JournalBrowse::default())
+        .unwrap();
+    assert_eq!(page.rows.len(), 2);
+    for (row, expected) in page.rows.into_iter().zip([debit, credit.clone()]) {
+        assert!(row.production_bin_debit().is_none());
+        assert_eq!(serde_json::to_value(row).unwrap(), expected);
+    }
+
+    credit["destination"]["warehouse_id"] = json!(WAREHOUSE);
+    let mut client = Client::new(SCOPE, |_, _| {
+        response(200, json!({"rows":[credit], "next_after":null}))
+    })
+    .unwrap();
+    assert!(matches!(
+        client.extended_journal(WAREHOUSE, &JournalBrowse::default()),
+        Err(ClientError::InvalidResponse)
+    ));
+}
+
+#[test]
 fn production_journal_preserves_both_receipt_debits_and_the_separate_pool_rows() {
     let expected: Value = serde_json::from_str(PRODUCTION_JOURNAL).unwrap();
     let mut transport = erp4us_owner_http::ScopedTransport::new(

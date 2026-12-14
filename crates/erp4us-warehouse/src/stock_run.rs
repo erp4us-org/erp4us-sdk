@@ -55,9 +55,7 @@ impl StockRunPosting {
             if quantity > 0 {
                 credits += 1;
             }
-            Item::validate_identity(&movement.sku, movement.revision.as_deref()).is_ok()
-                && movement.sku.len() <= 32
-                && !matches!(movement.revision.as_deref(), Some("." | ".."))
+            valid_stock_run_item(&movement.sku, movement.revision.as_deref())
                 && Each::is_posting_quantity(quantity.unsigned_abs())
                 && (quantity < 0 || movement.revision.is_some())
                 && ids.insert(movement.movement_id)
@@ -82,6 +80,7 @@ where
     /// stock-run read and post grants and independently reads Manufacturing
     /// evidence on first posting. Read back after an uncertain result, and
     /// retain the original run ID, scope and verified actor for deliberate replay.
+    /// The transport must support a bodyless POST (Hyper `Peer::send_scoped`).
     pub async fn post_stock_run(
         &self,
         run: Uuid,
@@ -90,6 +89,9 @@ where
             .await
             .map(|(status, posting)| ReservationOutcome::from_response(status, posting))
             .map_err(|error| match error {
+                ClientError::Owner(OwnerError::UnexpectedStatus(408)) => {
+                    ClientError::Owner(OwnerError::RequestTimeout)
+                }
                 ClientError::Transport(_)
                 | ClientError::Owner(OwnerError::Unavailable | OwnerError::UnexpectedStatus(_))
                 | ClientError::ResponseMetadata(_)
@@ -120,6 +122,12 @@ where
             .then_some((status, posting))
             .ok_or(ClientError::InvalidResponse)
     }
+}
+
+pub(crate) fn valid_stock_run_item(sku: &str, revision: Option<&str>) -> bool {
+    sku.len() <= 32
+        && !matches!(revision, Some("." | ".."))
+        && Item::validate_identity(sku, revision).is_ok()
 }
 
 fn posting_path(run: Uuid) -> Result<String, ValidationError> {

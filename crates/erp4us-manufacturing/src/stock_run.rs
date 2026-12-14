@@ -5,7 +5,7 @@ use crate::{
 };
 use erp4us_owner_http::{Method, Request, ResponseWithMetadata, Uuid};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, num::NonZeroI64};
+use std::{future::Future, num::NonZeroU64};
 
 /// Measured whole-EA actuals against one released authored BOM. The warehouse
 /// and bin identify the intended posting position; recording never posts stock.
@@ -13,7 +13,7 @@ use std::{future::Future, num::NonZeroI64};
 pub struct StockRunActuals {
     pub sku: String,
     pub revision: String,
-    pub bom_version: NonZeroI64,
+    pub bom_version: NonZeroU64,
     #[serde(deserialize_with = "run_id")]
     pub warehouse_id: Uuid,
     #[serde(deserialize_with = "run_id")]
@@ -64,7 +64,7 @@ impl StockRunActuals {
     fn validate(&self) -> Result<(), InputError> {
         client::check_sku(&self.sku)?;
         client::check_revision(&self.revision)?;
-        if self.bom_version.get() < 1 {
+        if i64::try_from(self.bom_version.get()).is_err() {
             return Err(InputError::BomVersion);
         }
         if self.warehouse_id.is_nil() || self.location_id.is_nil() {

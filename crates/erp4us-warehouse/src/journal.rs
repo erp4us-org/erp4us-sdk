@@ -1,7 +1,9 @@
 use crate::{
     Each, Item, LayoutRevision, Page, Unit, ValidationError,
     browse::{Continuation, WirePage, check_limit, valid_stock_cursor},
-    check, check_id, id, nullable_id, valid_name,
+    check, check_id, id, nullable_id,
+    stock_run::valid_stock_run_item,
+    valid_name,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -419,8 +421,9 @@ impl ExtendedMovement {
                 direction
                     && Each::is_posting_quantity(self.quantity.get().unsigned_abs())
                     && self.warehouse_delta == self.quantity
-                    && matches!(&self.item, MovementItem::Catalog { revision, .. }
-                        if self.quantity.get() < 0 || revision.is_some())
+                    && matches!(&self.item, MovementItem::Catalog { sku, revision }
+                        if valid_stock_run_item(sku, revision.as_deref())
+                            && (self.quantity.get() < 0 || revision.is_some()))
             }
             Standard(ProductionPosting) if source.is_some_and(|bin| bin.location_id.is_some()) => {
                 self.production_bin_debit().is_some()

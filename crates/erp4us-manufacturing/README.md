@@ -212,3 +212,21 @@ this SDK HTTP proof.
 
 [run-owner]: https://github.com/erp4us-org/erp4us/blob/167fd072d1d9a66a45126f02c9aa65ccb6281b2d/contracts/openapi/manufacturing-v1.yaml#L119
 [ui-adapter]: https://github.com/erp4us-org/erp4us-ui/blob/main/src/bom-revision-api.ts
+## Standalone stock runs
+
+`AsyncClient::record_stock_run_completion` records `StockRunActuals` against
+an exact released authored BOM SKU, revision and version. Supply a new run UUID
+for each physical batch, the intended warehouse and bin, positive whole-EA
+planned/good output and direct input quantities, and the explicit unexplained
+shortfall (including `"0"`). Input revisions are explicit: `null` for a raw
+leaf, the pinned revision for a stocked intermediate. Manufacturing validates
+the released definition and freezes the Master Data unit-role pins.
+
+The [owner's v1.2 contract](https://github.com/erp4us-org/erp4us/blob/96a72d3513296801d413fc08d0e83414b1d00db9/contracts/openapi/manufacturing-v1.yaml)
+requires `manufacturing.stock-run.read` and `manufacturing.stock-run.complete`
+to record, and `master-data.article-unit-roles.read` on the first attempt.
+`stock_run_completion` recovers the saved scoped actuals with the read grant.
+After an uncertain write, read by run UUID; if deliberately replaying, use the
+same UUID, actuals, verified actor and scope. No stock has been posted by
+Manufacturing. Use the [separate Inventory operation](../erp4us-warehouse/README.md#standalone-stock-run-posting)
+to post stock and recover journal references.

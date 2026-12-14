@@ -68,6 +68,8 @@ pub enum OwnerError {
     LegacyReservation,
     PayloadTooLarge,
     UnsupportedMediaType,
+    /// Inventory rejected an incomplete stock-run request body before posting.
+    RequestTimeout,
     Unavailable,
     UnexpectedStatus(u16),
 }
