@@ -63,7 +63,8 @@ def rehearse(owner, root, owner_exe, client_exe):
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     require(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project)
             and project not in {"erp4us", "erp4us-preview"}, "Set an isolated COMPOSE_PROJECT_NAME")
-    environment = dict(os.environ, DIAGNOSTICS_TEST_NATS_PASSWORD=token_hex(24))
+    # NATS parses environment values as config tokens; use an alphabetic prefix.
+    environment = dict(os.environ, DIAGNOSTICS_TEST_NATS_PASSWORD=f"fixture-{token_hex(24)}")
 
     def compose(*args):
         subprocess.run([*COMPOSE, *args], env=environment, check=True, timeout=90)
