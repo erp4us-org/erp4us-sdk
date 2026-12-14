@@ -4,8 +4,8 @@ use crate::ObservationWindow;
 use serde::{Deserialize, Deserializer, de};
 use std::time::Duration;
 
-const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
-const MAX_RUNTIME_FRESHNESS_MS: u64 = 30_000;
+pub(crate) const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
+pub(crate) const MAX_RUNTIME_FRESHNESS_MS: u64 = 30_000;
 
 /// A point-in-time scan. Use `state_at` again before presenting retained data.
 #[derive(Deserialize)]

@@ -250,7 +250,7 @@ fn observation_window(observed: u64, expires: u64) -> Result<ObservationWindow, 
     ObservationWindow::ten_seconds(observed, expires).ok_or("invalid observation timestamps")
 }
 
-fn service_id(id: &str) -> bool {
+pub(crate) fn service_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     id.len() <= 63
         && bytes.next().is_some_and(|b| b.is_ascii_lowercase())

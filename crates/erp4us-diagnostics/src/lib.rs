@@ -1,6 +1,7 @@
 //! Platform observations from Diagnostics, with separately opt-in restart support.
 
 mod catalog;
+pub mod configured;
 mod health;
 mod nats;
 mod observation;
