@@ -209,6 +209,49 @@ fn preview_rejects_mismatched_response_evidence() {
 }
 
 #[test]
+fn unmatched_preview_has_no_line_or_current_state() {
+    let order = LINE.purchase_order_id;
+    let text = paste();
+    let mut unmatched = preview();
+    unmatched["current_confirmation"] = Value::Null;
+    unmatched["review"]["resolution"] = json!({"status": "no_match"});
+    let result = resolve(
+        client(|_| reply(200, &unmatched)).preview_supplier_confirmation(PLAN, order, &text),
+    )
+    .unwrap();
+    assert!(matches!(
+        result.review.resolution,
+        ConfirmationResolution::NoMatch {}
+    ));
+    assert_eq!(result.current_confirmation, None);
+
+    unmatched["review"]["resolution"]["line"] = preview()["review"]["resolution"]["line"].clone();
+    assert!(matches!(
+        resolve(
+            client(|_| reply(200, &unmatched)).preview_supplier_confirmation(PLAN, order, &text)
+        ),
+        Err(Error::Read(ReadError::InvalidResponse)),
+    ));
+
+    unmatched["review"]["resolution"] = json!({"status": "incomplete_references"});
+    unmatched["review"]["extracted"]["purchase_line_id"] =
+        json!({"status": "invalid", "value": null, "source_lines": [3]});
+    let text = text.replace(&LINE.purchase_line_id.to_string(), "unknown");
+    let result = resolve(
+        client(|_| reply(200, &unmatched)).preview_supplier_confirmation(PLAN, order, &text),
+    )
+    .unwrap();
+    assert!(matches!(
+        result.review.resolution,
+        ConfirmationResolution::IncompleteReferences {}
+    ));
+    assert_eq!(
+        result.review.extracted.purchase_line_id.status,
+        FieldStatus::Invalid
+    );
+}
+
+#[test]
 fn command_is_one_explicit_exchange_and_replay_preserves_provenance() {
     let mut command = command();
     for has_source in [true, false] {

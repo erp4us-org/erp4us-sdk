@@ -246,7 +246,11 @@ where
             .map_err(Error::Transport)?;
         let status = response.response.status;
         if !accepted.contains(&status) {
-            return Err(ReadError::Owner(owner_error(status)).into());
+            let error = match status {
+                409 => OwnerError::Conflict,
+                status => owner_error(status),
+            };
+            return Err(ReadError::Owner(error).into());
         }
         let result = response
             .decode_no_store_json(limit)
@@ -281,7 +285,6 @@ fn owner_error(status: u16) -> OwnerError {
         401 => OwnerError::Unauthorized,
         403 => OwnerError::Forbidden,
         404 => OwnerError::NotFound,
-        409 => OwnerError::Conflict,
         503 => OwnerError::Unavailable,
         status => OwnerError::UnexpectedStatus(status),
     }

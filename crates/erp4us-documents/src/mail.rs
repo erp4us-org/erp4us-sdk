@@ -1,8 +1,11 @@
 use crate::{
     Client, Error, MediaType, ROOT, ScopedEvidence, Sha256, Version, types::non_nil_uuid,
-    validate_id, validate_revision, write_request,
+    validate_id, validate_revision,
 };
-use erp4us_owner_http::{Method, hyper_transport::RequestBody};
+use erp4us_owner_http::{
+    Method,
+    hyper_transport::{BoundedRequest, RequestBody},
+};
 use serde::{Deserialize, Deserializer};
 use std::{
     fmt,
@@ -81,7 +84,12 @@ impl Client<'_> {
         );
         let (_, wire): (_, Evidence) = self
             .json_bounded(
-                write_request(Method::Get, path, RequestBody::Empty),
+                BoundedRequest {
+                    method: Method::Get,
+                    path,
+                    query: None,
+                    body: RequestBody::Empty,
+                },
                 &[200],
                 MAX_REPLY_BYTES,
             )

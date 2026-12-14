@@ -151,8 +151,8 @@ impl<T> Field<T> {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConfirmationResolution {
-    IncompleteReferences,
-    NoMatch,
+    IncompleteReferences {},
+    NoMatch {},
     Matched {
         line: ConfirmationLine,
         #[serde(deserialize_with = "Option::deserialize")]
@@ -250,8 +250,8 @@ impl ConfirmationPreview {
             &self.current_confirmation,
             references,
         ) {
-            (ConfirmationResolution::NoMatch, None, (Some(_), Some(_), Some(_))) => Ok(()),
-            (ConfirmationResolution::IncompleteReferences, None, refs)
+            (ConfirmationResolution::NoMatch {}, None, (Some(_), Some(_), Some(_))) => Ok(()),
+            (ConfirmationResolution::IncompleteReferences {}, None, refs)
                 if !matches!(refs, (Some(_), Some(_), Some(_))) =>
             {
                 Ok(())
