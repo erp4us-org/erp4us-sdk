@@ -35,7 +35,7 @@ version identifiers where the operation provides a reference to compare.
   a `NewVersion` target, the file name, declared MIME type, nonzero byte count
   and `Sha256::digest(&bytes)`. Save this declaration and the upload ID once
   known. `stage` distinguishes `Write::Created` (201) and `Write::Replayed`
-  (200). Documents can normalize text and applies its own content and
+  (200). Documents can normalize metadata and applies its own content and
   attachment policy. The client sends the original declaration on each
   caller-directed replay.
 - `put_content` takes exact `Bytes`, checks size and SHA-256 against the scoped
@@ -134,6 +134,13 @@ preserve the original bytes. Hash the bytes you will send, without normalizing
 line endings, and download as an attachment. Neither client nor owner extracts
 MIME parts, MSG body streams or attachments in this workflow.
 
+The existing owner HTTP adapter buffers binary PUTs, limits collected frames
+even without `Content-Length`, and applies one deadline to the exchange. For
+redemption, the client uses the verified version size as the response limit
+and checks the complete hash before releasing evidence bytes. This path
+supports the owner's mail sizes with a suitable caller cap; it has no
+streaming download API.
+
 For example, attach the same original EML to a saved supplier quotation and
 an issued v1 purchase order:
 
@@ -163,6 +170,11 @@ does not identify the same record across the two kinds. The `sales-quotation`,
 `sales-order`, `partner` and `stock-run-completion` kinds use their own saved
 record IDs and owner checks. The pinned owner does not map exact-v2 purchase
 orders, partial Sales orders, measured runs or composite identities.
+
+[Backend #623](https://github.com/erp4us-org/erp4us/issues/623) tracks
+supplier mail review separately. The reusable input from this client is the
+authorized immutable version and its verified original bytes; the client
+does not interpret them as a supplier confirmation.
 
 ## Check a reference at its owner
 
@@ -200,15 +212,23 @@ The existing SDK `documents-storage-owner` job also runs
 [`documents_client.py`](../../tests/integration/documents_client.py) on the
 exact SDK head. The disposable downstream Cargo project resolves both the
 client and transport from that Git SHA and verifies its reconciled lock.
-The pinned Backend owner builds with its original lock. With the owner's
-existing synthetic identity, Master Data, MongoDB and Garage fixtures, the
-loopback relay loses already accepted stage, PUT and finalize responses.
-Typed readback and replay recover one release, and a subsequent version leaves
-the first version and bytes intact. The proof also exercises the real Article
-read/attach split, multi-reference link and revision changes, scoped categories,
-directory and audit paging, tenant/organization denials and owner-decided grant
-expiry. Synthetic transport tests exercise an arbitrary configured kind without
-claiming a new live Backend contract.
+The [pinned Backend merge](https://github.com/erp4us-org/erp4us/commit/d027023e9a5d4267bcf15277a49b131dd7ab196d)
+builds with its original lock. The rehearsal reuses the owner's synthetic
+identity, Sales and Procurement fixtures with real Master Data, MongoDB and
+Garage. The loopback relay loses already accepted stage, PUT and finalize
+responses for both a PDF and an EML. Typed readback and replay recover one
+release for each. The mail has commercial links to saved Sales and supplier
+quotations, a Sales order and an issued v1 purchase order; both supplier quote
+namespaces are exercised. A synthetic bounded MSG becomes version 2. The
+client verifies immutable versions, exact bytes and SHA-256 for both formats,
+and observes the owner's rejections for malformed mail, an oversized MSG and
+a stale replacement. It also exercises owner attach denial and exclusion when
+one reference is unreadable.
+
+The PDF proof still exercises real Article authorization, link and revision
+changes, scoped categories, directory and audit paging, tenant/organization
+denials and grant expiry. The MSG fixture establishes compatibility with the
+bounded synthetic Outlook format, without a desktop export corpus.
 
 To reproduce, fetch the exact Backend pin in a disposable local repository,
 install `tests/contracts/requirements.txt`, and run on an isolated Docker
