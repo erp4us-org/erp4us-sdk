@@ -441,8 +441,8 @@ resolution without starting any owners.
 
 The existing `manufacturing-run-owner` job also runs the
 [measured-run consumer](tests/integration/measured_runs.py) against [Backend
-#607](https://github.com/erp4us-org/erp4us/pull/607) at
-`ea59b7068ccd871191153b1f1d27110fef7ed14c`. The consumer uses the exact SDK
+#609](https://github.com/erp4us-org/erp4us/pull/609) at
+`d0c4e88069969751f74138737a77c87ec30e4d1d`. The consumer uses the exact SDK
 Git revision, checks scoped v2 responses against the pinned OpenAPI schemas,
 and runs real Manufacturing, Inventory and Master Data with signed synthetic
 actors and disposable MongoDB. It reconciles 100 KG into 70 KG good output,
@@ -451,6 +451,14 @@ intermediate and residue in a second run. It verifies held stock, insufficient
 free-stock rollback, scope denials, seven immutable physical movements, and
 recovery after a deliberately discarded committed reply and owner restart.
 Only opening stock is seeded; all run movements are written by Inventory.
+
+The same consumer exercises the [v2 planning calls](crates/erp4us-manufacturing/README.md#planned-yield-and-gross-kg-input)
+on a single-input definition: 70 KG → 100 KG, 71 KG → 101.5 KG, and a
+0.125 KG frozen input step after the Article changes to 0.25 KG. It checks
+multi-input rejection, invalid yields and targets, scope and grant denials,
+overflow, and recovery after discarding a committed yield response. It
+compares stored planning, actuals, balances and movement data to verify
+that preview has no durable effects.
 
 Use the whole-EA rehearsal commands above with that owner revision and run
 `python -B tests/integration/measured_runs.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"`.

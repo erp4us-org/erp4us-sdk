@@ -1,7 +1,7 @@
 use erp4us_manufacturing::{
-    AsyncClient as Manufacturing, Error, MeasuredDefinition, MeasuredItem, MeasuredRunActuals,
-    MeasuredRunCompletion, ProductionRunError, ReleaseMeasuredDefinition, RunConflict,
-    RunWriteOutcome,
+    AsyncClient as Manufacturing, Error, KgQuantity, MeasuredDefinition, MeasuredItem,
+    MeasuredRunActuals, MeasuredRunCompletion, PlannedYield, ProblemCode, ProductionRunError,
+    ReleaseMeasuredDefinition, RunConflict, RunWriteOutcome,
 };
 use erp4us_owner_http::{
     AsyncScopedTransport, Scope,
@@ -34,6 +34,17 @@ enum Action {
         sku: String,
         revision: String,
     },
+    SetYield {
+        sku: String,
+        revision: String,
+        intent: YieldIntent,
+        #[serde(default)]
+        discard_reply: bool,
+    },
+    Preview {
+        definition: MeasuredDefinition,
+        intent: PreviewIntent,
+    },
     Record {
         run: Uuid,
         definition: MeasuredDefinition,
@@ -56,16 +67,36 @@ enum Action {
     },
 }
 
+#[derive(Deserialize)]
+struct YieldIntent {
+    planned_yield: String,
+}
+
+#[derive(Deserialize)]
+struct PreviewIntent {
+    target_output: KgQuantity,
+}
+
 type Reply = Result<Value, Box<dyn std::error::Error>>;
+const DISCARDED_YIELD: &str = "fixture discarded committed yield response";
 
 fn manufacturing_error<E: 'static>(error: Error<E>) -> Reply {
-    let status = match error {
-        Error::Forbidden => 403,
-        Error::NotFound => 404,
-        Error::Rejected(_) => 422,
+    let (status, problem) = match error {
+        Error::Forbidden => (403, None),
+        Error::NotFound => (404, None),
+        Error::Conflict(problem) => (409, problem),
+        Error::Rejected(problem) => (422, problem),
         Error::InvalidInput(field) => return Ok(json!({"invalid": format!("{field:?}")})),
         _ => return Err(Box::new(error)),
     };
+    if let Some(code) = problem.and_then(|problem| match problem.code {
+        ProblemCode::PlannedYieldNotConfigured => Some("planned_yield_not_configured"),
+        ProblemCode::UnsupportedPlannedYield => Some("unsupported_planned_yield"),
+        ProblemCode::GrossInputOutOfRange => Some("gross_input_out_of_range"),
+        _ => None,
+    }) {
+        return Ok(json!({"status": status, "code": code}));
+    }
     Ok(json!({"status": status}))
 }
 
@@ -103,9 +134,29 @@ async fn run(input: Operation) -> Reply {
             ..
         }
     );
+    let discard_yield = matches!(
+        &input.action,
+        Action::SetYield {
+            discard_reply: true,
+            ..
+        }
+    );
     let manufacturing = Manufacturing::with_transport(AsyncScopedTransport::new(
         input.scope,
-        |scope, request, max_bytes| peer.send(&bearer, scope, request, max_bytes, &[200, 201, 409]),
+        |scope, request, max_bytes| {
+            let peer = &peer;
+            let bearer = &bearer;
+            async move {
+                let response = peer
+                    .send(bearer, scope, request, max_bytes, &[200, 201, 409, 422])
+                    .await
+                    .map_err(|_| "fixture Manufacturing exchange failed")?;
+                if discard_yield && response.response.status == 201 {
+                    return Err(DISCARDED_YIELD);
+                }
+                Ok(response)
+            }
+        },
     ));
     let warehouse = Warehouse::with_transport(AsyncScopedTransport::new(
         input.scope,
@@ -148,6 +199,41 @@ async fn run(input: Operation) -> Reply {
                 Err(error) => manufacturing_error(error),
             }
         }
+        Action::SetYield {
+            sku,
+            revision,
+            intent,
+            ..
+        } => {
+            let planned_yield = match PlannedYield::parse(&intent.planned_yield) {
+                Ok(yield_ratio) => yield_ratio,
+                Err(error) => return manufacturing_error::<&str>(Error::InvalidInput(error)),
+            };
+            let outcome = manufacturing
+                .set_measured_planned_yield(&sku, &revision, planned_yield)
+                .await;
+            match outcome {
+                Ok(RunWriteOutcome::Created(value)) => {
+                    Ok(json!({"status": 201, "body": {"planned_yield": value}}))
+                }
+                Ok(RunWriteOutcome::Replayed(value)) => {
+                    Ok(json!({"status": 200, "body": {"planned_yield": value}}))
+                }
+                Err(ProductionRunError::Uncertain(Error::Transport(DISCARDED_YIELD)))
+                    if discard_yield =>
+                {
+                    Ok(json!({"uncertain": true}))
+                }
+                Err(error) => manufacturing_write::<PlannedYield, _>(Err(error)),
+            }
+        }
+        Action::Preview { definition, intent } => match manufacturing
+            .preview_measured_requirements(&definition, intent.target_output)
+            .await
+        {
+            Ok(body) => Ok(json!({"status": 200, "body": body})),
+            Err(error) => manufacturing_error(error),
+        },
         Action::Record {
             run,
             definition,

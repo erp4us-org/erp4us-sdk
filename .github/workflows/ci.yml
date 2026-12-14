@@ -425,12 +425,12 @@ jobs:
           git -C "$owner" switch --detach FETCH_HEAD
           cargo build --manifest-path "$owner/Cargo.toml" --locked -p manufacturing -p inventory -p master-data
           python -B tests/integration/stock_runs.py "$owner" "$SDK_REVISION"
-      - name: "Rehearse exact Git SDK measured KG runs against Backend #607"
+      - name: "Rehearse exact Git SDK measured planning and KG runs against Backend #609"
         run: |
           export TMPDIR="$RUNNER_TEMP"
           export CARGO_TARGET_DIR="$TMPDIR/manufacturing-target"
           owner="$TMPDIR/backend-measured-runs"
-          revision=ea59b7068ccd871191153b1f1d27110fef7ed14c
+          revision=d0c4e88069969751f74138737a77c87ec30e4d1d
           git init -q "$owner"
           git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$revision"
           git -C "$owner" switch --detach FETCH_HEAD
