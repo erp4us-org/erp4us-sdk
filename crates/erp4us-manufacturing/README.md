@@ -1,8 +1,7 @@
 # Manufacturing client
 
 `erp4us-manufacturing` is an opt-in Rust binding for the revision-aware routes in
-the [Manufacturing v1.1.0 OpenAPI](https://github.com/erp4us-org/erp4us/blob/5960c766a05e2732095e2a0a5d996a8a58a6ffbf/contracts/openapi/manufacturing-v1.yaml),
-from [Backend #546](https://github.com/erp4us-org/erp4us/pull/546).
+the [Manufacturing v1.1.0 OpenAPI](https://github.com/erp4us-org/erp4us/blob/c9e5d5653bb29df4b6a894fb6050cd4ca27bf31f/contracts/openapi/manufacturing-v1.yaml).
 Manufacturing owns the contract and business rules. Existing legacy
 `/bom-revisions` and `/requirements:preview` consumers need no migration.
 Use an exact reviewed SDK Cargo Git `rev` and commit the consumer lockfile
@@ -19,15 +18,16 @@ Bound connect and total exchange deadlines and response sizes; disable
 redirects, caching and automatic write retries. Manufacturing enforces grants
 and verifies the scope; the SDK scope is only a selector.
 
-Async callers can use `AsyncClient::with_transport(AsyncScopedTransport::new(
-scope, send))` for the four BOM reads and the [production-run operations](#production-runs).
-The adapter receives the shared
-`erp4us_owner_http::Request` and the response byte ceiling before collection.
-It returns `ResponseWithMetadata`; preserve each initial `Content-Type` header
-separately. A successful response must have exactly one `application/json`.
-Preserve non-success status codes and bounded problem bodies so callers can
-read evidence such as the revisions in `ambiguous_revision`. Use the existing
-synchronous client for BOM authoring.
+Async callers can use the same `AsyncClient` for BOM reads, draft authoring
+and [production runs](#production-runs). To include authoring, use
+`AsyncScopedTransport::with_requests(scope, send)` with an adapter accepting
+`erp4us_manufacturing::Request`. Existing BOM read and production-run adapters
+using `AsyncScopedTransport::new` continue to work. The adapter receives the
+response byte ceiling before collection. It returns `ResponseWithMetadata`;
+preserve each initial `Content-Type` header separately. Successful JSON
+operations require exactly one `application/json` header; discard returns
+`204` with no body. Preserve non-success status codes and bounded problem
+bodies for evidence such as `stale_revision` and `ambiguous_revision`.
 
 | Client operations | Owner grants and behavior |
 | --- | --- |
@@ -54,8 +54,12 @@ edits, discard and release use the version being edited; DELETE routes put it
 in the query. Validation inspects a draft without changing it and returns the
 inspected version. At the pinned revision it does not read a version from the
 request body, so `validate_draft` sends no body. Release checks the version and
-revalidates. A timeout or unusable response does not establish whether a write
-committed; read the pin before choosing another write.
+revalidates. A transport failure, cancellation, unavailable owner or unusable
+success reply leaves the write uncertain. Read the exact pin with `detail`
+under the same verified scope and compare its version, state and edited
+fields before deciding on another write. A missing or unchanged pin can
+race a still-running commit. The SDK performs one call and never retries or
+reads back automatically.
 
 Handle authorization, missing records, conflicts and rejections separately.
 Structured `400`, `409` and `422` problems retain the owner's code and issues (including candidate
@@ -95,19 +99,19 @@ for this query position; it is distinct from a missing revision or a scope denia
 1. In a Rust consumer for the owner routes, enable `hyper-transport` on the
    pinned `erp4us-owner-http` dependency and bind a peer to the configured
    internal Manufacturing address. Use the original verified bearer and
-   selected scope. Unlike Inventory's gross preview, these reads need
-   structured `400`, `409` and `422` bodies as well as `200`; pass the supplied
-   byte cap for all four. An oversized body returns a transport error and
+   selected scope. For BOM authoring and reads use `send_scoped` and retain
+   `200`, `201`, `400`, `409` and `422` bodies within the supplied byte cap.
+   An oversized body returns a transport error and
    cannot provide problem evidence.
 
    ```rust
    let peer = erp4us_owner_http::hyper_transport::Peer::new(
        manufacturing_address, manufacturing_host, owner_deadline,
    )?;
-   let transport = erp4us_manufacturing::AsyncScopedTransport::new(
+   let transport = erp4us_manufacturing::AsyncScopedTransport::with_requests(
        scope,
        |scope, request, max_bytes| {
-           peer.send(&verified_bearer, scope, request, max_bytes, &[200, 400, 409, 422])
+           peer.send_scoped(&verified_bearer, scope, request, max_bytes, &[200, 201, 400, 409, 422])
        },
    );
    let bom = erp4us_manufacturing::AsyncClient::with_transport(transport);
@@ -116,6 +120,10 @@ for this query position; it is distinct from a missing revision or a scope denia
        let next = bom.directory(&filters, Some(cursor)).await?;
        // Render the next page, scoped to the same selection.
    }
+   let draft = bom.create_draft(&command).await?;
+   let report = bom.validate_draft(&draft.summary.sku, &draft.summary.revision).await?;
+   // Present the report; send an explicit release only after approval,
+   // with VersionToken { expected_version: report.version }.
    ```
 
 2. Keep the selected SKU and revision separate, and pass both to
@@ -130,7 +138,7 @@ for this query position; it is distinct from a missing revision or a scope denia
 3. Use the reviewed SDK Git SHA and commit the consumer lockfile. Verify the
    exact source with `cargo metadata --locked --format-version 1`, then run
    the adopting consumer's tests against the configured owner, including a
-   scoped denial and an empty result. Roll back the call site and its pin/lock
+   scoped denial and a stale edit. Roll back the call site and its pin/lock
    together; there is no data migration.
 
 Shared [synthetic wire fixtures](../../contracts/examples/manufacturing-bom-structure.json)
@@ -140,6 +148,11 @@ exercise the Rust client and are checked against the exact owner blobs by
 covers the owner separately. Consumer coordination is tracked in
 [Backend #438](https://github.com/erp4us-org/erp4us/issues/438) and
 [Backend #511](https://github.com/erp4us-org/erp4us/issues/511).
+The [locked BOM authoring rehearsal](../../tests/integration/manufacturing_bom.py)
+uses the exact candidate SDK with real Manufacturing, Master Data and a
+disposable Mongo replica set. It exercises scoped create/copy, line and
+property edits, stale conflicts, validation, release/readback, discard and
+denials through the same bounded peer.
 
 ## Production runs
 

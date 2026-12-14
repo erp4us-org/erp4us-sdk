@@ -401,6 +401,13 @@ jobs:
           git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_REVISION"
           python -m pip install -r tests/contracts/requirements.txt
           python -B tests/integration/manufacturing_runs.py "$owner" "$SDK_REVISION"
+      - name: Rehearse exact Git SDK BOM authoring against Manufacturing and Master Data
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/manufacturing-target"
+          owner="$TMPDIR/backend-manufacturing"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git c9e5d5653bb29df4b6a894fb6050cd4ca27bf31f
+          python -B tests/integration/manufacturing_bom.py "$owner" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30

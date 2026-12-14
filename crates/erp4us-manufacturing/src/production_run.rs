@@ -184,9 +184,10 @@ impl<E> fmt::Debug for ProductionRunError<E> {
 
 impl<E> std::error::Error for ProductionRunError<E> {}
 
-impl<T, F, E> AsyncClient<T>
+impl<T, M, F, E> AsyncClient<T, M>
 where
-    T: Fn(Scope, Request, usize) -> F,
+    T: Fn(Scope, Request<M>, usize) -> F,
+    M: From<Method>,
     F: Future<Output = Result<ResponseWithMetadata, E>>,
 {
     pub async fn production_run_release(
@@ -290,7 +291,7 @@ where
             .map_err(|_| Error::Encode)?;
         let response = self
             .transport
-            .send(request, MAX_RESPONSE_BYTES)
+            .send(request.with_method(Method::Get.into()), MAX_RESPONSE_BYTES)
             .await
             .map_err(Error::Transport)?;
         if response.response.status != 200 {
@@ -313,7 +314,7 @@ where
             .map_err(|_| ProductionRunError::Request(Error::Encode))?;
         let response = self
             .transport
-            .send(request, MAX_RESPONSE_BYTES)
+            .send(request.with_method(Method::Post.into()), MAX_RESPONSE_BYTES)
             .await
             .map_err(|error| ProductionRunError::Uncertain(Error::Transport(error)))?;
         let status = response.response.status;

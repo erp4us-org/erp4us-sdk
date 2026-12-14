@@ -233,7 +233,7 @@ impl Peer {
         &self,
         bearer: &HeaderValue,
         scope: Option<Scope>,
-        request: Request<ScopedMethod>,
+        request: Request<impl Into<ScopedMethod>>,
     ) -> Result<HttpRequest<Full<Bytes>>, Error> {
         let body = request.body.map_or(RequestBody::Empty, RequestBody::Json);
         self.bounded_request(

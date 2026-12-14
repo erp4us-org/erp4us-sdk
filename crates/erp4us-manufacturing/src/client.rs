@@ -8,6 +8,8 @@ use erp4us_owner_http::{Method as HttpMethod, Request as HttpRequest, ResponseWi
 use serde::{Serialize, de::DeserializeOwned};
 use std::{future::Future, num::NonZeroU64};
 
+pub use erp4us_owner_http::ScopedMethod as Method;
+
 const BOMS: &str = "/v1/manufacturing/boms";
 const EXPLOSIONS: &str = "/v1/manufacturing/explosions";
 const WHERE_USED: &str = "/v1/manufacturing/where-used";
@@ -19,16 +21,6 @@ const MAX_WHERE_USED_CURSOR_BYTES: usize = MAX_DEPTH * (2 * MAX_IDENTIFIER_BYTES
 
 /// Apply this ceiling while collecting an HTTP response as well as at decode.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Method {
-    Get,
-    Post,
-    Put,
-    Patch,
-    Delete,
-}
 
 pub type Request = erp4us_owner_http::Request<Method>;
 
@@ -78,13 +70,7 @@ where
     }
 
     pub fn create_draft(&mut self, command: &CreateDraft) -> Result<BomDetail, Error<E>> {
-        check_sku(&command.sku)
-            .and_then(|()| check_revision(&command.revision))
-            .map_err(Error::InvalidInput)?;
-        let detail = self.json(Method::Post, BOMS.into(), Some(command), 201)?;
-        Self::check_pin(&detail, &command.sku, &command.revision)?;
-        Self::check_state(&detail, BomStatus::Draft, Some(1))?;
-        Ok(detail)
+        self.write(DraftDetail::create(command)?)
     }
 
     pub fn update_properties(
@@ -93,11 +79,7 @@ where
         revision: &str,
         command: &DraftProperties,
     ) -> Result<BomDetail, Error<E>> {
-        let path = bom_path(sku, revision)?;
-        let detail = self.json(Method::Patch, path, Some(command), 200)?;
-        Self::check_pin(&detail, sku, revision)?;
-        Self::check_change(&detail, BomStatus::Draft, command.expected_version)?;
-        Ok(detail)
+        self.write(DraftDetail::properties(sku, revision, command)?)
     }
 
     pub fn set_line(
@@ -107,11 +89,7 @@ where
         component: &str,
         command: &LineChange,
     ) -> Result<BomDetail, Error<E>> {
-        let path = Self::line_path(sku, revision, component)?;
-        let detail = self.json(Method::Put, path, Some(command), 200)?;
-        Self::check_pin(&detail, sku, revision)?;
-        Self::check_change(&detail, BomStatus::Draft, command.expected_version)?;
-        Ok(detail)
+        self.write(DraftDetail::set_line(sku, revision, component, command)?)
     }
 
     pub fn remove_line(
@@ -121,11 +99,7 @@ where
         component: &str,
         version: VersionToken,
     ) -> Result<BomDetail, Error<E>> {
-        let path = Self::line_path(sku, revision, component)?;
-        let detail = self.json(Method::Delete, path, Some(&version), 200)?;
-        Self::check_pin(&detail, sku, revision)?;
-        Self::check_change(&detail, BomStatus::Draft, version.expected_version)?;
-        Ok(detail)
+        self.write(DraftDetail::remove_line(sku, revision, component, version)?)
     }
 
     pub fn discard_draft(
@@ -134,8 +108,7 @@ where
         revision: &str,
         version: VersionToken,
     ) -> Result<(), Error<E>> {
-        let path = bom_path(sku, revision)?;
-        self.send(Method::Delete, path, Some(&version), 204)?;
+        self.send(discard_request(sku, revision, version)?, 204)?;
         Ok(())
     }
 
@@ -146,8 +119,7 @@ where
         sku: &str,
         revision: &str,
     ) -> Result<ValidationReport, Error<E>> {
-        let path = bom_path(sku, revision)?;
-        self.json(Method::Post, format!("{path}/validate"), None::<&()>, 200)
+        decode_read(self.send(validate_request(sku, revision)?, 200)?, |_| true)
     }
 
     /// Release once at the expected version. After an uncertain reply,
@@ -158,11 +130,7 @@ where
         revision: &str,
         version: VersionToken,
     ) -> Result<BomDetail, Error<E>> {
-        let path = bom_path(sku, revision)?;
-        let detail = self.json(Method::Post, format!("{path}/release"), Some(&version), 200)?;
-        Self::check_pin(&detail, sku, revision)?;
-        Self::check_change(&detail, BomStatus::Released, version.expected_version)?;
-        Ok(detail)
+        self.write(DraftDetail::release(sku, revision, version)?)
     }
 
     pub fn explode(&mut self, query: &ExplosionQuery) -> Result<Explosion, Error<E>> {
@@ -189,81 +157,187 @@ where
         decode_read(response, read.matches)
     }
 
-    fn line_path(sku: &str, revision: &str, component: &str) -> Result<String, Error<E>> {
-        let path = bom_path(sku, revision)?;
-        check_sku(component).map_err(Error::InvalidInput)?;
-        Ok(format!("{path}/lines/{component}"))
+    fn write(&mut self, write: DraftDetail<'_>) -> Result<BomDetail, Error<E>> {
+        let response = self.send(write.request, write.status)?;
+        decode_read(response, |detail| write.matches.matches(detail))
     }
 
-    fn check_pin(detail: &BomDetail, sku: &str, revision: &str) -> Result<(), Error<E>> {
-        if detail.summary.sku != sku || detail.summary.revision != revision {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(())
-    }
-
-    fn check_change(
-        detail: &BomDetail,
-        status: BomStatus,
-        expected_version: NonZeroU64,
-    ) -> Result<(), Error<E>> {
-        Self::check_state(detail, status, expected_version.get().checked_add(1))
-    }
-
-    fn check_state(
-        detail: &BomDetail,
-        status: BomStatus,
-        version: Option<u64>,
-    ) -> Result<(), Error<E>> {
-        if detail.summary.status != status || Some(detail.summary.version) != version {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(())
-    }
-
-    fn json<R: DeserializeOwned>(
-        &mut self,
-        method: Method,
-        path: String,
-        payload: Option<&impl Serialize>,
-        status: u16,
-    ) -> Result<R, Error<E>> {
-        self.send(method, path, payload, status)?
-            .decode()
-            .map_err(|_| Error::InvalidResponse)
-    }
-
-    fn send(
-        &mut self,
-        method: Method,
-        path: String,
-        payload: Option<&impl Serialize>,
-        status: u16,
-    ) -> Result<Response, Error<E>> {
+    fn send(&mut self, request: Request, status: u16) -> Result<Response, Error<E>> {
         check_scope(self.transport.scope())?;
-        let payload_method = match method {
-            Method::Get | Method::Delete => HttpMethod::Get,
-            Method::Post | Method::Put | Method::Patch => HttpMethod::Post,
-        };
-        let request = HttpRequest::encode(payload_method, path, payload)
-            .map_err(|_| Error::Encode)?
-            .with_method(method);
         check_response(self.transport.send(request), status)
     }
 }
 
-/// Scoped BOM reads and production runs over the awaitable owner HTTP adapter.
-/// The adapter owns identity, routing, deadlines, cancellation and body limits.
-pub struct AsyncClient<T> {
-    pub(crate) transport: AsyncScopedTransport<T>,
+struct DraftDetail<'a> {
+    request: Request,
+    status: u16,
+    matches: DetailMatch<'a>,
 }
 
-impl<T, F, E> AsyncClient<T>
+struct DetailMatch<'a> {
+    sku: &'a str,
+    revision: &'a str,
+    state: BomStatus,
+    version: Option<u64>,
+}
+
+impl DetailMatch<'_> {
+    fn matches(&self, detail: &BomDetail) -> bool {
+        detail.summary.sku == self.sku
+            && detail.summary.revision == self.revision
+            && detail.summary.status == self.state
+            && Some(detail.summary.version) == self.version
+    }
+}
+
+impl<'a> DraftDetail<'a> {
+    fn create<E>(command: &'a CreateDraft) -> Result<Self, Error<E>> {
+        check_sku(&command.sku)
+            .and_then(|()| check_revision(&command.revision))
+            .map_err(Error::InvalidInput)?;
+        Ok(Self {
+            request: authoring_request(Method::Post, BOMS.into(), Some(command))?,
+            status: 201,
+            matches: DetailMatch {
+                sku: &command.sku,
+                revision: &command.revision,
+                state: BomStatus::Draft,
+                version: Some(1),
+            },
+        })
+    }
+
+    fn properties<E>(
+        sku: &'a str,
+        revision: &'a str,
+        command: &DraftProperties,
+    ) -> Result<Self, Error<E>> {
+        let request = authoring_request(Method::Patch, bom_path(sku, revision)?, Some(command))?;
+        Ok(Self::change(
+            request,
+            sku,
+            revision,
+            command.expected_version,
+            BomStatus::Draft,
+        ))
+    }
+
+    fn set_line<E>(
+        sku: &'a str,
+        revision: &'a str,
+        component: &str,
+        command: &LineChange,
+    ) -> Result<Self, Error<E>> {
+        let path = line_path(sku, revision, component)?;
+        let request = authoring_request(Method::Put, path, Some(command))?;
+        Ok(Self::change(
+            request,
+            sku,
+            revision,
+            command.expected_version,
+            BomStatus::Draft,
+        ))
+    }
+
+    fn remove_line<E>(
+        sku: &'a str,
+        revision: &'a str,
+        component: &str,
+        version: VersionToken,
+    ) -> Result<Self, Error<E>> {
+        let path = line_path(sku, revision, component)?;
+        let request = authoring_request(Method::Delete, path, Some(&version))?;
+        Ok(Self::change(
+            request,
+            sku,
+            revision,
+            version.expected_version,
+            BomStatus::Draft,
+        ))
+    }
+
+    fn release<E>(
+        sku: &'a str,
+        revision: &'a str,
+        version: VersionToken,
+    ) -> Result<Self, Error<E>> {
+        let path = bom_path(sku, revision)?;
+        let request = authoring_request(Method::Post, format!("{path}/release"), Some(&version))?;
+        Ok(Self::change(
+            request,
+            sku,
+            revision,
+            version.expected_version,
+            BomStatus::Released,
+        ))
+    }
+
+    fn change(
+        request: Request,
+        sku: &'a str,
+        revision: &'a str,
+        expected_version: NonZeroU64,
+        state: BomStatus,
+    ) -> Self {
+        Self {
+            request,
+            status: 200,
+            matches: DetailMatch {
+                sku,
+                revision,
+                state,
+                version: expected_version.get().checked_add(1),
+            },
+        }
+    }
+}
+
+fn authoring_request<E>(
+    method: Method,
+    path: String,
+    payload: Option<&impl Serialize>,
+) -> Result<Request, Error<E>> {
+    let payload_method = match method {
+        Method::Get | Method::Delete => HttpMethod::Get,
+        Method::Post | Method::Put | Method::Patch => HttpMethod::Post,
+    };
+    HttpRequest::encode(payload_method, path, payload)
+        .map(|request| request.with_method(method))
+        .map_err(|_| Error::Encode)
+}
+
+fn discard_request<E>(
+    sku: &str,
+    revision: &str,
+    version: VersionToken,
+) -> Result<Request, Error<E>> {
+    authoring_request(Method::Delete, bom_path(sku, revision)?, Some(&version))
+}
+
+fn validate_request<E>(sku: &str, revision: &str) -> Result<Request, Error<E>> {
+    let path = bom_path(sku, revision)?;
+    authoring_request(Method::Post, format!("{path}/validate"), None::<&()>)
+}
+
+fn line_path<E>(sku: &str, revision: &str, component: &str) -> Result<String, Error<E>> {
+    let path = bom_path(sku, revision)?;
+    check_sku(component).map_err(Error::InvalidInput)?;
+    Ok(format!("{path}/lines/{component}"))
+}
+
+/// Scoped BOM and production-run operations over the awaitable owner HTTP adapter.
+/// The adapter owns identity, routing, deadlines, cancellation and body limits.
+pub struct AsyncClient<T, M = HttpMethod> {
+    pub(crate) transport: AsyncScopedTransport<T, HttpRequest<M>>,
+}
+
+impl<T, M, F, E> AsyncClient<T, M>
 where
-    T: Fn(Scope, HttpRequest, usize) -> F,
+    T: Fn(Scope, HttpRequest<M>, usize) -> F,
+    M: From<HttpMethod>,
     F: Future<Output = Result<ResponseWithMetadata, E>>,
 {
-    pub fn with_transport(transport: AsyncScopedTransport<T>) -> Self {
+    pub fn with_transport(transport: AsyncScopedTransport<T, HttpRequest<M>>) -> Self {
         Self { transport }
     }
 
@@ -312,18 +386,127 @@ where
         &self,
         read: Read<impl FnOnce(&R) -> bool>,
     ) -> Result<R, Error<E>> {
+        let method = read.request.method.into();
+        let response = self
+            .send(read.request.with_method(method), 200, true)
+            .await?;
+        decode_read(response, read.matches)
+    }
+
+    async fn send(
+        &self,
+        request: HttpRequest<M>,
+        status: u16,
+        json: bool,
+    ) -> Result<Response, Error<E>> {
         check_scope(self.transport.scope())?;
         let response = self
             .transport
-            .send(read.request, MAX_RESPONSE_BYTES)
+            .send(request, MAX_RESPONSE_BYTES)
             .await
             .map_err(Error::Transport)?;
-        let body = check_response(Ok(response.response), 200)?;
-        response
-            .metadata
-            .require_json()
-            .map_err(|_| Error::InvalidResponse)?;
-        decode_read(body, read.matches)
+        let body = check_response(Ok(response.response), status)?;
+        if json {
+            response
+                .metadata
+                .require_json()
+                .map_err(|_| Error::InvalidResponse)?;
+        }
+        Ok(body)
+    }
+}
+
+/// BOM authoring uses an adapter accepting [`Request`], including PATCH,
+/// DELETE and bodyless POST. Use `AsyncScopedTransport::with_requests` and
+/// the shared Hyper peer's `send_scoped` when using that adapter.
+///
+/// Every call sends at most one request. After a timeout, server failure or
+/// unusable write response, read the exact pin with [`Self::detail`] before
+/// deciding whether to write again. Cancellation can also leave a write
+/// uncertain; a readback may race an outstanding owner commit.
+impl<T, F, E> AsyncClient<T, Method>
+where
+    T: Fn(Scope, Request, usize) -> F,
+    F: Future<Output = Result<ResponseWithMetadata, E>>,
+{
+    /// Create an empty, populated or copied draft with the caller's exact pin.
+    pub async fn create_draft(&self, command: &CreateDraft) -> Result<BomDetail, Error<E>> {
+        self.write(DraftDetail::create(command)?).await
+    }
+
+    pub async fn update_properties(
+        &self,
+        sku: &str,
+        revision: &str,
+        command: &DraftProperties,
+    ) -> Result<BomDetail, Error<E>> {
+        self.write(DraftDetail::properties(sku, revision, command)?)
+            .await
+    }
+
+    pub async fn set_line(
+        &self,
+        sku: &str,
+        revision: &str,
+        component: &str,
+        command: &LineChange,
+    ) -> Result<BomDetail, Error<E>> {
+        self.write(DraftDetail::set_line(sku, revision, component, command)?)
+            .await
+    }
+
+    pub async fn remove_line(
+        &self,
+        sku: &str,
+        revision: &str,
+        component: &str,
+        version: VersionToken,
+    ) -> Result<BomDetail, Error<E>> {
+        self.write(DraftDetail::remove_line(sku, revision, component, version)?)
+            .await
+    }
+
+    pub async fn discard_draft(
+        &self,
+        sku: &str,
+        revision: &str,
+        version: VersionToken,
+    ) -> Result<(), Error<E>> {
+        let response = self
+            .send(discard_request(sku, revision, version)?, 204, false)
+            .await?;
+        if !response.body.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
+
+    /// Inspect without changing the draft. Pass the inspected version to
+    /// `release` if releasing; the owner checks it again.
+    pub async fn validate_draft(
+        &self,
+        sku: &str,
+        revision: &str,
+    ) -> Result<ValidationReport, Error<E>> {
+        let response = self
+            .send(validate_request(sku, revision)?, 200, true)
+            .await?;
+        decode_read(response, |_| true)
+    }
+
+    pub async fn release(
+        &self,
+        sku: &str,
+        revision: &str,
+        version: VersionToken,
+    ) -> Result<BomDetail, Error<E>> {
+        self.write(DraftDetail::release(sku, revision, version)?)
+            .await
+    }
+
+    async fn write(&self, write: DraftDetail<'_>) -> Result<BomDetail, Error<E>> {
+        let response = self.send(write.request, write.status, true).await?;
+        decode_read(response, |detail| write.matches.matches(detail))
     }
 }
 
