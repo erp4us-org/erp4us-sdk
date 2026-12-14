@@ -18,6 +18,7 @@ mod reconciliation;
 mod reservation;
 mod stock;
 mod stock_count;
+mod stock_run;
 
 pub use admission::{AdmitOrderLine, BinCommitment, OrderAdmission, OrderLine};
 pub use browse::{Browse, LocationPage, Page};
@@ -70,6 +71,7 @@ pub use stock_count::{
     StockCountMovement, StockCountMovementKind, StockCountOutcome, StockCountPosition,
     StockCountSnapshot, StockCountStatus, StockWithCountSnapshot,
 };
+pub use stock_run::{StockRunMovement, StockRunPosting};
 
 use serde::{Deserialize, Deserializer, de::Error};
 use std::fmt;

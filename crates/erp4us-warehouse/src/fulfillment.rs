@@ -227,8 +227,8 @@ impl FulfillmentEntry {
     }
 }
 
-/// Awaitable partial fulfillment and managed Kanban operations on the trusted
-/// Inventory owner. The caller supplies the bounded scoped transport.
+/// Awaitable operations on the trusted Inventory owner. The caller supplies
+/// the bounded scoped transport.
 pub struct AsyncClient<T> {
     pub(crate) transport: AsyncScopedTransport<T>,
 }

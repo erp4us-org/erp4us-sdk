@@ -414,6 +414,17 @@ jobs:
           owner="$TMPDIR/backend-manufacturing"
           git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git c9e5d5653bb29df4b6a894fb6050cd4ca27bf31f
           python -B tests/integration/manufacturing_bom.py "$owner" "$SDK_REVISION"
+      - name: Rehearse exact Git SDK standalone stock runs against Backend #605
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/manufacturing-target"
+          owner="$TMPDIR/backend-stock-runs"
+          revision=96a72d3513296801d413fc08d0e83414b1d00db9
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$revision"
+          git -C "$owner" switch --detach FETCH_HEAD
+          cargo build --manifest-path "$owner/Cargo.toml" --locked -p manufacturing -p inventory -p master-data
+          python -B tests/integration/stock_runs.py "$owner" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30

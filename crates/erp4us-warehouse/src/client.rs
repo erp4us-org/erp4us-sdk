@@ -101,6 +101,8 @@ pub enum ClientError<E> {
     /// The owner may already have committed the Kanban write. Read back before
     /// deciding whether to submit another command.
     KanbanOutcomeUnknown(Box<ClientError<E>>),
+    /// Inventory may have committed the standalone run; recover by run ID.
+    StockRunOutcomeUnknown(Box<ClientError<E>>),
     ScopeMismatch,
     WarehouseMismatch,
     /// Discard the partial traversal and start again from the first page.
@@ -132,6 +134,9 @@ impl<E> fmt::Display for ClientError<E> {
             }
             Self::KanbanOutcomeUnknown(error) => {
                 write!(formatter, "warehouse Kanban outcome uncertain: {error}")
+            }
+            Self::StockRunOutcomeUnknown(error) => {
+                write!(formatter, "warehouse stock-run outcome uncertain: {error}")
             }
             Self::ScopeMismatch => formatter.write_str("warehouse request has a different scope"),
             Self::WarehouseMismatch => {

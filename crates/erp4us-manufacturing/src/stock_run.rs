@@ -134,7 +134,9 @@ where
         if reply.response.status != 200 {
             return Err(completion_error(&reply));
         }
-        decode(reply, |saved: &StockRunCompletion| saved.valid_for(run, scope))
+        decode(reply, |saved: &StockRunCompletion| {
+            saved.valid_for(run, scope)
+        })
     }
 
     /// Record once. The owner requires completion and read grants, and on the
@@ -164,9 +166,8 @@ where
             .send(request, MAX_RESPONSE_BYTES)
             .await
             .map_err(|error| ProductionRunError::Uncertain(Error::Transport(error)))?;
-        let matches = |saved: &StockRunCompletion| {
-            saved.valid_for(run, scope) && saved.actuals == actuals
-        };
+        let matches =
+            |saved: &StockRunCompletion| saved.valid_for(run, scope) && saved.actuals == actuals;
         match reply.response.status {
             200 => decode(reply, matches).map(RunWriteOutcome::Replayed),
             201 => decode(reply, matches).map(RunWriteOutcome::Created),
