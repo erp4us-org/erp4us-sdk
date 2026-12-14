@@ -18,6 +18,7 @@ pub enum InputError {
     MeasuredMaterials,
     MeasuredDefinition,
     MeasuredWarehouse,
+    PlannedYield,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -53,6 +54,11 @@ pub enum ProblemCode {
     InvalidQuery,
     InvalidBody,
     InvalidIdentifier,
+    InvalidPlannedYield,
+    UnsupportedPlannedYield,
+    PlannedYieldNotConfigured,
+    InvalidTargetOutput,
+    GrossInputOutOfRange,
     Other(String),
 }
 
@@ -88,6 +94,11 @@ impl From<String> for ProblemCode {
             "invalid_query" => Self::InvalidQuery,
             "invalid_body" => Self::InvalidBody,
             "invalid_identifier" => Self::InvalidIdentifier,
+            "invalid_planned_yield" => Self::InvalidPlannedYield,
+            "unsupported_planned_yield" => Self::UnsupportedPlannedYield,
+            "planned_yield_not_configured" => Self::PlannedYieldNotConfigured,
+            "invalid_target_output" => Self::InvalidTargetOutput,
+            "gross_input_out_of_range" => Self::GrossInputOutOfRange,
             _ => Self::Other(code),
         }
     }

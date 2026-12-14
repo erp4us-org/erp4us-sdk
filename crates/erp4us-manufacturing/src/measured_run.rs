@@ -10,6 +10,9 @@ use erp4us_owner_http::{Method, Request, ResponseWithMetadata, Uuid};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use std::{collections::HashSet, future::Future};
 
+mod planning;
+pub use planning::{MeasuredRequirement, PlannedYield};
+
 const MAX_INPUTS: usize = 16;
 const MAX_RESIDUES: usize = 8;
 const MAX_REPLY_BYTES: usize = 32 * 1024;
@@ -33,31 +36,44 @@ impl KgQuantity {
 
     /// Parse the canonical decimal string, without conversion or rounding.
     pub fn parse(value: &str) -> Result<Self, InputError> {
-        let (whole, fraction) = match value.split_once('.') {
-            Some((whole, fraction)) if !fraction.is_empty() && !fraction.ends_with('0') => {
-                (whole, fraction)
-            }
-            Some(_) => return Err(InputError::Quantity),
-            None => (value, ""),
-        };
-        if !(1..=18).contains(&whole.len())
-            || (whole != "0" && whole.starts_with('0'))
-            || fraction.len() > 6
-            || !whole
-                .bytes()
-                .chain(fraction.bytes())
-                .all(|b| b.is_ascii_digit())
-        {
-            return Err(InputError::Quantity);
-        }
-        format!("{whole}{fraction:0<6}")
-            .parse()
-            .map(Self)
-            .map_err(|_| InputError::Quantity)
+        parse_decimal(value).map(Self).ok_or(InputError::Quantity)
     }
 
     pub fn is_on_increment(self, increment: Self) -> bool {
         increment.0 > 0 && self.0.is_multiple_of(increment.0)
+    }
+}
+
+fn parse_decimal(value: &str) -> Option<u128> {
+    let (whole, fraction) = match value.split_once('.') {
+        Some((whole, fraction)) if !fraction.is_empty() && !fraction.ends_with('0') => {
+            (whole, fraction)
+        }
+        Some(_) => return None,
+        None => (value, ""),
+    };
+    if !(1..=18).contains(&whole.len())
+        || (whole != "0" && whole.starts_with('0'))
+        || fraction.len() > 6
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    format!("{whole}{fraction:0<6}").parse().ok()
+}
+
+fn format_decimal(microunits: u128) -> String {
+    let whole = microunits / MICRO;
+    let fraction = microunits % MICRO;
+    if fraction == 0 {
+        whole.to_string()
+    } else {
+        format!("{whole}.{fraction:06}")
+            .trim_end_matches('0')
+            .to_owned()
     }
 }
 
@@ -76,17 +92,8 @@ enum Kilogram {
 
 impl Serialize for KgQuantity {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let whole = self.0 / MICRO;
-        let fraction = self.0 % MICRO;
-        let value = if fraction == 0 {
-            whole.to_string()
-        } else {
-            format!("{whole}.{fraction:06}")
-                .trim_end_matches('0')
-                .to_owned()
-        };
         WireQuantity {
-            value,
+            value: format_decimal(self.0),
             unit: Kilogram::Kg,
         }
         .serialize(serializer)

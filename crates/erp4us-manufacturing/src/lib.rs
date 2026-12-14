@@ -16,8 +16,8 @@ pub use erp4us_owner_http::{AsyncScopedTransport, Response, Scope, ScopedTranspo
 pub use error::{Error, InputError, Issue, Problem, ProblemCode, Severity};
 pub use measured_run::{
     KgQuantity, MeasuredDefinition, MeasuredItem, MeasuredMaterialActual, MeasuredMaterialPin,
-    MeasuredMaterialRole, MeasuredRunActuals, MeasuredRunCompletion, Measurement,
-    ReleaseMeasuredDefinition,
+    MeasuredMaterialRole, MeasuredRequirement, MeasuredRunActuals, MeasuredRunCompletion,
+    Measurement, PlannedYield, ReleaseMeasuredDefinition,
 };
 pub use preview::{
     GROSS_REQUIREMENTS_PATH, GrossMaterial, GrossNode, GrossRequirements, GrossRequirementsDemand,
