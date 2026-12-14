@@ -2,6 +2,8 @@
 
 #[cfg(feature = "hyper-transport")]
 pub mod hyper_transport;
+#[cfg(feature = "problem")]
+pub mod problem;
 #[cfg(feature = "response-headers")]
 mod response_headers;
 

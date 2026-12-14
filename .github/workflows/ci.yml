@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SDK_FEATURES: erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
+      SDK_FEATURES: erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers,erp4us-owner-http/problem
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
