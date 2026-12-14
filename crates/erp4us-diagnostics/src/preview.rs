@@ -1,6 +1,8 @@
 //! Runtime diagnostics preview OpenAPI 0.1.0.
 
+use crate::ObservationWindow;
 use serde::{Deserialize, Deserializer, de};
+use std::time::Duration;
 
 const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
 const MAX_RUNTIME_FRESHNESS_MS: u64 = 30_000;
@@ -8,37 +10,51 @@ const MAX_RUNTIME_FRESHNESS_MS: u64 = 30_000;
 /// A point-in-time scan. Use `state_at` again before presenting retained data.
 #[derive(Deserialize)]
 #[serde(try_from = "WireRuntime")]
-pub struct RuntimeReport(WireRuntime);
+pub struct RuntimeReport(RuntimeObservation);
 
 impl RuntimeReport {
+    /// The owner's window for a scan reported as fresh. Recheck it against a
+    /// synchronized Unix clock; the scan can predate the HTTP request.
+    pub fn window(&self) -> Option<ObservationWindow> {
+        match &self.0 {
+            RuntimeObservation::Fresh { window, .. } => Some(*window),
+            _ => None,
+        }
+    }
+
     /// Interpret the scan at the supplied current Unix time in milliseconds.
     /// Service states are available only from observation time until expiry.
     pub fn state_at(&self, now_unix_ms: u64) -> RuntimeState<'_> {
         match &self.0 {
-            WireRuntime::Fresh {
-                observed_at_unix_ms,
-                expires_at_unix_ms,
-                services,
-            } if (*observed_at_unix_ms..*expires_at_unix_ms).contains(&now_unix_ms) => {
+            RuntimeObservation::Fresh { window, services } if window.contains(now_unix_ms) => {
                 RuntimeState::Fresh {
-                    observed_at_unix_ms: *observed_at_unix_ms,
-                    expires_at_unix_ms: *expires_at_unix_ms,
+                    observed_at_unix_ms: window.observed_at_unix_ms(),
+                    expires_at_unix_ms: window.expires_at_unix_ms(),
                     services,
                 }
             }
-            WireRuntime::Fresh {
+            RuntimeObservation::Fresh { window, .. } => RuntimeState::Stale {
+                observed_at_unix_ms: window.observed_at_unix_ms(),
+            },
+            RuntimeObservation::Stale {
                 observed_at_unix_ms,
-                ..
-            }
-            | WireRuntime::Stale {
-                observed_at_unix_ms,
-                ..
             } => RuntimeState::Stale {
                 observed_at_unix_ms: *observed_at_unix_ms,
             },
-            WireRuntime::Unavailable { .. } => RuntimeState::Unavailable,
+            RuntimeObservation::Unavailable => RuntimeState::Unavailable,
         }
     }
+}
+
+enum RuntimeObservation {
+    Fresh {
+        window: ObservationWindow,
+        services: RuntimeServices,
+    },
+    Stale {
+        observed_at_unix_ms: u64,
+    },
+    Unavailable,
 }
 
 pub enum RuntimeState<'a> {
@@ -82,26 +98,30 @@ impl TryFrom<WireRuntime> for RuntimeReport {
     type Error = &'static str;
 
     fn try_from(report: WireRuntime) -> Result<Self, Self::Error> {
-        let valid = match &report {
+        let observation = match report {
             WireRuntime::Fresh {
                 observed_at_unix_ms,
                 expires_at_unix_ms,
-                ..
+                services,
             } => {
-                *expires_at_unix_ms <= MAX_TIMESTAMP
-                    && expires_at_unix_ms
-                        .checked_sub(*observed_at_unix_ms)
-                        .is_some_and(|age| (1..=MAX_RUNTIME_FRESHNESS_MS).contains(&age))
+                let window = ObservationWindow::new(observed_at_unix_ms, expires_at_unix_ms)
+                    .filter(|window| {
+                        window.expires_at_unix_ms() <= MAX_TIMESTAMP
+                            && window.validity() <= Duration::from_millis(MAX_RUNTIME_FRESHNESS_MS)
+                    })
+                    .ok_or("invalid runtime timestamps")?;
+                RuntimeObservation::Fresh { window, services }
             }
             WireRuntime::Stale {
                 observed_at_unix_ms,
                 ..
-            } => *observed_at_unix_ms <= MAX_TIMESTAMP,
-            WireRuntime::Unavailable { .. } => true,
+            } if observed_at_unix_ms <= MAX_TIMESTAMP => RuntimeObservation::Stale {
+                observed_at_unix_ms,
+            },
+            WireRuntime::Stale { .. } => return Err("invalid runtime timestamps"),
+            WireRuntime::Unavailable { .. } => RuntimeObservation::Unavailable,
         };
-        valid
-            .then_some(Self(report))
-            .ok_or("invalid runtime timestamps")
+        Ok(Self(observation))
     }
 }
 

@@ -210,6 +210,33 @@ impl Peer {
         .await
     }
 
+    /// Send one JSON POST to a platform or caller-bound owner endpoint.
+    /// Use a fixed owner-defined path and the original verified caller bearer.
+    /// No query, tenant or organization selectors are sent. The same deadline,
+    /// response limits and status handling as [`Self::send`] apply.
+    pub async fn post_authenticated(
+        &self,
+        bearer: &HeaderValue,
+        path: &str,
+        body: Value,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<ResponseWithMetadata, Error> {
+        self.send_request(
+            bearer,
+            None,
+            Request {
+                method: ScopedMethod::Post,
+                path: path.into(),
+                query: None,
+                body: Some(body),
+            },
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+    }
+
     async fn send_request(
         &self,
         bearer: &HeaderValue,

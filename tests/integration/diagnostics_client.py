@@ -15,6 +15,7 @@ from time import time_ns
 from uuid import uuid4
 
 from consumer import backend_blob, command, require
+from diagnostics_restart import rehearse_restart_wire
 from locked_http_consumer import SDK, build_http_consumer
 
 OWNER = "2fd94cc63a52a4025e5b1bf32b74aa9a711592d0"  # Backend #612 merge
@@ -22,6 +23,7 @@ OWNER_LOCK = "a0ca6514c72f6f607e5d07e872620a221da85d318edc8a62d7e1b4e5275f383b"
 OWNER_SPECS = {
     "diagnostics-v1.yaml": "52c8fdec623e868e883b398e6b800cd67655290c2b60ac04c5c119c6d8182cde",
     "diagnostics-runtime-preview-v1.yaml": "8d2ccc48d2793af9aa0ff3d5297c58e82d025883dfd73cac9654e633c23bcab4",
+    "diagnostics-restart-preview-v1.yaml": "f6b78633b81f4c8f7afed39adcdac0ece4f146a52ebb34bd568b69d9cacfbeea",
 }
 HERE = Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.diagnostics.yaml")]
@@ -47,15 +49,19 @@ def identity_fixture(owner, root):
     principals["fixture-tenant"] = {
         "actor_id": str(uuid4()),
         "grants": [{"tenant_id": TENANT, "organization_id": ORGANIZATION,
-                    "permissions": ["tenant.admin", *permissions]}],
+                     "permissions": ["tenant.admin", "platform.service.restart", *permissions]}],
+    }
+    principals["fixture-restart"] = {
+        "actor_id": str(uuid4()), "grants": [], "platform_permissions": ["platform.service.restart"],
     }
     key = root / "synthetic-signing.key"
     write_json(root / "issuer-jwks.json", create_issuer(key))
     write_json(root / "identity-policy.json", {"issuer": ISSUER, "audience": AUDIENCE, "principals": principals})
     return [
         *(token(subject=subject, key=key) for subject in subjects),
-        token(subject="fixture-tenant", key=key, platform_permissions=permissions),
+        token(subject="fixture-tenant", key=key, platform_permissions=[*permissions, "platform.service.restart"]),
         token(subject="fixture-health", key=key, exp=1),
+        token(subject="fixture-restart", key=key),
     ]
 
 
@@ -148,7 +154,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("owner", type=Path, help=f"Clean Diagnostics owner checkout at {OWNER}")
     parser.add_argument("sdk_revision", help="Full Git SHA of the candidate SDK")
-    parser.add_argument("--consumer-build-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--consumer-build-only", action="store_true")
+    mode.add_argument("--restart-wire-only", action="store_true")
     args = parser.parse_args()
     owner = args.owner.resolve()
     require(command("git", "rev-parse", "HEAD", cwd=owner, capture=True).strip() == OWNER
@@ -162,9 +170,11 @@ def main():
         exe, consumer_lock = build_http_consumer(
             owner, OWNER, OWNER_LOCK, args.sdk_revision, root, HERE / "diagnostics_client.rs",
             "diagnostics-client-proof", ("erp4us-diagnostics",),
-            features={"erp4us-diagnostics": ["hyper-transport"]},
+            features={"erp4us-diagnostics": ["restart"]},
         )
         if not args.consumer_build_only:
+            rehearse_restart_wire(exe)
+        if not (args.consumer_build_only or args.restart_wire_only):
             target = Path(os.environ["CARGO_TARGET_DIR"])
             require(target.is_absolute() and (target / "debug/diagnostics").is_file(),
                     "Set an absolute CARGO_TARGET_DIR and build the locked Diagnostics owner first")
