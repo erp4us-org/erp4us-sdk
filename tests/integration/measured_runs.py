@@ -1,4 +1,4 @@
-"""Rehearse the exact Git SDK and pinned v2 measured-run owners on isolated MongoDB."""
+"""Rehearse exact Git SDK measured planning and actuals against pinned v2 owners."""
 
 import argparse
 from contextlib import chdir
@@ -21,15 +21,16 @@ from consumer import backend_blob, command, require
 from locked_http_consumer import SDK, build_http_consumer
 from warehouse_workflow import replica_set
 
-OWNER = "ea59b7068ccd871191153b1f1d27110fef7ed14c"
+OWNER = "d0c4e88069969751f74138737a77c87ec30e4d1d"
 OWNER_LOCK = "a0ca6514c72f6f607e5d07e872620a221da85d318edc8a62d7e1b4e5275f383b"
 OPENAPI = {
-    "manufacturing-v2": "efe19b97f8902ca3dc3efa58c3320fac41ca0ec64b0c799f5d2e391e5a60316e",
+    "manufacturing-v2": "10f9b647a77765cabb0dd04a5ef8033756357bac4974f7432f472812db522586",
     "inventory-v2": "b7d40d58963abbfbbc7814ade6211c701ab7c675a1a2a73de2d3b3e3e5e5521d",
     "manufacturing-v1": "3e023323df068b95dd148772ef81c462dd35d3b4b830a0de1f0459e69bb65704",
     "inventory-v1": "fe97c774dc26f6d01162eaca7619e277d2a1957b0b582d7781600a728061e6c1",
 }
 BASE = "https://owner-contracts.invalid/openapi/"
+SECOND_SUPERVISOR = "synthetic-second-yield-supervisor"
 
 
 def contracts(owner):
@@ -51,6 +52,10 @@ def contracts(owner):
          "getMeasuredDefinition", "definition"),
         ("manufacturing-v2", "/v2/manufacturing/measured-definitions/{sku}/{revision}", "put",
          "releaseMeasuredDefinition", "release"),
+        ("manufacturing-v2", "/v2/manufacturing/measured-definitions/{sku}/{revision}/planned-yield", "put",
+         "setMeasuredPlannedYield", "set_yield"),
+        ("manufacturing-v2", "/v2/manufacturing/measured-definitions/{sku}/{revision}/requirements:preview", "post",
+         "previewMeasuredRequirements", "preview"),
         ("manufacturing-v2", "/v2/manufacturing/measured-runs/{run_id}/completion", "get",
          "getMeasuredRunCompletion", "completion"),
         ("manufacturing-v2", "/v2/manufacturing/measured-runs/{run_id}/completion", "post",
@@ -91,9 +96,9 @@ def journey(owner_root, target, executable, schemas):
     scope = identity.TENANT, identity.ORGANIZATION
     foreign = [(identity.OTHER_TENANT, scope[1]), (scope[0], identity.OTHER_ORGANIZATION)]
 
-    def run(port, action, expected, subject, selected=scope, **params):
+    def run(port, action, expected, subject, selected=scope, *, code=None, **params):
         if expected != "invalid" and (schema := schemas.get((action, "request"))) is not None:
-            schema.validate(params["intent" if action == "release" else "actuals"])
+            schema.validate(params["actuals" if action == "record" else "intent"])
         result = subprocess.run([executable], input=json.dumps({
             "scope": dict(zip(("tenant_id", "organization_id"), selected)),
             "address": f"127.0.0.1:{port}", "bearer": f"Bearer {identity.token(subject=subject)}",
@@ -108,6 +113,8 @@ def journey(owner_root, target, executable, schemas):
             assert reply == {"uncertain": True}, (action, reply)
             return None
         assert reply["status"] == expected, (action, reply["status"], expected)
+        if code is not None:
+            assert reply.get("code") == code, (action, reply, code)
         if schema := schemas.get((action, expected)):
             schema.validate(reply["body"])
         return reply.get("body")
@@ -120,6 +127,12 @@ def journey(owner_root, target, executable, schemas):
         identity.initialize()
         owner.manufacturing_policy(root)
         inventory, inv_env = fixture.inventory_settings(uris["inventory"], fixture.grants(root))
+        policy_path = root / "manufacturing-policy.json"
+        policy = json.loads(policy_path.read_text())
+        policy["principals"][SECOND_SUPERVISOR] = dict(
+            policy["principals"][fixture.SUPERVISOR], actor_id=str(uuid4()),
+        )
+        policy_path.write_text(json.dumps(policy))
         require(inventory == target / "debug/inventory", "Unexpected Inventory binary")
         subprocess.run([inventory, "provision-warehouse"], env=inv_env, check=True, timeout=30)
         with owner.master_data(uris["master_data"], root) as md_port:
@@ -138,6 +151,7 @@ def journey(owner_root, target, executable, schemas):
                     shutdown_signal=signal.SIGTERM,
                 ) as inv_port:
                     definitions, runs = exercise(measured, fixture, mfg_port, inv_port, run, db, articles, foreign)
+                planning, expected = prove_planning(measured, fixture, mfg_port, run, db, md, articles, foreign)
 
         # A committed posting and its original movement IDs survive owner restart
         # without the Manufacturing peer. No additional stock is created.
@@ -154,6 +168,87 @@ def journey(owner_root, target, executable, schemas):
                                sku=definition["sku"], revision=definition["revision"]) == definition
                 for completion, _ in runs:
                     assert run(port, "completion", 200, fixture.POSTER, run=completion["run_id"]) == completion
+                assert run(port, "preview", 200, fixture.POSTER, definition=planning,
+                           intent={"target_output": expected["target_output"]}) == expected
+
+
+def prove_planning(measured, fixture, port, run, db, md, articles, foreign):
+    kg, item = measured.kg, measured.item
+    sku = measured.BOARD
+    supervisor, poster = fixture.SUPERVISOR, fixture.POSTER
+
+    def release(revision, inputs):
+        return run(port, "release", 201, supervisor, sku=sku, revision=revision,
+                   intent={"inputs": inputs, "stockable_residues": []})
+
+    planning = release("PLAN", [item(measured.RAW_A)])
+    multi = release("MULTI", [item(measured.RAW_A), item(measured.RAW_Z)])
+
+    def configure(status, *, revision="PLAN", rate="0.7", subject=supervisor, **kwargs):
+        return run(port, "set_yield", status, subject, sku=sku, revision=revision,
+                   intent={"planned_yield": rate}, **kwargs)
+
+    def preview(value, status=200, *, definition=planning, subject=poster, **kwargs):
+        return run(port, "preview", status, subject, definition=definition,
+                   intent={"target_output": kg(value)}, **kwargs)
+
+    def snapshot(owner, collections):
+        return json.loads(db(
+            f"const names = {json.dumps(collections)};"
+            "print(EJSON.stringify(names.map(name => dbi.getCollection(name).find().sort({_id:1}).toArray())));",
+            owner,
+        ))
+
+    def stock_and_actuals():
+        return (
+            snapshot("inventory", ["balances", "stock_movements", "stock_admissions", "measured_run_postings"]),
+            snapshot("manufacturing", ["measured_run_definitions", "measured_run_completions"]),
+        )
+
+    before = stock_and_actuals()
+    preview("70", 409, code="planned_yield_not_configured")
+    configure(403, subject=poster)
+    configure(404, revision="MISSING")
+    configure(422, revision="MULTI", code="unsupported_planned_yield")
+    for rate in ("0", "0.70", "0.7000001", "1.01"):
+        assert configure("invalid", rate=rate) == "PlannedYield"
+    for selected in foreign:
+        configure(403, selected=selected)
+        preview("70", 404, selected=selected)
+    nil = "00000000-0000-0000-0000-000000000000"
+    assert configure("invalid", selected=(nil, fixture.identity.ORGANIZATION)) == "Scope"
+    assert preview("70", "invalid", selected=(fixture.identity.TENANT, nil)) == "Scope"
+    assert snapshot("manufacturing", ["measured_run_planned_yields"]) == [[]]
+
+    configure("uncertain", discard_reply=True)  # Lose a committed 201, then replay explicitly.
+    assert configure(200) == {"planned_yield": "0.7"}
+    configure(409, rate="0.8")
+    configure(409, subject=SECOND_SUPERVISOR)
+    [yield_records] = snapshot("manufacturing", ["measured_run_planned_yields"])
+    assert len(yield_records) == 1
+
+    # Keep the original plans valid even after the input Article's increment changes.
+    md.ok(201, "POST", f"/v1/articles/{articles[measured.RAW_A]}/unit-roles",
+          {"expected_revision": 1, "stock": {"unit": "KG", "increment": "0.25"}},
+          subject="synthetic-writer")
+    pin = next(pin for pin in planning["materials"] if pin["role"] == "input")
+    assert pin["stock_increment"] == kg("0.125") and pin["unit_roles_revision"] == 1
+    exact = dict(definition_sku=sku, definition_revision="PLAN", planned_yield="0.7",
+                 target_output=kg("70"), input=pin, gross_input=kg("100"), rounded_up=False)
+    assert preview("70") == exact
+    assert preview("71") == dict(exact, target_output=kg("71"), gross_input=kg("101.5"), rounded_up=True)
+    # 100.375 is on the released 0.125 increment and off the current 0.25 increment.
+    rounded = dict(exact, target_output=kg("70.25"), gross_input=kg("100.375"), rounded_up=True)
+    assert preview("70.25") == rounded
+    assert preview("0", "invalid") == "Quantity"
+    assert preview("70.01", "invalid") == "Quantity"
+    preview("999999999999999999.875", 422, code="gross_input_out_of_range")
+    preview("70", 403, subject=fixture.PEER_DENIED)
+    preview("70", 409, definition=multi, code="planned_yield_not_configured")
+    assert run(port, "definition", 200, poster, sku=sku, revision="PLAN") == planning
+    assert stock_and_actuals() == before, "Planning changed definitions, actuals, stock or ledger"
+    assert snapshot("manufacturing", ["measured_run_planned_yields"]) == [yield_records]
+    return planning, rounded
 
 
 def exercise(measured, fixture, mfg_port, inv_port, run, db, articles, foreign):
@@ -296,7 +391,8 @@ def main():
     require(not command("git", "status", "--porcelain", cwd=owner, capture=True),
             "Original owner working tree changed")
     if not args.consumer_build_only:
-        print("Exact Git SDK: two KG runs, isolated denials, exact stock, variance, replay and restart passed.")
+        print("Exact Git SDK: immutable yield recovery, exact and rounded preview, frozen pins, "
+              "zero planning stock writes, scoped denials and two measured KG runs passed.")
 
 
 if __name__ == "__main__":

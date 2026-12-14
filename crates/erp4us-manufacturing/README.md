@@ -233,7 +233,7 @@ to post stock and recover journal references.
 
 ## Measured KG runs
 
-The [owner's v2 contract](https://github.com/erp4us-org/erp4us/blob/ea59b7068ccd871191153b1f1d27110fef7ed14c/contracts/openapi/manufacturing-v2.yaml)
+The [owner's v2 contract](https://github.com/erp4us-org/erp4us/blob/d0c4e88069969751f74138737a77c87ec30e4d1d/contracts/openapi/manufacturing-v2.yaml)
 uses a separate API. Call `release_measured_definition` at the good output
 SKU and revision, with distinct `MeasuredItem` inputs and explicit
 stockable residue SKUs. The result pins Article IDs, unit-role revisions
@@ -257,3 +257,51 @@ bounded transport. After an uncertain write, read back via `measured_definition`
 or `measured_run_completion`. A missing read can race a commit. For deliberate
 replay, retain the exact key, intent, actor and scope. Stock changes only after
 [an explicit Inventory post](../erp4us-warehouse/README.md#measured-kg-run-posting-and-stock).
+
+### Planned yield and gross KG input
+
+On Backend #609 or a compatible owner, a supervisor can call
+`set_measured_planned_yield(sku, revision, PlannedYield::parse("0.7")?)` with
+both `manufacturing.measured-run.read` and `manufacturing.measured-run.release`.
+The yield is good output mass divided by gross input mass. The PUT creates
+an immutable allowance (`201`), returns the existing result on replay by
+the original actor (`200`), or conflicts if the value or actor differs (`409`).
+A different allowance requires a new released definition revision.
+
+The planner reads `measured_definition(sku, revision)` in the same scope and
+passes it to `preview_measured_requirements(&definition, KgQuantity::parse("71")?)`.
+This POST needs only `manufacturing.measured-run.read`. It requires a positive
+target on the frozen output increment and returns a single direct input pin,
+the yield, exact gross KG and whether the result was rounded up. At `0.7`,
+70 KG requires exactly 100 KG, and 71 KG requires 101.5 KG on a frozen
+0.125 KG input increment. Multi-input definitions can still record actuals;
+the owner rejects setting a yield on them. A preview with no configured yield
+returns `Error::Conflict` with `ProblemCode::PlannedYieldNotConfigured` when
+the owner supplies its structured problem.
+
+Use the existing `AsyncScopedTransport` and a configured owner peer. With
+`Peer::send`, retain `200`, `201`, `409` and `422` for the typed result and
+problem codes. The client caps replies at 32 KiB and checks JSON, `no-store`,
+the target, revision, frozen input pin and exact ceiling. Gross demand is
+planning evidence; the preview performs no availability check, reservation,
+purchase demand, actuals recording or stock posting.
+
+After `ProductionRunError::Uncertain`, keep the exact SKU, revision, yield,
+verified actor and scope. Deliberately replay that PUT. A preview may show
+the configured yield, but has no writer identity and cannot prove that the
+original actor committed it. There is no separate yield GET or automatic
+retry.
+
+For adoption, use the same `erp4us-manufacturing` and `erp4us-owner-http`
+Cargo Git revision (enable `hyper-transport` on `erp4us-owner-http` if using
+`Peer`), commit the consumer lockfile and verify it with `cargo build --locked`.
+The [standalone consumer](../../tests/integration/measured_run_client.rs) is a
+working example of this wiring and its [owner rehearsal](../../README.md#exact-kg-measured-run-rehearsal).
+At the pinned Backend revision, Inventory's `material_plan.rs` consumes
+the v1 whole-EA gross requirements DTOs for netting. That path is not a
+consumer of this v2 read; integrate it only in a planner targeting released
+measured KG definitions. The owner writes no stock for either planning
+operation. No Backend dependency pin or deployed consumer changes here.
+To roll back the client, stop calling these two operations and restore the
+previous SDK pin and matching lockfile. Existing immutable allowances remain
+with Manufacturing.
