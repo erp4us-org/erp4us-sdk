@@ -15,7 +15,7 @@ pub enum DirectoryFilter {
 }
 
 impl DirectoryFilter {
-    fn validate(&self) -> Result<(), ValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), ValidationError> {
         match self {
             Self::OrderId(id) | Self::CustomerId(id) => check_id(*id),
             Self::CustomerCode(value) if !code(value, 32) => Err(ValidationError::CustomerCode),

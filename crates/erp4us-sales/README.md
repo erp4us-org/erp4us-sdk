@@ -31,6 +31,51 @@ every `Sales-Order-Number` occurrence, case-insensitively, in
 Sales enforces authorization: its v1 order bodies have no scope or actor to
 echo back to the SDK. Log error categories only.
 
+## Combined order directory and business-number lookup
+
+Use the [Sales OpenAPI at Backend #597](https://github.com/erp4us-org/erp4us/blob/23f001dcd93d58f73486540f0842e2a88fd8648f/contracts/openapi/sales-v1.yaml)
+and the [order directory contract](https://github.com/erp4us-org/erp4us/blob/23f001dcd93d58f73486540f0842e2a88fd8648f/contracts/sales-order-directory-v1.md).
+The combined route uses `sales.order.read` under the caller's verified tenant
+and organization. It includes partial-delivery orders when Sales enables
+`ERP4US_PARTIAL_FULFILLMENT_REFERENCE`. The original `Client::directory` and
+its UUID pagination remain available for single-line orders.
+
+```rust,ignore
+let sales = AsyncClient::with_transport(AsyncScopedTransport::new(
+    scope,
+    |scope, request, cap| peer.send(&bearer, scope, request, cap, &[200, 409]),
+));
+let number: OrderNumber = "SO-00000042".parse()?;
+let found = sales.lookup_order_number(&number).await?;
+
+let query = CombinedDirectoryQuery::new(Some(DirectoryFilter::Sku("NM-1000".into())), Some(25))?;
+let first = sales.combined_directory(&query).await?;
+let next = sales.next_combined_page(&first).await?;
+```
+
+- Lookup is exact and case-sensitive. `Ok(None)` means no visible match.
+  `Error::AmbiguousOrderNumber` means Sales returned `409` with its ambiguity
+  code. The SDK selects no row. Authentication, authorization and storage
+  unavailability have distinct error variants.
+- A query accepts one exact number, order UUID, customer UUID, customer code,
+  or SKU (any saved line), or no filter. Page size is 1–50, default 25. For
+  non-number searches, continue with the same page and scope. The SDK preserves
+  the filter and limit, passing through the opaque owner cursor. Pages are live.
+- Key rows by `(kind, order.id)`. `Legacy` holds an `Order`; a null number
+  distinguishes a draft or pre-numbering confirmation according to `OrderState`.
+  `PartialDelivery` holds a `PartialOrder`; the wrapper number agrees with the
+  detail state. Use `AsyncClient::order` or `AsyncClient::partial_order` for the
+  respective detail. Neither confirmation state reports fulfillment.
+
+The adapter supplies the verified bearer, applies bounded connection and
+exchange deadlines, and enforces the SDK's 2 MiB response ceiling while
+collecting. Both JSON response statuses (`200` and `409`) require a single
+`Content-Type: application/json` and `Cache-Control: no-store`. The SDK sends
+one request per call. The `sales-directory-owner` CI job exercises the exact
+Git consumer against the pinned Sales and disposable MongoDB owners; the
+`contracts` job validates [the synthetic fixtures](../../contracts/examples/sales-order-directory-v1.json)
+against the independently pinned OpenAPI and referenced profile schema.
+
 ## Quotation to order
 
 - Create a quotation with `Client::create_quotation`, a stable caller-generated

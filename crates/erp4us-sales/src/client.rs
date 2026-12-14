@@ -41,6 +41,8 @@ pub enum Error<E> {
     Forbidden,
     NotFound,
     Conflict,
+    /// More than one visible Sales order has the exact business number.
+    AmbiguousOrderNumber,
     DispatchConflict(DispatchConflict),
     /// Sales may already have saved the intent. Read back the exact line or
     /// deliberately replay the original command, scope and verified actor.
@@ -87,6 +89,7 @@ impl<E> fmt::Display for Error<E> {
             Self::Forbidden => "Sales denied the operation",
             Self::NotFound => "Sales resource not found in the selected scope",
             Self::Conflict => "Sales command conflicts with saved state",
+            Self::AmbiguousOrderNumber => "multiple Sales orders have this business number",
             Self::DispatchConflict(_) => "Sales dispatch was rejected",
             Self::DispatchOutcomeUnknown(error) => {
                 return write!(f, "Sales dispatch outcome uncertain: {error}");

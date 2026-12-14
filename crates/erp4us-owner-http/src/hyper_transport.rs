@@ -474,16 +474,12 @@ pub fn check_no_store_json_response<T: DeserializeOwned>(
         },
     )?;
     reply
-        .metadata
-        .require_json()
-        .and_then(|()| reply.metadata.require_no_store())
-        .map_err(|_| JsonResponseError::InvalidResponse)?;
-    reply
-        .response
-        .decode_bounded(max_response_bytes)
+        .decode_no_store_json(max_response_bytes)
         .map_err(|error| match error {
-            DecodeError::TooLarge => JsonResponseError::ResponseTooLarge,
-            DecodeError::InvalidPayload => JsonResponseError::InvalidResponse,
+            crate::NoStoreJsonError::Body(DecodeError::TooLarge) => {
+                JsonResponseError::ResponseTooLarge
+            }
+            _ => JsonResponseError::InvalidResponse,
         })
 }
 

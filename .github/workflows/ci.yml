@@ -172,6 +172,10 @@ jobs:
         run: |
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 00cc878317a2c984f1fedaaff316ad1686b99f8f
           python -B tests/contracts/partial_fulfillment.py backend-preview-owner
+      - name: Verify combined Sales directory fixtures against Backend #597
+        run: |
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin 23f001dcd93d58f73486540f0842e2a88fd8648f
+          python -B tests/contracts/sales_order_directory.py backend-preview-owner
       - name: Verify immutable Manufacturing BOM and gross requirements exchanges
         run: |
           # Backend #349 is an offline contract pin, independent of the runtime rehearsal.
@@ -529,11 +533,50 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-quotation-owner diff --exit-code -- Cargo.lock
+  sales-directory-owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out the exact Sales directory owner at Backend #597
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: 23f001dcd93d58f73486540f0842e2a88fd8648f
+          path: backend-sales-directory-owner
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tests/contracts/requirements.txt
+      - name: Build the pinned owners with their committed lock
+        working-directory: backend-sales-directory-owner
+        run: cargo build --locked -p sales -p master-data -p manufacturing
+      - name: Verify the exact Git consumer with Sales and disposable MongoDB
+        env:
+          COMPOSE_PROJECT_NAME: sdk-sales-directory-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          python -B tests/integration/sales_order_directory_live.py backend-sales-directory-owner "$SDK_REVISION" \
+            --owner-binaries backend-sales-directory-owner/target/debug
+      - name: Verify both standalone locks
+        if: always()
+        run: |
+          git diff --exit-code -- Cargo.lock
+          git -C backend-sales-directory-owner diff --exit-code -- Cargo.lock
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner]
+    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner, sales-directory-owner]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -546,9 +589,10 @@ jobs:
           SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
           QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
+          SALES_DIRECTORY_RESULT: ${{ needs.sales-directory-owner.result }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s manufacturing-run-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$MANUFACTURING_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT"
+          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s manufacturing-run-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s sales-directory-owner=%s\n' \
+            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$MANUFACTURING_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT" "$SALES_DIRECTORY_RESULT"
           test "$RUST_RESULT" = success
           test "$CONTRACTS_RESULT" = success
           test "$WAREHOUSE_RESULT" = success
@@ -558,3 +602,4 @@ jobs:
           test "$SETTLEMENT_RESULT" = success
           test "$SALES_RESULT" = success
           test "$QUOTATION_RESULT" = success
+          test "$SALES_DIRECTORY_RESULT" = success
