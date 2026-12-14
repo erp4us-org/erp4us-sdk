@@ -6,11 +6,24 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod async_client;
+
 pub use crate::reservation::ReservationOutcome as KanbanOutcome;
 
 const POINTS: &str = "/v1/inventory/kanban/replenishment-points";
 const REQUESTS: &str = "/v1/inventory/kanban/requests";
 const PAGE_BYTES: usize = 128 * 1024;
+const COMMIT_OR_REPLAY: &[u16] = &[200, 201];
+
+fn point_path(point_id: Uuid) -> Result<String, ValidationError> {
+    check_id(point_id)?;
+    Ok(format!("{POINTS}/{point_id}"))
+}
+
+fn request_path(request_id: Uuid) -> Result<String, ValidationError> {
+    check_id(request_id)?;
+    Ok(format!("{REQUESTS}/{request_id}"))
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +70,32 @@ pub struct SetupKanbanPoint {
     pub terms: KanbanTerms,
 }
 
+impl SetupKanbanPoint {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check(self.expected_revision >= 0, ValidationError::Revision)?;
+        check(
+            self.expected_revision != 0 || self.active,
+            ValidationError::Revision,
+        )?;
+        self.terms.validate()
+    }
+
+    fn expected_status(&self) -> u16 {
+        if self.expected_revision == 0 {
+            201
+        } else {
+            200
+        }
+    }
+
+    fn matches(&self, point_id: Uuid, point: &KanbanPoint) -> bool {
+        point.valid_for(point_id)
+            && self.expected_revision.checked_add(1) == Some(point.revision.get())
+            && point.active == self.active
+            && point.terms == self.terms
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct KanbanPoint {
     #[serde(deserialize_with = "id")]
@@ -88,6 +127,20 @@ pub struct SignalKanbanEmpty {
     pub expected_point_revision: LayoutRevision,
 }
 
+impl SignalKanbanEmpty {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id(self.request_id)?;
+        check_id(self.point_id)
+    }
+
+    fn matches(&self, status: u16, row: &KanbanRequest) -> bool {
+        row.valid_for(self.request_id)
+            && row.point_id == self.point_id
+            && row.point_revision == self.expected_point_revision
+            && (status == 200 || row.status == KanbanStatus::Outstanding)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KanbanStatus {
@@ -103,6 +156,16 @@ pub enum KanbanStatus {
 pub struct FulfillKanbanRequest {
     pub source_snapshot: StockCountSnapshot,
     pub destination_snapshot: StockCountSnapshot,
+}
+
+impl FulfillKanbanRequest {
+    fn matches(&self, request_id: Uuid, row: &KanbanRequest) -> bool {
+        row.valid_for(request_id)
+            && row.completion.as_ref().is_some_and(|completion| {
+                completion.source_snapshot == self.source_snapshot
+                    && completion.destination_snapshot == self.destination_snapshot
+            })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -133,6 +196,10 @@ pub struct KanbanRequest {
 }
 
 impl KanbanRequest {
+    fn valid_for(&self, request_id: Uuid) -> bool {
+        self.request_id == request_id && self.valid()
+    }
+
     fn valid(&self) -> bool {
         self.terms.validate().is_ok()
             && valid_recorded_at(&self.signaled_at)
@@ -183,6 +250,13 @@ impl KanbanRequestBrowse {
         })
     }
 
+    fn check_scope<E>(&self, scope: Scope) -> Result<(), ClientError<E>> {
+        if self.scope.is_some_and(|original| original != scope) {
+            return Err(ClientError::ScopeMismatch);
+        }
+        Ok(())
+    }
+
     fn page(&self, wire: WirePage, scope: Scope) -> Option<Page<KanbanRequest, Self>> {
         let limit = usize::from(self.limit.unwrap_or(50));
         if wire.rows.len() > limit {
@@ -226,10 +300,9 @@ where
 {
     /// Read the current scoped point, including disabled points.
     pub fn kanban_point(&mut self, point_id: Uuid) -> Result<KanbanPoint, ClientError<E>> {
-        check_id(point_id)?;
         let (_, point): (_, KanbanPoint) = self.exchange_bounded(
             Method::Get,
-            format!("{POINTS}/{point_id}"),
+            point_path(point_id)?,
             None::<&()>,
             &[200],
             EVIDENCE_BYTES,
@@ -244,32 +317,16 @@ where
         point_id: Uuid,
         command: &SetupKanbanPoint,
     ) -> Result<KanbanPoint, ClientError<E>> {
-        check_id(point_id)?;
-        check(command.expected_revision >= 0, ValidationError::Revision)?;
-        check(
-            command.expected_revision != 0 || command.active,
-            ValidationError::Revision,
-        )?;
-        command.terms.validate()?;
-        let expected = if command.expected_revision == 0 {
-            201
-        } else {
-            200
-        };
+        let path = point_path(point_id)?;
+        command.validate()?;
         let (_, point): (_, KanbanPoint) = self.exchange_bounded(
             Method::Put,
-            format!("{POINTS}/{point_id}"),
+            path,
             Some(command),
-            &[expected],
+            &[command.expected_status()],
             EVIDENCE_BYTES,
         )?;
-        self.checked(
-            point.valid_for(point_id)
-                && command.expected_revision.checked_add(1) == Some(point.revision.get())
-                && point.active == command.active
-                && point.terms == command.terms,
-            point,
-        )
+        self.checked(command.matches(point_id, &point), point)
     }
 
     /// Record one empty-container occurrence without moving stock. Manual
@@ -279,21 +336,16 @@ where
         &mut self,
         command: &SignalKanbanEmpty,
     ) -> Result<KanbanOutcome<KanbanRequest>, ClientError<E>> {
-        check_id(command.request_id)?;
-        check_id(command.point_id)?;
+        command.validate()?;
         let (status, row): (_, KanbanRequest) = self.exchange_bounded(
             Method::Post,
             REQUESTS.into(),
             Some(command),
-            &[200, 201],
+            COMMIT_OR_REPLAY,
             EVIDENCE_BYTES,
         )?;
         self.checked(
-            row.valid()
-                && row.request_id == command.request_id
-                && row.point_id == command.point_id
-                && row.point_revision == command.expected_point_revision
-                && (status == 200 || row.status == KanbanStatus::Outstanding),
+            command.matches(status, &row),
             KanbanOutcome::from_response(status, row),
         )
     }
@@ -302,9 +354,7 @@ where
         &mut self,
         browse: &KanbanRequestBrowse,
     ) -> Result<Page<KanbanRequest, KanbanRequestBrowse>, ClientError<E>> {
-        if browse.scope.is_some_and(|scope| scope != self.scope) {
-            return Err(ClientError::ScopeMismatch);
-        }
+        browse.check_scope(self.scope)?;
         let (_, wire) = self.exchange_bounded(
             Method::Get,
             REQUESTS.into(),
@@ -318,15 +368,14 @@ where
     }
 
     pub fn kanban_request(&mut self, request_id: Uuid) -> Result<KanbanRequest, ClientError<E>> {
-        check_id(request_id)?;
         let (_, row): (_, KanbanRequest) = self.exchange_bounded(
             Method::Get,
-            format!("{REQUESTS}/{request_id}"),
+            request_path(request_id)?,
             None::<&()>,
             &[200],
             EVIDENCE_BYTES,
         )?;
-        self.checked(row.request_id == request_id && row.valid(), row)
+        self.checked(row.valid_for(request_id), row)
     }
 
     /// Move one full container between the frozen positions. Only Inventory
@@ -338,21 +387,15 @@ where
         request_id: Uuid,
         command: &FulfillKanbanRequest,
     ) -> Result<KanbanOutcome<KanbanRequest>, ClientError<E>> {
-        check_id(request_id)?;
         let (status, row): (_, KanbanRequest) = self.exchange_bounded(
             Method::Put,
-            format!("{REQUESTS}/{request_id}/fulfillment"),
+            format!("{}/fulfillment", request_path(request_id)?),
             Some(command),
-            &[200, 201],
+            COMMIT_OR_REPLAY,
             EVIDENCE_BYTES,
         )?;
         self.checked(
-            row.request_id == request_id
-                && row.valid()
-                && row.completion.as_ref().is_some_and(|completion| {
-                    completion.source_snapshot == command.source_snapshot
-                        && completion.destination_snapshot == command.destination_snapshot
-                }),
+            command.matches(request_id, &row),
             KanbanOutcome::from_response(status, row),
         )
     }

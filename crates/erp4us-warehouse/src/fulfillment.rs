@@ -4,7 +4,7 @@ use crate::{
     check, check_id, id,
 };
 use erp4us_owner_http::{
-    ExchangeError, Method, Request, ResponseWithMetadata, Scope, check_exchange,
+    ExchangeError, Method, NoStoreJsonError, Request, ResponseWithMetadata, Scope, check_exchange,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::HashSet, future::Future};
@@ -227,9 +227,10 @@ impl FulfillmentEntry {
     }
 }
 
-/// Awaitable partial fulfillment operations on the trusted Inventory owner.
+/// Awaitable partial fulfillment and managed Kanban operations on the trusted
+/// Inventory owner. The caller supplies the bounded scoped transport.
 pub struct AsyncClient<T> {
-    transport: AsyncScopedTransport<T>,
+    pub(crate) transport: AsyncScopedTransport<T>,
 }
 
 impl<T, F, E> AsyncClient<T>
@@ -335,9 +336,21 @@ where
         payload: Option<&impl Serialize>,
         expected: &[u16],
     ) -> Result<(u16, R), ClientError<E>> {
+        self.response_bounded(method, path, payload, expected, MAX_REPLY_BYTES)
+            .await
+    }
+
+    pub(crate) async fn response_bounded<R: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: String,
+        payload: Option<&impl Serialize>,
+        expected: &[u16],
+        max_bytes: usize,
+    ) -> Result<(u16, R), ClientError<E>> {
         let request = Request::encode(method, path, payload).map_err(|_| ClientError::Encode)?;
         let reply = check_exchange(
-            self.transport.send(request, MAX_REPLY_BYTES).await,
+            self.transport.send(request, max_bytes).await,
             |reply| reply.response.status,
             expected,
         )
@@ -345,15 +358,12 @@ where
             ExchangeError::Transport(error) => ClientError::Transport(error),
             ExchangeError::Status(status) => ClientError::Owner(status.into()),
         })?;
-        reply
-            .metadata
-            .require_json()
-            .and_then(|()| reply.metadata.require_no_store())
-            .map_err(ClientError::ResponseMetadata)?;
         let body = reply
-            .response
-            .decode_bounded(MAX_REPLY_BYTES)
-            .map_err(|_| ClientError::InvalidResponse)?;
+            .decode_no_store_json(max_bytes)
+            .map_err(|error| match error {
+                NoStoreJsonError::Metadata(error) => ClientError::ResponseMetadata(error),
+                NoStoreJsonError::Body(_) => ClientError::InvalidResponse,
+            })?;
         Ok((reply.response.status, body))
     }
 }
