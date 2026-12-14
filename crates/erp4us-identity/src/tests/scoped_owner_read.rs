@@ -1,9 +1,8 @@
 //! Synthetic owner-side experiment. There is no SDK entry point or token issuer.
 
 use super::*;
-use serde_json::Value;
 
-const AUDIENCE: &str = "inventory-buy-allocation-owner";
+const OWNER_AUDIENCE: &str = "inventory-buy-allocation-owner";
 const OPERATION: &str = "inventory.buy-allocation.read";
 const CALLER_READ: &str = "inventory.material-plan.read";
 const PEER_READ: &str = "inventory.material-plan.buy-allocation.peer-read";
@@ -85,7 +84,7 @@ fn authorize_read(
         Audience::Scalar(audience) | Audience::Singleton([audience]) => audience,
     };
     let now = get_current_timestamp();
-    if audience != AUDIENCE
+    if audience != OWNER_AUDIENCE
         || proof.iat > now
         || proof.exp <= now
         || proof.exp.saturating_sub(proof.iat) > 60
@@ -158,23 +157,22 @@ fn principal(actor_id: Uuid, permission: &str) -> Principal {
 }
 
 fn policy() -> Auth {
-    let mut auth = auth_with(HashMap::from([
-        ("caller".into(), principal(CALLER_ACTOR, CALLER_READ)),
+    let principals = HashMap::from([
+        ("caller".to_owned(), principal(CALLER_ACTOR, CALLER_READ)),
         (PROCUREMENT.into(), principal(PEER_ACTOR, PEER_READ)),
         ("other-peer".into(), principal(PEER_ACTOR, PEER_READ)),
-    ]));
-    let validation = &mut Arc::get_mut(&mut auth.0).unwrap().validation;
-    validation.set_audience(&[AUDIENCE]);
-    validation.validate_nbf = true;
-    validation.leeway = 0;
-    auth
+    ]);
+    let mut policy = policy_json(&principals);
+    policy["audience"] = json!(OWNER_AUDIENCE);
+    policy["leeway_seconds"] = json!(0);
+    load_policy(&policy)
 }
 
 fn claims() -> Value {
     let now = get_current_timestamp();
     json!({
         "iss": "https://issuer.example.test",
-        "aud": AUDIENCE,
+        "aud": OWNER_AUDIENCE,
         "sub": "caller",
         "act": {"sub": PROCUREMENT, "client_id": "procurement"},
         "iat": now,
@@ -182,14 +180,6 @@ fn claims() -> Value {
         "cnf": {"x5t#S256": CERTIFICATE_THUMBPRINT},
         "authorization_details": [{"type": OPERATION, "target": TARGET}],
     })
-}
-
-fn sign(claims: &Value, kind: &str, key: &[u8]) -> String {
-    let mut header = Header::new(Algorithm::HS256);
-    header.kid = Some("test".into());
-    header.typ = Some(kind.into());
-    let key = EncodingKey::from_secret(key).expect("valid synthetic encoding key");
-    encode(&header, claims, &key).expect("encode synthetic proof")
 }
 
 fn check(auth: &Auth, claims: &Value, target: Target) -> Result<(Scope, Uuid), Denial> {
@@ -201,14 +191,14 @@ fn check(auth: &Auth, claims: &Value, target: Target) -> Result<(Scope, Uuid), D
 fn scoped_owner_read_accepts_only_the_bound_read_and_returns_both_actors() {
     let auth = policy();
     let mut claims = claims();
-    let (caller, peer) = check(&auth, &claims, TARGET).ok().expect("authorized read");
+    let (caller, peer) = check(&auth, &claims, TARGET).expect("authorized read");
     assert_eq!(
         (caller.tenant, caller.organization),
         (TARGET.tenant, TARGET.organization)
     );
     assert_eq!((caller.actor, peer), (CALLER_ACTOR, PEER_ACTOR));
 
-    claims["aud"] = json!([AUDIENCE]);
+    claims["aud"] = json!([OWNER_AUDIENCE]);
     claims["typ"] = json!("Bearer");
     let token = sign(&claims, "JWT", TEST_KEY);
     // The certificate holder may retry the same immutable read.
@@ -246,7 +236,7 @@ fn scoped_owner_read_rejects_missing_stale_or_misdirected_proof() {
     for (field, value) in [
         ("iss", json!("https://other.example.test")),
         ("aud", json!("procurement")),
-        ("aud", json!([AUDIENCE, "synthetic"])),
+        ("aud", json!([OWNER_AUDIENCE, "synthetic"])),
         ("exp", json!(now - 1)),
         ("exp", json!(now + 61)),
         ("iat", json!(now + 30)),
@@ -278,7 +268,7 @@ fn scoped_owner_read_rejects_missing_stale_or_misdirected_proof() {
             Err(Denial::Unauthenticated)
         ));
     }
-    for (kind, key) in [("JWT", TEST_KEY), ("at+jwt", b"untrusted-synthetic-key")] {
+    for (kind, key) in [("JWT", TEST_KEY), ("at+jwt", Key::Untrusted)] {
         let token = sign(&valid, kind, key);
         assert!(matches!(
             authorize_read(&auth, Some(&token), Some(CERTIFICATE_THUMBPRINT), TARGET),
