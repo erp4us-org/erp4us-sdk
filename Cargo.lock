@@ -1034,6 +1034,7 @@ dependencies = [
 name = "erp4us-owner-http"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "form_urlencoded",
  "http",
  "http-body-util",
