@@ -376,7 +376,7 @@ fn text_length(value: &str, max_chars: usize) -> bool {
     (1..=max_chars).contains(&value.chars().count())
 }
 
-fn non_nil_uuid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
+pub(crate) fn non_nil_uuid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
     let id = Uuid::deserialize(deserializer)?;
     if id.is_nil() {
         return Err(de::Error::custom("expected a non-nil ID"));

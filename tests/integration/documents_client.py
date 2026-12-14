@@ -29,7 +29,7 @@ OWNER_APIS = {
 }
 SDK = Path(__file__).resolve().parents[2]
 CLIENT = "erp4us-documents"
-CLIENT_VERSION = "0.3.0"
+CLIENT_VERSION = "0.4.0"
 TRANSPORT = "erp4us-owner-http"
 PROBE = "documents-client-probe"
 
