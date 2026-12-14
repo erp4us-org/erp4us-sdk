@@ -14,6 +14,7 @@ members = [
     "crates/erp4us-s3",
     "crates/erp4us-sales",
     "crates/erp4us-service-runtime",
+    "crates/erp4us-values",
     "crates/erp4us-warehouse",
     "crates/erp4us-workspace-session",
 ]

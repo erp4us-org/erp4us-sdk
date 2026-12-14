@@ -1,19 +1,79 @@
 use axum::http::{HeaderMap, StatusCode, header};
 use jsonwebtoken::{
     Algorithm, DecodingKey, Header, Validation, decode, decode_header,
-    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, PublicKeyUse},
+    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs::File, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    fmt,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError, RwLock},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
+/// Clock skew tolerated for `exp` and `nbf` unless the policy sets `leeway_seconds`.
+pub const DEFAULT_LEEWAY_SECONDS: u64 = 60;
+/// Upper bound for a configured clock-skew tolerance.
+pub const MAX_LEEWAY_SECONDS: u64 = 300;
+/// Minimum time between two JWKS reloads triggered by an unknown key ID.
+pub const JWKS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Verifies issuer access tokens and resolves the operator-granted principal.
 #[derive(Clone)]
 pub struct Auth(Arc<Policy>);
 
 struct Policy {
-    keys: HashMap<String, DecodingKey>,
+    jwks_path: PathBuf,
+    keys: RwLock<HashMap<String, DecodingKey>>,
+    last_refresh: Mutex<Instant>,
+    refresh_interval: Duration,
     validation: Validation,
     principals: HashMap<String, Principal>,
+}
+
+/// Why an identity policy or issuer key set could not be loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadError {
+    /// The policy file is missing, unreadable or not valid policy JSON.
+    Policy,
+    /// The issuer, audience, a subject or the leeway is not acceptable.
+    PolicyValue,
+    /// The JWKS file is missing, unreadable or not a JSON Web Key Set.
+    Jwks,
+    /// An RS256 signing key has no key ID.
+    KeyWithoutId,
+    /// An RS256 signing key could not be used.
+    InvalidKey,
+    /// Two RS256 signing keys share a key ID.
+    DuplicateKeyId,
+    /// The JWKS holds no usable RS256 signing key.
+    NoSigningKeys,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Policy => "Invalid identity policy",
+            Self::PolicyValue => "Invalid issuer, audience, subject or leeway configuration",
+            Self::Jwks => "Invalid issuer JWKS",
+            Self::KeyWithoutId => "An issuer signing key has no key ID",
+            Self::InvalidKey => "Invalid issuer signing key",
+            Self::DuplicateKeyId => "Duplicate issuer signing key ID",
+            Self::NoSigningKeys => "No RS256 issuer signing keys",
+        })
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+impl From<LoadError> for io::Error {
+    fn from(error: LoadError) -> Self {
+        io::Error::other(error)
+    }
 }
 
 #[derive(Deserialize)]
@@ -21,6 +81,8 @@ struct Policy {
 struct Config {
     issuer: String,
     audience: String,
+    #[serde(default)]
+    leeway_seconds: Option<u64>,
     principals: HashMap<String, Principal>,
 }
 
@@ -83,6 +145,8 @@ impl Claims {
     }
 }
 
+/// Why a request was not authorized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Denial {
     Unauthenticated,
     InvalidScope,
@@ -104,64 +168,85 @@ impl Denial {
     }
 }
 
+impl fmt::Display for Denial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unauthenticated => "missing or invalid access token",
+            Self::InvalidScope => "missing or invalid tenant or organization selector",
+            Self::Forbidden => "no grant for this operation",
+        })
+    }
+}
+
+impl std::error::Error for Denial {}
+
 pub const TENANT_HEADER: &str = "x-erp4us-tenant";
 pub const ORGANIZATION_HEADER: &str = "x-erp4us-organization";
 
 impl Auth {
+    /// Load the identity policy and the issuer JWKS.
+    ///
+    /// The returned [`io::Error`] wraps a [`LoadError`]; use [`Auth::try_load`] for the typed error.
     pub fn load(config_path: &str, jwks_path: &str) -> io::Result<Self> {
-        let config: Config = read_json(config_path, "Invalid identity policy")?;
-        let jwks: JwkSet = read_json(jwks_path, "Invalid issuer JWKS")?;
+        Ok(Self::try_load(config_path, jwks_path)?)
+    }
+
+    /// Load the identity policy and the issuer JWKS.
+    ///
+    /// When a token names an unknown key ID, the JWKS file is read again (at most once per
+    /// [`JWKS_REFRESH_INTERVAL`]), so a rotated issuer key is picked up without a restart.
+    pub fn try_load(config_path: &str, jwks_path: &str) -> Result<Self, LoadError> {
+        Self::load_with_interval(config_path, jwks_path, JWKS_REFRESH_INTERVAL)
+    }
+
+    fn load_with_interval(
+        config_path: &str,
+        jwks_path: &str,
+        refresh_interval: Duration,
+    ) -> Result<Self, LoadError> {
+        let config: Config = read_json(Path::new(config_path)).ok_or(LoadError::Policy)?;
+        let leeway = config.leeway_seconds.unwrap_or(DEFAULT_LEEWAY_SECONDS);
         if !config.issuer.starts_with("https://")
             || config.issuer.len() <= "https://".len()
             || config.audience.trim().is_empty()
             || config.principals.keys().any(|subject| subject.is_empty())
+            || leeway > MAX_LEEWAY_SECONDS
         {
-            return Err(io::Error::other(
-                "Invalid issuer, audience or subject configuration",
-            ));
+            return Err(LoadError::PolicyValue);
         }
-        let mut keys = HashMap::new();
-        for jwk in jwks.keys {
-            if !matches!(jwk.algorithm, AlgorithmParameters::RSA(_))
-                || !matches!(jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
-                || !matches!(
-                    jwk.common.public_key_use,
-                    None | Some(PublicKeyUse::Signature)
-                )
-                || jwk
-                    .common
-                    .key_operations
-                    .as_ref()
-                    .is_some_and(|ops| !ops.contains(&jsonwebtoken::jwk::KeyOperations::Verify))
-            {
-                continue;
-            }
-            let kid = jwk
-                .common
-                .key_id
-                .as_deref()
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| io::Error::other("An issuer signing key has no key ID"))?;
-            let key = DecodingKey::from_jwk(&jwk)
-                .map_err(|_| io::Error::other("Invalid issuer signing key"))?;
-            if keys.insert(kid.to_owned(), key).is_some() {
-                return Err(io::Error::other("Duplicate issuer signing key ID"));
-            }
-        }
-        if keys.is_empty() {
-            return Err(io::Error::other("No RS256 issuer signing keys"));
-        }
+        let jwks_path = PathBuf::from(jwks_path);
+        let keys = read_keys(&jwks_path)?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[config.issuer]);
         validation.set_audience(&[config.audience]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.validate_nbf = true;
-        validation.leeway = 0;
+        validation.leeway = leeway;
         Ok(Self(Arc::new(Policy {
-            keys,
+            jwks_path,
+            keys: RwLock::new(keys),
+            last_refresh: Mutex::new(Instant::now()),
+            refresh_interval,
             validation,
             principals: config.principals,
         })))
+    }
+
+    /// Re-read the JWKS file if the last attempt is older than the refresh interval.
+    /// A key set that fails to load leaves the current keys in place.
+    fn refresh_keys(&self) {
+        let mut last = self
+            .0
+            .last_refresh
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if last.elapsed() < self.0.refresh_interval {
+            return;
+        }
+        *last = Instant::now();
+        if let Ok(keys) = read_keys(&self.0.jwks_path) {
+            *self.0.keys.write().unwrap_or_else(PoisonError::into_inner) = keys;
+        }
     }
 
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<&Principal, Denial> {
@@ -184,15 +269,24 @@ impl Auth {
             return Err(Denial::Unauthenticated);
         }
         let header = decode_header(token).map_err(|_| Denial::Unauthenticated)?;
-        let key = header
-            .kid
-            .as_ref()
-            .and_then(|id| self.0.keys.get(id))
-            .ok_or(Denial::Unauthenticated)?;
+        let kid = header.kid.as_deref().ok_or(Denial::Unauthenticated)?;
+        if !self.known_key(kid) {
+            self.refresh_keys();
+        }
+        let keys = self.0.keys.read().unwrap_or_else(PoisonError::into_inner);
+        let key = keys.get(kid).ok_or(Denial::Unauthenticated)?;
         let claims = decode::<T>(token, key, &self.0.validation)
             .map_err(|_| Denial::Unauthenticated)?
             .claims;
         Ok((header, claims))
+    }
+
+    fn known_key(&self, kid: &str) -> bool {
+        self.0
+            .keys
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(kid)
     }
 
     pub fn authorize(&self, headers: &HeaderMap, permission: &str) -> Result<Scope, Denial> {
@@ -226,9 +320,44 @@ impl Auth {
     }
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &str, message: &'static str) -> io::Result<T> {
-    let file = File::open(path).map_err(|_| io::Error::other(message))?;
-    serde_json::from_reader(io::BufReader::new(file)).map_err(|_| io::Error::other(message))
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let file = File::open(path).ok()?;
+    serde_json::from_reader(io::BufReader::new(file)).ok()
+}
+
+fn read_keys(path: &Path) -> Result<HashMap<String, DecodingKey>, LoadError> {
+    let jwks: JwkSet = read_json(path).ok_or(LoadError::Jwks)?;
+    let mut keys = HashMap::new();
+    for jwk in jwks.keys {
+        if !matches!(jwk.algorithm, AlgorithmParameters::RSA(_))
+            || !matches!(jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
+            || !matches!(
+                jwk.common.public_key_use,
+                None | Some(PublicKeyUse::Signature)
+            )
+            || jwk
+                .common
+                .key_operations
+                .as_ref()
+                .is_some_and(|ops| !ops.contains(&KeyOperations::Verify))
+        {
+            continue;
+        }
+        let kid = jwk
+            .common
+            .key_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or(LoadError::KeyWithoutId)?;
+        let key = DecodingKey::from_jwk(&jwk).map_err(|_| LoadError::InvalidKey)?;
+        if keys.insert(kid.to_owned(), key).is_some() {
+            return Err(LoadError::DuplicateKeyId);
+        }
+    }
+    if keys.is_empty() {
+        return Err(LoadError::NoSigningKeys);
+    }
+    Ok(keys)
 }
 
 fn one_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -244,115 +373,4 @@ fn scope_header(headers: &HeaderMap, name: &str) -> Result<Uuid, Denial> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::http::HeaderValue;
-    use jsonwebtoken::{EncodingKey, Header, encode, get_current_timestamp};
-    use serde_json::json;
-
-    const TEST_KEY: &[u8] = b"synthetic-unit-test-only-not-a-production-key";
-    mod platform_observation;
-    mod scoped_http;
-    mod scoped_owner_read;
-
-    const PERMISSION: &str = "platform.runtime.read";
-    const ACTOR: Uuid = Uuid::from_u128(42);
-
-    // Exercise authorization through verified test tokens, without altering the
-    // production RS256-only loader or requiring a network identity provider.
-    fn auth_with(principals: HashMap<String, Principal>) -> Auth {
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_issuer(&["https://issuer.example.test"]);
-        validation.set_audience(&["synthetic"]);
-        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        Auth(Arc::new(Policy {
-            keys: HashMap::from([(
-                "test".into(),
-                DecodingKey::from_secret(TEST_KEY).expect("valid synthetic decoding key"),
-            )]),
-            validation,
-            principals,
-        }))
-    }
-
-    fn auth() -> Auth {
-        auth_with(HashMap::from([
-            (
-                "platform".into(),
-                Principal {
-                    actor_id: ACTOR,
-                    grants: vec![],
-                    platform_permissions: vec![PERMISSION.into()],
-                },
-            ),
-            (
-                "scoped".into(),
-                Principal {
-                    actor_id: Uuid::from_u128(43),
-                    grants: vec![Grant {
-                        tenant_id: Uuid::from_u128(1),
-                        organization_id: Uuid::from_u128(2),
-                        permissions: vec![PERMISSION.into()],
-                    }],
-                    platform_permissions: vec![],
-                },
-            ),
-        ]))
-    }
-
-    fn headers(subject: &str, key: &[u8]) -> HeaderMap {
-        let mut jwt_header = Header::new(Algorithm::HS256);
-        jwt_header.kid = Some("test".into());
-        jwt_header.typ = Some("at+jwt".into());
-        let token = encode(
-            &jwt_header,
-            &json!({
-                "sub": subject,
-                "iss": "https://issuer.example.test",
-                "aud": "synthetic",
-                "exp": get_current_timestamp() + 300,
-            }),
-            &EncodingKey::from_secret(key).expect("valid synthetic encoding key"),
-        )
-        .expect("encode synthetic access token");
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            header::AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {token}")).expect("valid header"),
-        );
-        headers
-    }
-
-    #[test]
-    fn platform_actor_preserves_existing_authorization_and_returns_policy_actor() {
-        let auth = auth();
-        let headers = headers("platform", TEST_KEY);
-        assert!(matches!(auth.platform_actor(&headers, PERMISSION), Ok(actor) if actor == ACTOR));
-        assert!(auth.authorize_platform(&headers, PERMISSION).is_ok());
-        assert!(matches!(
-            auth.platform_actor(&headers, "platform.logs.read"),
-            Err(Denial::Forbidden)
-        ));
-    }
-
-    #[test]
-    fn platform_actor_rejects_scoped_grants_and_invalid_credentials() {
-        let auth = auth();
-        assert!(matches!(
-            auth.platform_actor(&headers("scoped", TEST_KEY), PERMISSION),
-            Err(Denial::Forbidden)
-        ));
-        assert!(matches!(
-            auth.platform_actor(&headers("unknown", TEST_KEY), PERMISSION),
-            Err(Denial::Forbidden)
-        ));
-        assert!(matches!(
-            auth.platform_actor(&headers("platform", b"wrong-test-key"), PERMISSION),
-            Err(Denial::Unauthenticated)
-        ));
-        assert!(matches!(
-            auth.platform_actor(&HeaderMap::new(), PERMISSION),
-            Err(Denial::Unauthenticated)
-        ));
-    }
-}
+mod tests;
