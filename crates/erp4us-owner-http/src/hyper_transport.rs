@@ -180,13 +180,28 @@ impl Peer {
         max_response_bytes: usize,
         body_statuses: &[u16],
     ) -> Result<ResponseWithMetadata, Error> {
+        self.get_authenticated_with_query(bearer, path, None, max_response_bytes, body_statuses)
+            .await
+    }
+
+    /// Read a platform or caller-bound owner endpoint that defines query parameters
+    /// but accepts no tenant or organization selectors. See [`Self::send`] for
+    /// the allowed query shape and [`Self::get_authenticated`] for the trust boundary.
+    pub async fn get_authenticated_with_query(
+        &self,
+        bearer: &HeaderValue,
+        path: &str,
+        query: Option<Value>,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<ResponseWithMetadata, Error> {
         self.send_request(
             bearer,
             None,
             Request {
                 method: ScopedMethod::Get,
                 path: path.into(),
-                query: None,
+                query,
                 body: None,
             },
             max_response_bytes,
