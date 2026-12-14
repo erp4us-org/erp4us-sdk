@@ -1,5 +1,5 @@
 use erp4us_diagnostics::configured::{
-    Candidate, CandidateRelation, CatalogId, EventCursor, Gap, LogPage, LogState, Measurement,
+    Candidate, CandidateRelation, CatalogId, Gap, LogPage, LogState, Measurement,
     ReplicaObservation, ReplicaState, RuntimeState, ServiceState, VersionsState,
 };
 use erp4us_diagnostics::{Client, Error, HeaderValue, LogLimit, ServiceReadiness};
@@ -84,6 +84,7 @@ pub async fn step(
     };
     let worker = CatalogId::try_from("worker".to_owned()).unwrap();
     let mongo = CatalogId::try_from("mongo".to_owned()).unwrap();
+    let stopped = CatalogId::try_from("stopped".to_owned()).unwrap();
     let unknown = CatalogId::try_from("worker-process".to_owned()).unwrap();
     let one = LogLimit::new(1).unwrap();
     let inventory = client.configured_runtime(configured).await.unwrap();
@@ -117,12 +118,14 @@ pub async fn step(
             let RuntimeState::Fresh { window, services } = inventory.state_at(now) else {
                 panic!("expected fresh configured inventory");
             };
-            let [diagnostics, mongo_row, worker_row] = services else {
+            let [diagnostics, mongo_row, stopped_row, worker_row] = services else {
                 panic!("expected only catalog IDs");
             };
             assert_eq!(diagnostics.id.as_str(), "diagnostics");
             assert_eq!(mongo_row.id, mongo);
             assert_eq!(mongo_row.state, ServiceState::Unsupported);
+            assert_eq!(stopped_row.id, stopped);
+            assert_eq!(stopped_row.state, ServiceState::Absent);
             assert_eq!(worker_row.id, worker);
             assert_eq!(worker_row.state, ServiceState::Present);
             let [
@@ -235,6 +238,11 @@ pub async fn step(
                 unsupported.state_at(now_ms()),
                 LogState::Unsupported
             ));
+            let absent = client
+                .configured_logs(logs, &stopped, one, None)
+                .await
+                .unwrap();
+            assert!(matches!(absent.state_at(now_ms()), LogState::Absent(_)));
             assert!(matches!(
                 report.state_at(report.expires_at_unix_ms().unwrap()),
                 LogState::Stale
@@ -281,9 +289,7 @@ pub async fn step(
         "v2-foreign" | "v2-reset" | "v2-recovered" | "v2-stale"
     ) {
         // These steps run immediately after the newest page, before its local expiry.
-        let previous = prior.as_ref().unwrap();
-        let cursor: &EventCursor =
-            &page(previous.state_at(previous.expires_at_unix_ms().unwrap() - 1)).after_cursor;
+        let cursor = &page(prior.as_ref().unwrap().state_at(now)).after_cursor;
         assert_eq!(
             client
                 .configured_logs(logs, &worker, one, Some(cursor))

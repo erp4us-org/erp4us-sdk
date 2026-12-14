@@ -116,6 +116,7 @@ def configure_catalog(root, environment):
     write_json(root / "service-catalog.json", {"services": [
         {"id": "diagnostics", "display_name": "Diagnostics", "probe": {"kind": "diagnostics"}},
         {"id": "mongo", "display_name": "MongoDB", "probe": {"kind": "mongodb"}},
+        {"id": "stopped", "display_name": "Stopped service", "probe": {"kind": "none"}},
         {"id": "worker", "display_name": "Fixture worker", "probe": {"kind": "none"},
          "runtime_service": "worker-process"},
     ]})
@@ -177,10 +178,7 @@ def rehearse(owner, root, owner_exe, client_exe, collector):
     observations = CollectorFixture(collector, project)
 
     def publish_v2(artifact):
-        path = root / "observation-v2.json"
-        path.write_bytes(observations.payload(artifact))
-        path.chmod(0o444)
-        publish(path, V2_ARTIFACT)
+        publish(observations.publish(root, artifact), V2_ARTIFACT)
 
     generation = str(uuid4())
     credentials = identity_fixture(owner, root)

@@ -11,7 +11,10 @@ from consumer import require
 COLLECTOR_REVISION = "61e6cb544c684e6495cf882ace62f1bdb948a0ac"  # Platform #244
 COLLECTOR_SHA256 = "a2176581fd9f3c09a0f19a8bbf7991020cf43c0a09e075a11bc0018a2235f3d4"
 CORRELATION = "4e80d550-66c3-46cf-a3af-befa04b7dc40"
-POLICY = {"worker-process": {"job_ready": {"severity": "info", "correlation": True}}}
+POLICY = {
+    "worker-process": {"job_ready": {"severity": "info", "correlation": True}},
+    "stopped": {"job_ready": {"severity": "info", "correlation": False}},
+}
 
 
 class CollectorFixture:
@@ -24,12 +27,13 @@ class CollectorFixture:
         self.args = Namespace(project=project, writable_layer_size=True, erpctl_root=None)
         self.services = ("worker-process", "stopped", "outside-catalog")
         self.feeds = self.collector.EventFeeds(self.services, POLICY)
-        self.stamp = time_ns() // 1_000_000 - 8_000
+        self.stamp = None
 
     def sample(self, *, replacement=False, expired=False):
         collector = self.collector
-        self.stamp += 1_000
-        now = self.stamp if not expired else time_ns() // 1_000_000 - 35_000
+        wall_time = time_ns() // 1_000_000
+        self.stamp = wall_time - 8_000 if self.stamp is None else self.stamp + 1_000
+        now = wall_time - 35_000 if expired else self.stamp
         running = ("c" if replacement else "a") * 64
         exited = "b" * 64
         started = collector.wire_time(now - 60_000)
@@ -66,5 +70,7 @@ class CollectorFixture:
         assert b"private_canary" not in collector.encode(artifact)
         return artifact
 
-    def payload(self, artifact):
-        return self.collector.encode(artifact)
+    def publish(self, directory, artifact):
+        name = "observation-v2.json"
+        self.collector.publish_artifact(directory, name, "observation-v2.next", self.collector.encode(artifact))
+        return directory / name

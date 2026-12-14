@@ -1,8 +1,8 @@
 # Diagnostics HTTP client
 
-The client supports the Diagnostics read operations implemented at
-[Backend #614's merge][owner]. Enable `hyper-transport` on an exact SDK Cargo
-Git `rev` with [component version `0.2.0`](../../docs/component-versions.md#consumer-pin-migration-for-214)
+The client supports the Diagnostics read operations at Backend #619's merge.
+Enable `hyper-transport` on an exact SDK Cargo Git `rev` with
+[component version `0.3.0`](../../docs/component-versions.md)
 and commit the consumer's matching `Cargo.lock`. The wire versions
 below are the versions of the pinned owner OpenAPI documents. The routes do
 not send or negotiate an HTTP version header.
@@ -15,6 +15,8 @@ not send or negotiate an HTTP version header.
 | `databases` | `/v1/admin/databases` | `platform.database.read` | [1.4.0][catalog-spec] |
 | `runtime` | `/v1/admin/runtime` | `platform.runtime.read` | [preview 0.1.0][preview] |
 | `logs` | `/v1/admin/diagnostic-logs` | `platform.logs.read` | [preview 0.1.0][preview] |
+| `configured_runtime` | `/v2/admin/runtime` | `platform.runtime.read` and `platform.services.read` | [2.0.0][configured-spec] |
+| `configured_logs` | `/v2/admin/diagnostic-logs` | `platform.logs.read` | [2.0.0][configured-spec] |
 
 Use the current operator's verified Authorization header with a `Client` on
 an operator-configured `erp4us_owner_http` peer. This transport is for trusted
@@ -41,7 +43,7 @@ async fn inspect_logs(peer: &Peer, operator: &HeaderValue) -> Result<(), Error> 
 ```
 
 - Every successful reply must be uncached JSON. The bound is 64 KiB except
-  for MongoDB metadata, which permits up to 256 KiB for the bounded index inventory. Diagnostics
+  for MongoDB metadata and configured v2 runtime, which permit up to 256 KiB. Diagnostics
   preview specifies this ceiling; the SDK also applies it defensively to
   application health and NATS. Application health preserves probe readiness separately
   from nullable fixed JetStream counters and Article Relay heartbeat age/state.
@@ -140,6 +142,39 @@ clock synchronized to the owner. Replace an earlier success immediately when
 a newer sample reports unavailability. Clear retained results on denial or
 operator change.
 
+## Configured runtime and structured events (v2)
+
+Use the [merged owner guide][configured-guide] to opt in to the Platform
+observation source. `configured_runtime` has no selectors. `configured_logs`
+takes a checked `configured::CatalogId`, a `LogLimit` (1–100) and at most
+one opaque v2 cursor. An ID outside the catalog yields `UnknownCatalogService`
+(404); a catalog member without an approved feed can return `Unsupported`.
+The original preview methods and grants remain available independently.
+
+Join runtime `id.as_str()` to the v1 service `id` and the database
+`owner_service`. Recheck each report's own freshness when using it. A fresh
+runtime scan distinguishes present, absent, unavailable and unsupported
+services. Available measurements can be zero; unavailable, unsupported and
+exited measurements are distinct. CPU is percentage of one logical CPU;
+memory is cgroup working set in bytes. Image configuration digests and tags are
+separate fields and do not establish the running service's package version or
+an OCI manifest digest. `versions_at` interprets the independently expiring
+Platform release evidence; `Newer` does not certify upgrade compatibility.
+
+The event window has a generation start, an exclusive watermark and an explicit
+gap reason. `Pending` and available empty pages cannot prove the absence of an
+event. `before_cursor` fetches an older page; `after_cursor` advances from the
+last returned position. Check `gap_before` even on empty pages. The owner binds
+cursors to actor, project, catalog ID and generation. On `CursorGone` (410),
+discard the cursor and old rows, show a gap, and reload without a cursor.
+After expiry, owner unavailability, denial or a principal change, discard old
+current evidence. Use `state_at` on a synchronized Unix clock for both v2
+reports.
+
+The [standalone Git-pinned consumer][rehearsal] exercises both v2 calls
+against the merged owner and a pinned Platform collector projection fixture.
+See the [rehearsal commands](../../README.md#configured-diagnostics-git-consumer).
+
 ## Restricted Manufacturing restart
 
 The `restart` feature is separate from `hyper-transport` alone. It adds
@@ -148,7 +183,7 @@ reviewed SDK Git revision and commit the resolved consumer lock:
 
 ```toml
 [dependencies]
-erp4us-diagnostics = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", version = "0.2.0", features = ["restart"] }
+erp4us-diagnostics = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", version = "0.3.0", features = ["restart"] }
 ```
 
 The [owner OpenAPI 0.1.0][restart-spec] defines POST
@@ -253,13 +288,11 @@ The configured service catalog and MongoDB metadata are available in the
 [merged Backend owner][catalog-guide], with opt-in configuration and scoped
 grants. Read them through `Client::services` and `Client::databases` at the
 existing private Diagnostics peer.
-Generic runtime inventory, resource/storage metrics, version availability and
-structured logs across services are pending in
-[Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243).
 To roll back adoption, remove the restart handlers and restore the prior
 SDK pin and lock together; the read-only paths can remain enabled.
 
-[owner]: https://github.com/erp4us-org/erp4us/commit/09284b41193b62644dc779cad5e708720a845708
+[configured-spec]: https://github.com/erp4us-org/erp4us/blob/bd097bb415b6e44165221bdb46ba24018afc2d5d/contracts/openapi/diagnostics-runtime-v2.yaml
+[configured-guide]: https://github.com/erp4us-org/erp4us/blob/bd097bb415b6e44165221bdb46ba24018afc2d5d/docs/development/diagnostics-runtime-v2.md
 [catalog-spec]: https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/contracts/openapi/diagnostics-v1.yaml
 [catalog-guide]: https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/docs/development/diagnostics-catalog.md
 [nats]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/contracts/openapi/diagnostics-v1.yaml

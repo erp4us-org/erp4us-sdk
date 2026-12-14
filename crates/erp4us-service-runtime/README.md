@@ -36,30 +36,11 @@ Axum is used by the example only.
 
 Enable the optional `metadata` feature on `erp4us-service-runtime` **`0.2.0`**
 at the [reviewed SDK revision](../../docs/component-versions.md#consumer-pin-migration-for-214).
-Capture once at the consumer's process entry point, before initialization.
-The package version must come from the consumer's compilation unit:
-
-```rust
-use erp4us_service_runtime::metadata::{
-    BuildMetadata, MetadataError, ServiceMetadata, SupportedContract,
-};
-
-fn service_identity() -> Result<ServiceMetadata<'static>, MetadataError> {
-    ServiceMetadata::capture(
-        "master-data",
-        BuildMetadata {
-            package_version: env!("CARGO_PKG_VERSION"),
-            git_sha: option_env!("ERP4US_BUILD_GIT_SHA"),
-            built_at_unix_ms: option_env!("ERP4US_BUILD_UNIX_MS"),
-            sdk_crates_json: option_env!("ERP4US_SDK_PROVENANCE_JSON"),
-        },
-        &[SupportedContract { id: "rest.master-data", version: "1.0.0" }],
-    )
-}
-```
-
-Declare the versions the service actually supports (the REST version above is
-illustrative). Each contract ID can list multiple exact versions; use separate
+Use the [working adoption example](examples/service_metadata.rs) in the owner
+crate at process entry, before initialization. Replace the fixture's package
+name as ID and its contract list with the owner's stable catalog ID and actual
+supported versions. `env!("CARGO_PKG_VERSION")` must stay in the consumer's
+compilation unit. Each contract ID can list multiple exact versions; use separate
 IDs for NATS protocol and payload schema. The optional Git SHA (full lowercase
 commit ID) and build time (UTC Unix milliseconds) come from the trusted owner
 build as compile-time inputs. The helper samples runtime start independently.
@@ -97,6 +78,21 @@ unavailable, omit the input so the entire list is unknown. A collector error
 does not yield a partial list. The runtime validates the injected JSON and
 bounds it to 16 KiB and 64 crate entries; the service declares up to 32 contract
 versions.
+
+Try the built-in CLI example with all optional inputs unset:
+
+```sh
+(
+  unset ERP4US_BUILD_GIT_SHA ERP4US_BUILD_UNIX_MS ERP4US_SDK_PROVENANCE_JSON
+  cargo run --locked -p erp4us-service-runtime --features metadata --example service_metadata
+)
+```
+
+The [standalone Git consumer](../../README.md#configured-diagnostics-git-consumer)
+compiles this same source as the downstream package. Its build injects
+provenance from its actual locked target graph, verifies the emitted crate
+versions and Git revisions against that lock, then rebuilds with the inputs
+unset to verify explicit `null`s.
 
 Use the existing private readiness response for the operator's numeric release
 field: attach `metadata.readiness_version()` as `SERVICE_VERSION_HEADER` when

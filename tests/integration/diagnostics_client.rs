@@ -176,7 +176,8 @@ async fn catalog(
 
     let started = Instant::now();
     let report = client.services(services).await.unwrap();
-    let [diagnostics, mongo, worker] = report.snapshot_after(started.elapsed()).unwrap() else {
+    let [diagnostics, mongo, stopped, worker] = report.snapshot_after(started.elapsed()).unwrap()
+    else {
         panic!("expected only configured services");
     };
     assert_eq!(diagnostics.id, "diagnostics");
@@ -188,6 +189,7 @@ async fn catalog(
         MongoReadiness::Unavailable => ServiceReadiness::Unavailable,
     };
     assert_eq!(mongo.readiness, readiness);
+    assert_eq!(stopped.readiness, ServiceReadiness::Unknown);
     assert_eq!(worker.readiness, ServiceReadiness::Unknown);
     assert_eq!(worker.version, None);
     assert!(report.snapshot_after(report.window().validity()).is_none());

@@ -46,6 +46,10 @@ requirement to `0.2.0`, and reconcile and verify the consumer lock.
 stored-data migration. Roll back the Documents requirement, pin, lock and call
 sites together.
 
+Follow up with EML/MSG media types and an exact contract rehearsal after
+[Backend #622](https://github.com/erp4us-org/erp4us/pull/622) merges. Its pending
+contract is not used as a pin or evidence of Outlook compatibility.
+
 ## Consumer pin migration for #214
 
 1. Select the reviewed full SDK Git SHA from #214. Replace `rev` and change `version = "0.1.0"` to `version = "0.2.0"` for any migrated `erp4us-service-runtime` or `erp4us-diagnostics` dependency. The old `0.1.0` requirement excludes `0.2.0`. In Backend at [#614's merge](https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/Cargo.toml), this includes the workspace service-runtime declaration when adopting metadata; retain `mongo` and `json-tracing` and enable `metadata` only in adopting services. For a first producer, Master Data can expose the [private version header](../crates/erp4us-service-runtime/README.md#service-identity-and-build-provenance) on its existing `/health/ready` response.
