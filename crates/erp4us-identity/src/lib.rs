@@ -1,4 +1,4 @@
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use jsonwebtoken::{
     Algorithm, DecodingKey, Header, Validation, decode, decode_header,
     jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, PublicKeyUse},
@@ -87,6 +87,21 @@ pub enum Denial {
     Unauthenticated,
     InvalidScope,
     Forbidden,
+}
+
+impl Denial {
+    /// Map a scoped HTTP denial to the status used by status-only owner handlers.
+    ///
+    /// Use with [`Auth::authorize`]. The owner still selects the operation's
+    /// permission and controls validation, response bodies and headers.
+    #[must_use]
+    pub fn scoped_http_status(self) -> StatusCode {
+        match self {
+            Self::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Self::InvalidScope => StatusCode::BAD_REQUEST,
+            Self::Forbidden => StatusCode::FORBIDDEN,
+        }
+    }
 }
 
 pub const TENANT_HEADER: &str = "x-erp4us-tenant";

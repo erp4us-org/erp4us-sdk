@@ -1,7 +1,12 @@
-//! Primitives for owner HTTP calls, with an opt-in Hyper adapter.
+//! Primitives for owner HTTP calls, with opt-in transport and response helpers.
 
 #[cfg(feature = "hyper-transport")]
 pub mod hyper_transport;
+#[cfg(feature = "response-headers")]
+mod response_headers;
+
+#[cfg(feature = "response-headers")]
+pub use response_headers::set_no_store_bearer_headers;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
