@@ -155,6 +155,53 @@ pub struct MeasuredDefinition {
     pub materials: Vec<MeasuredMaterialPin>,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Measurement {
+    pub item: MeasuredItem,
+    pub quantity: KgQuantity,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeasuredRunActuals {
+    pub definition_sku: String,
+    pub definition_revision: String,
+    #[serde(deserialize_with = "run_id")]
+    pub warehouse_id: Uuid,
+    pub inputs: Vec<Measurement>,
+    pub good_output: KgQuantity,
+    pub stockable_residues: Vec<Measurement>,
+    /// Explicit nonnegative difference; it has no stock identity.
+    pub unexplained_variance: KgQuantity,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeasuredMaterialActual {
+    pub pin: MeasuredMaterialPin,
+    pub quantity: KgQuantity,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeasuredRunCompletion {
+    #[serde(deserialize_with = "run_id")]
+    pub run_id: Uuid,
+    #[serde(deserialize_with = "run_id")]
+    pub tenant_id: Uuid,
+    #[serde(deserialize_with = "run_id")]
+    pub organization_id: Uuid,
+    #[serde(deserialize_with = "run_id")]
+    pub warehouse_id: Uuid,
+    #[serde(deserialize_with = "run_id")]
+    pub recorded_by: Uuid,
+    pub definition_sku: String,
+    pub definition_revision: String,
+    pub materials: Vec<MeasuredMaterialActual>,
+    pub unexplained_variance: KgQuantity,
+}
+
 impl ReleaseMeasuredDefinition {
     fn validate(&self, good_sku: &str) -> Result<(), InputError> {
         let mut skus = HashSet::from([good_sku]);
@@ -192,6 +239,99 @@ impl MeasuredDefinition {
             && self.revision == revision
             && !self.released_by.is_nil()
             && valid_pins(sku, revision, self.materials.iter())
+    }
+}
+
+impl MeasuredRunActuals {
+    fn pinned_materials(
+        &self,
+        definition: &MeasuredDefinition,
+    ) -> Result<Vec<MeasuredMaterialActual>, InputError> {
+        if self.warehouse_id.is_nil() {
+            return Err(InputError::MeasuredWarehouse);
+        }
+        if !definition.valid_for(&self.definition_sku, &self.definition_revision) {
+            return Err(InputError::MeasuredDefinition);
+        }
+        // Check the counts per role before resolving identities. With distinct
+        // pins, finding every item also excludes duplicate actuals.
+        let input_count = definition
+            .materials
+            .iter()
+            .filter(|pin| pin.role == MeasuredMaterialRole::Input)
+            .count();
+        if self.inputs.len() != input_count
+            || self.stockable_residues.len() != definition.materials.len() - input_count - 1
+        {
+            return Err(InputError::MeasuredMaterials);
+        }
+        definition
+            .materials
+            .iter()
+            .map(|pin| {
+                let measurements = match pin.role {
+                    MeasuredMaterialRole::Input => &self.inputs,
+                    MeasuredMaterialRole::StockableResidue => &self.stockable_residues,
+                    MeasuredMaterialRole::GoodOutput => {
+                        return Ok(MeasuredMaterialActual {
+                            pin: pin.clone(),
+                            quantity: self.good_output,
+                        });
+                    }
+                };
+                let measurement = measurements
+                    .iter()
+                    .find(|measurement| measurement.item == pin.item)
+                    .ok_or(InputError::MeasuredMaterials)?;
+                Ok(MeasuredMaterialActual {
+                    pin: pin.clone(),
+                    quantity: measurement.quantity,
+                })
+            })
+            .collect()
+    }
+}
+
+impl MeasuredMaterialActual {
+    /// Check the pinned identities, exact increments and explicit mass balance
+    /// shared by Manufacturing completions and Inventory posting evidence.
+    pub fn reconciles<'a>(
+        sku: &str,
+        revision: &str,
+        materials: impl ExactSizeIterator<Item = &'a Self> + Clone,
+        variance: KgQuantity,
+    ) -> bool {
+        if !valid_pins(sku, revision, materials.clone().map(|line| &line.pin)) {
+            return false;
+        }
+        let (mut inputs, mut outputs) = (0_u128, 0_u128);
+        for line in materials {
+            let amount = line.quantity.microunits();
+            if amount == 0 || !line.quantity.is_on_increment(line.pin.stock_increment) {
+                return false;
+            }
+            // At most 25 quantities of less than 10^24 microunits.
+            if line.pin.role == MeasuredMaterialRole::Input {
+                inputs += amount;
+            } else {
+                outputs += amount;
+            }
+        }
+        inputs.checked_sub(outputs) == Some(variance.microunits())
+    }
+}
+
+impl MeasuredRunCompletion {
+    fn valid_for(&self, run: Uuid, scope: Scope) -> bool {
+        self.run_id == run
+            && self.tenant_id == scope.tenant_id
+            && self.organization_id == scope.organization_id
+            && MeasuredMaterialActual::reconciles(
+                &self.definition_sku,
+                &self.definition_revision,
+                self.materials.iter(),
+                self.unexplained_variance,
+            )
     }
 }
 
@@ -277,6 +417,58 @@ where
         .await
     }
 
+    /// Read immutable measurements by run ID using `manufacturing.measured-run.read`.
+    pub async fn measured_run_completion(
+        &self,
+        run: Uuid,
+    ) -> Result<MeasuredRunCompletion, Error<E>> {
+        let scope = self.transport.scope();
+        let request = measured_request(scope, Method::Get, completion_path(run)?, None::<&()>)?;
+        self.read_measured(request, |saved: &MeasuredRunCompletion| {
+            saved.valid_for(run, scope)
+        })
+        .await
+    }
+
+    /// Record once using the measured-run read and complete grants. Pass the
+    /// released definition from the same scope to check the exact frozen pins.
+    /// On uncertainty, read by run ID. A deliberate replay retains the same
+    /// run ID, measurements, verified actor and scope.
+    pub async fn record_measured_run_completion(
+        &self,
+        run: Uuid,
+        definition: &MeasuredDefinition,
+        actuals: &MeasuredRunActuals,
+    ) -> Result<RunWriteOutcome<MeasuredRunCompletion>, ProductionRunError<E>> {
+        let scope = self.transport.scope();
+        let path = completion_path(run).map_err(ProductionRunError::Request)?;
+        let expected = actuals
+            .pinned_materials(definition)
+            .map_err(|error| ProductionRunError::Request(Error::InvalidInput(error)))?;
+        if !MeasuredMaterialActual::reconciles(
+            &definition.sku,
+            &definition.revision,
+            expected.iter(),
+            actuals.unexplained_variance,
+        ) {
+            return Err(ProductionRunError::Request(Error::InvalidInput(
+                InputError::Quantity,
+            )));
+        }
+        let request = measured_request(scope, Method::Post, path, Some(actuals))
+            .map_err(ProductionRunError::Request)?;
+        self.write_measured(request, |saved: &MeasuredRunCompletion| {
+            saved.valid_for(run, scope)
+                && saved.definition_sku == definition.sku
+                && saved.definition_revision == definition.revision
+                && saved.warehouse_id == actuals.warehouse_id
+                && saved.unexplained_variance == actuals.unexplained_variance
+                && saved.materials.len() == expected.len()
+                && saved.materials.iter().all(|line| expected.contains(line))
+        })
+        .await
+    }
+
     async fn read_measured<R: DeserializeOwned>(
         &self,
         request: Request<M>,
@@ -335,6 +527,13 @@ fn definition_path<E>(sku: &str, revision: &str) -> Result<String, Error<E>> {
     ))
 }
 
+fn completion_path<E>(run: Uuid) -> Result<String, Error<E>> {
+    if run.is_nil() {
+        return Err(Error::InvalidInput(InputError::RunId));
+    }
+    Ok(format!("/v2/manufacturing/measured-runs/{run}/completion"))
+}
+
 fn measured_request<M: From<Method>, E>(
     scope: Scope,
     method: Method,
@@ -352,4 +551,33 @@ fn measured_error<E>(reply: &ResponseWithMetadata) -> Error<E> {
         return Error::ResponseTooLarge;
     }
     Error::from_response(&reply.response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn exact_kilograms_round_trip_and_reject_other_units_or_noncanonical_amounts() {
+        for value in ["0", "0.000001", "70", "94.75", "999999999999999999.999999"] {
+            let kg = KgQuantity::parse(value).unwrap();
+            let wire = json!({"value": value, "unit": "KG"});
+            assert_eq!(serde_json::to_value(kg).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<KgQuantity>(wire).unwrap(), kg);
+            assert_eq!(KgQuantity::from_microunits(kg.microunits()).unwrap(), kg);
+        }
+        assert!(KgQuantity::from_microunits(10_u128.pow(24)).is_err());
+        for wire in [
+            json!({"value": "70", "unit": "EA"}),
+            json!({"value": 70, "unit": "KG"}),
+            json!({"value": "070", "unit": "KG"}),
+            json!({"value": "70.0", "unit": "KG"}),
+            json!({"value": "-0", "unit": "KG"}),
+            json!({"value": "0.0000001", "unit": "KG"}),
+            json!({"value": "1000000000000000000", "unit": "KG"}),
+        ] {
+            assert!(serde_json::from_value::<KgQuantity>(wire).is_err());
+        }
+    }
 }

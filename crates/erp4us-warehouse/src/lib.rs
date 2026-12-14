@@ -12,6 +12,8 @@ mod fulfillment;
 mod journal;
 mod kanban;
 mod layout;
+#[cfg(feature = "measured-runs")]
+mod measured_run;
 mod order_settlement;
 mod purchase_receipt;
 mod reconciliation;
@@ -45,6 +47,8 @@ pub use layout::{
     CreateLocation, CreateWarehouse, LayoutRevision, Location, LocationDetail, UpdateLocation,
     UpdateWarehouse, Warehouse,
 };
+#[cfg(feature = "measured-runs")]
+pub use measured_run::{ExactPoolBalance, MeasuredRunMovement, MeasuredRunPosting};
 pub use order_settlement::{
     BinSettlementEffect, OrderSettlement, OrderSettlementRequest, OrderSettlementStatus,
     SettleOrderLine,

@@ -6,7 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+measured-runs = ["dep:erp4us-manufacturing"]
+
 [dependencies]
+erp4us-manufacturing = { path = "../erp4us-manufacturing", version = "0.1.0", optional = true }
 erp4us-owner-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true

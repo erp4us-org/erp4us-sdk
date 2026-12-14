@@ -230,3 +230,30 @@ After an uncertain write, read by run UUID; if deliberately replaying, use the
 same UUID, actuals, verified actor and scope. No stock has been posted by
 Manufacturing. Use the [separate Inventory operation](../erp4us-warehouse/README.md#standalone-stock-run-posting)
 to post stock and recover journal references.
+
+## Measured KG runs
+
+The [owner's v2 contract](https://github.com/erp4us-org/erp4us/blob/ea59b7068ccd871191153b1f1d27110fef7ed14c/contracts/openapi/manufacturing-v2.yaml)
+uses a separate API. Call `release_measured_definition` at the good output
+SKU and revision, with distinct `MeasuredItem` inputs and explicit
+stockable residue SKUs. The result pins Article IDs, unit-role revisions
+and exact KG increments. A revised input points to a previously released
+good output; use `revision: None` for an unversioned raw input or residue.
+First release additionally uses the caller's Master Data Article and
+unit-role read grants.
+
+Pass the definition fetched or released in the same scope to
+`record_measured_run_completion`. Supply a new run UUID, the warehouse pool,
+positive KG actuals at the pinned increments, and a nonnegative explicit
+variance, including zero. `KgQuantity::parse("39.875")` constructs the
+exact value; `microunits()` returns millionths of a kilogram. There is no
+unit conversion or rounding. The client checks the definition and echoed
+material pins; the owner checks the stored definition and permissions.
+
+Both GETs require `manufacturing.measured-run.read`; the writes also require
+`manufacturing.measured-run.release` or `manufacturing.measured-run.complete`,
+respectively. Retain `200`, `201` and `409` response bodies with the shared
+bounded transport. After an uncertain write, read back via `measured_definition`
+or `measured_run_completion`. A missing read can race a commit. For deliberate
+replay, retain the exact key, intent, actor and scope. Stock changes only after
+[an explicit Inventory post](../erp4us-warehouse/README.md#measured-kg-run-posting-and-stock).

@@ -150,6 +150,31 @@ For `ClientError::StockRunOutcomeUnknown`, read back by run UUID; a missing
 read can race a commit. If deliberately replaying, use the same UUID, scope
 and verified actor. The SDK makes one attempt per call.
 
+## Measured KG run posting and stock
+
+Enable the `measured-runs` feature when adopting the exact Git SDK pin. It
+uses the Manufacturing-owned types referenced by the [Inventory v2
+contract](https://github.com/erp4us-org/erp4us/blob/ea59b7068ccd871191153b1f1d27110fef7ed14c/contracts/openapi/inventory-v2.yaml).
+After Manufacturing records the exact KG completion, explicitly call
+`AsyncClient::post_measured_run(run_id)`. Use `Peer::send_scoped` for its
+bodyless POST. Inventory requires `inventory.measured-run.read` and
+`inventory.measured-run.post`, plus `manufacturing.measured-run.read` for
+the first post. Debits use free stock; holds are retained. The immutable
+result carries one movement ID per input or stockable output. The material
+role determines direction; unexplained variance has no movement.
+
+If `ClientError::StockRunOutcomeUnknown` occurs, call `measured_run_posting`
+with the read grant and original run UUID. This read does not need the
+Manufacturing peer. A caller that also holds the matching Manufacturing
+completion from the same scope can check `posting.matches_completion(&completion)`.
+Replay only deliberately under the original actor, scope and run UUID.
+
+`exact_pool_balance` uses the Inventory measured-run read grant. It returns
+on-hand, available and increment for one exact SKU/revision in a warehouse
+pool; a missing position is a `404`. The original whole-EA APIs remain
+available without the feature. Retain the consumer lock with the exact Git
+pin; roll back the call sites, feature and lock together.
+
 ## Movement journal, transfer and reversal
 
 - `Client::journal` and `Client::extended_journal` require `inventory.warehouse-stock.journal.read`. Start with `JournalBrowse::new(limit)` (1–50, default 50) and follow `Page::next` unchanged within the same tenant, organization and warehouse. Inventory returns newest first. Each page observes committed rows, so refresh from the first page for new postings. An empty page can also mean there is no recorded history for that warehouse in the selected scope.
