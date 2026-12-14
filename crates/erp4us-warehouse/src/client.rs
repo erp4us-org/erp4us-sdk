@@ -11,7 +11,6 @@ use crate::{
     browse::{Continuation, WirePage},
     check, check_id, id,
     layout::check_layout_input,
-    reconciliation::count_quantity,
     valid_code, valid_name,
 };
 use erp4us_owner_http::{self as http, ExchangeError, ScopedTransport};
@@ -99,6 +98,9 @@ pub enum ClientError<E> {
     ResponseMetadata(http::MetadataError),
     /// The owner may already have committed the admission or fulfillment write.
     FulfillmentOutcomeUnknown(Box<ClientError<E>>),
+    /// The owner may already have committed the Kanban write. Read back before
+    /// deciding whether to submit another command.
+    KanbanOutcomeUnknown(Box<ClientError<E>>),
     ScopeMismatch,
     WarehouseMismatch,
     /// Discard the partial traversal and start again from the first page.
@@ -127,6 +129,9 @@ impl<E> fmt::Display for ClientError<E> {
                     formatter,
                     "warehouse fulfillment outcome uncertain: {error}"
                 )
+            }
+            Self::KanbanOutcomeUnknown(error) => {
+                write!(formatter, "warehouse Kanban outcome uncertain: {error}")
             }
             Self::ScopeMismatch => formatter.write_str("warehouse request has a different scope"),
             Self::WarehouseMismatch => {
@@ -321,10 +326,7 @@ where
             None::<&()>,
             &[200],
         )?;
-        self.checked(
-            row.location.id == location_id && valid_location(&row.location),
-            row,
-        )
+        self.checked(row.valid_for(location_id), row)
     }
 
     pub fn create_location(
@@ -400,10 +402,6 @@ where
         position: &StockCountPosition,
     ) -> Result<StockWithCountSnapshot, ClientError<E>> {
         position.validate()?;
-        let selection = StockSelection {
-            item: position.item.clone(),
-            location_id: Some(position.location_id),
-        };
         let (_, evidence): (_, StockWithCountSnapshot) = self.exchange_bounded(
             Method::Get,
             stock_path(warehouse_id)?,
@@ -411,15 +409,7 @@ where
             &[200],
             EVIDENCE_BYTES,
         )?;
-        self.checked(
-            evidence.stock.valid_for(warehouse_id, &selection)
-                && (evidence.count_snapshot.is_none()
-                    || evidence
-                        .stock
-                        .total
-                        .is_some_and(|total| total.physical.is_some_and(count_quantity))),
-            evidence,
-        )
+        self.checked(evidence.valid_for(warehouse_id, position), evidence)
     }
 
     /// Record an observation without changing stock. Retain the original
@@ -1019,7 +1009,7 @@ fn warehouse_path(warehouse: Uuid) -> Result<String, ValidationError> {
     Ok(format!("{WAREHOUSES}/{warehouse}"))
 }
 
-fn stock_path(warehouse: Uuid) -> Result<String, ValidationError> {
+pub(crate) fn stock_path(warehouse: Uuid) -> Result<String, ValidationError> {
     Ok(format!("{}/stock", warehouse_path(warehouse)?))
 }
 
@@ -1032,7 +1022,7 @@ fn stock_count_path(warehouse: Uuid, count: Uuid) -> Result<String, ValidationEr
     Ok(format!("{}/{count}", stock_counts_path(warehouse)?))
 }
 
-fn location_path(warehouse: Uuid, location: Uuid) -> Result<String, ValidationError> {
+pub(crate) fn location_path(warehouse: Uuid, location: Uuid) -> Result<String, ValidationError> {
     check_id(location)?;
     Ok(format!(
         "{}/locations/{location}",
@@ -1055,4 +1045,10 @@ fn valid_warehouse(row: &Warehouse) -> bool {
 
 fn valid_location(row: &Location) -> bool {
     valid_code(&row.code) && valid_name(&row.name) && row.parent_id != Some(row.id)
+}
+
+impl LocationDetail {
+    pub(crate) fn valid_for(&self, location_id: Uuid) -> bool {
+        self.location.id == location_id && valid_location(&self.location)
+    }
 }

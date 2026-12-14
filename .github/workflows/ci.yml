@@ -258,9 +258,10 @@ jobs:
             --owner-root "$owner" \
             --inventory "$TMPDIR/reconciliation-owner-target/debug/inventory" \
             --example target/debug/examples/warehouse_workflow
-      - name: Exercise managed Kanban against pinned Inventory #582
+      - name: Exercise synchronous and exact Git-pinned async Kanban against Inventory #582
         env:
           COMPOSE_PROJECT_NAME: sdk-kanban-${{ github.run_id }}-${{ github.run_attempt }}
+          SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           CARGO_INCREMENTAL: '0'
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
@@ -278,6 +279,11 @@ jobs:
             --owner-root "$owner" \
             --inventory "$CARGO_TARGET_DIR/debug/inventory" \
             --example target/debug/examples/warehouse_workflow
+          python -B tests/integration/warehouse_kanban.py \
+            --owner-root "$owner" \
+            --inventory "$CARGO_TARGET_DIR/debug/inventory" \
+            --example target/debug/examples/warehouse_workflow \
+            --sdk-revision "$SDK_REVISION"
       - name: Exercise the scoped Article client against pinned Master Data #523
         env:
           COMPOSE_PROJECT_NAME: sdk-article-${{ github.run_id }}-${{ github.run_attempt }}

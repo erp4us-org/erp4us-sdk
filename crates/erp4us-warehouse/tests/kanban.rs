@@ -1,10 +1,19 @@
-use erp4us_owner_http::{Response, Scope, ScopedTransport};
+use erp4us_owner_http::{
+    AsyncScopedTransport, MetadataError, Response, ResponseMetadata, ResponseWithMetadata, Scope,
+    ScopedTransport,
+};
 use erp4us_warehouse::{
-    Client, ClientError, Each, FulfillKanbanRequest, KanbanOutcome, KanbanRequest,
+    AsyncClient, Client, ClientError, Each, FulfillKanbanRequest, KanbanOutcome, KanbanRequest,
     KanbanRequestBrowse, KanbanStatus, LayoutRevision, OwnerError, Request, SetupKanbanPoint,
     SignalKanbanEmpty, StockRevision, ValidationError,
 };
 use serde_json::{Value, json};
+use std::{
+    cell::Cell,
+    future::{Future, ready},
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 use uuid::Uuid;
 
 const SCOPE: Scope = Scope {
@@ -24,6 +33,148 @@ fn response(status: u16, body: &Value) -> Response {
         location: None,
         body: serde_json::to_vec(body).unwrap(),
     }
+}
+
+fn complete<T>(future: impl Future<Output = T>) -> T {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("fixture transport must be ready"),
+    }
+}
+
+fn async_reply(status: u16, body: &Value) -> ResponseWithMetadata {
+    ResponseWithMetadata {
+        response: response(status, body),
+        metadata: ResponseMetadata {
+            content_type: vec![b"application/json".to_vec()],
+            cache_control: vec![b"no-store".to_vec()],
+        },
+    }
+}
+
+#[test]
+fn async_writes_report_uncertainty_without_replaying() {
+    let fixture = fixture();
+    let signal: SignalKanbanEmpty = serde_json::from_value(fixture["signal"].clone()).unwrap();
+    let fulfill: FulfillKanbanRequest = serde_json::from_value(fixture["fulfill"].clone()).unwrap();
+    let setup: SetupKanbanPoint = serde_json::from_value(fixture["setup"].clone()).unwrap();
+    let cases = [
+        Err("synthetic transport detail"),
+        Ok(async_reply(503, &Value::Null)),
+        Ok(async_reply(201, &fixture["completed"])), // A fresh signal cannot be completed.
+        Ok(async_reply(409, &Value::Null)),
+        Ok(ResponseWithMetadata {
+            metadata: ResponseMetadata {
+                content_type: vec![b"application/json".to_vec()],
+                cache_control: vec![b"no-store".to_vec(), b"no-store".to_vec()],
+            },
+            response: response(201, &fixture["completed"]),
+        }),
+    ];
+    let calls = Cell::new(0);
+    let replies = std::cell::RefCell::new(cases.into_iter());
+    let client = AsyncClient::with_transport(AsyncScopedTransport::new(
+        SCOPE,
+        |scope, _: Request, max_bytes| {
+            assert_eq!(scope, SCOPE);
+            assert_eq!(max_bytes, 8 * 1024);
+            calls.set(calls.get() + 1);
+            ready(replies.borrow_mut().next().unwrap())
+        },
+    ))
+    .unwrap();
+    let rejected = complete(client.signal_kanban_empty(&SignalKanbanEmpty {
+        request_id: Uuid::nil(),
+        ..signal
+    }));
+    assert!(matches!(
+        rejected,
+        Err(ClientError::Input(ValidationError::Id))
+    ));
+    assert_eq!(calls.get(), 0);
+
+    let lost = complete(client.setup_kanban_point(signal.point_id, &setup)).unwrap_err();
+    assert_eq!(
+        lost.to_string(),
+        "warehouse Kanban outcome uncertain: warehouse transport failed"
+    );
+    let unavailable =
+        complete(client.fulfill_kanban_request(signal.request_id, &fulfill)).unwrap_err();
+    let mismatched = complete(client.signal_kanban_empty(&signal)).unwrap_err();
+    let conflict = complete(client.signal_kanban_empty(&signal)).unwrap_err();
+    let metadata =
+        complete(client.fulfill_kanban_request(signal.request_id, &fulfill)).unwrap_err();
+    assert!(matches!(lost, ClientError::KanbanOutcomeUnknown(error)
+        if matches!(*error, ClientError::Transport(_))));
+    assert!(
+        matches!(unavailable, ClientError::KanbanOutcomeUnknown(error)
+        if matches!(*error, ClientError::Owner(OwnerError::Unavailable)))
+    );
+    assert!(
+        matches!(mismatched, ClientError::KanbanOutcomeUnknown(error)
+        if matches!(*error, ClientError::InvalidResponse))
+    );
+    assert!(matches!(conflict, ClientError::Owner(OwnerError::Conflict)));
+    assert!(matches!(metadata, ClientError::KanbanOutcomeUnknown(error)
+        if matches!(*error, ClientError::ResponseMetadata(MetadataError::InvalidCacheControl))));
+    assert_eq!(calls.get(), 5);
+}
+
+#[test]
+fn async_pages_reject_oversized_evidence_and_foreign_continuations() {
+    let fixture = fixture();
+    let completed = &fixture["completed"];
+    let mut reply = async_reply(
+        200,
+        &json!({
+            "rows": [completed],
+            "next_after": completed["request_id"],
+        }),
+    );
+    let max_bytes = 128 * 1024;
+    let first = Cell::new(Some(reply.response.body.clone()));
+    reply.response.body.resize(max_bytes + 1, b' ');
+    let oversized = reply.response.body;
+    let client = AsyncClient::with_transport(AsyncScopedTransport::new(
+        SCOPE,
+        |_, request: Request, limit| {
+            assert_eq!(limit, max_bytes);
+            let mut response = async_reply(200, &Value::Null);
+            let expected = if let Some(body) = first.take() {
+                response.response.body = body;
+                json!({"limit": 1})
+            } else {
+                response.response.body = oversized.clone();
+                json!({"limit": 1, "after": completed["request_id"]})
+            };
+            assert_eq!(request.query, Some(expected));
+            ready(Ok::<_, ()>(response))
+        },
+    ))
+    .unwrap();
+    let foreign = AsyncClient::with_transport(AsyncScopedTransport::new(
+        Scope {
+            organization_id: Uuid::from_u128(3),
+            ..SCOPE
+        },
+        |_, _, _| -> std::future::Ready<Result<ResponseWithMetadata, ()>> {
+            panic!("foreign continuation must not reach transport")
+        },
+    ))
+    .unwrap();
+    let browse = KanbanRequestBrowse::new(None, None, Some(1)).unwrap();
+    let next = complete(client.kanban_requests(&browse))
+        .unwrap()
+        .next
+        .unwrap();
+    assert!(matches!(
+        complete(foreign.kanban_requests(&next)),
+        Err(ClientError::ScopeMismatch)
+    ));
+    assert!(matches!(
+        complete(client.kanban_requests(&next)),
+        Err(ClientError::InvalidResponse)
+    ));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::{
     Each, Item, LayoutRevision, LocatedQuantities, MovementQuantity, Page, Stock, StockRevision,
-    Unit, ValidationError,
+    StockSelection, Unit, ValidationError,
     browse::{Continuation, check_limit},
     check, check_id, id, nullable_id,
     reconciliation::{count_quantity, valid_recorded_at},
@@ -46,6 +46,21 @@ pub struct StockWithCountSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub count_snapshot: Option<StockCountSnapshot>,
+}
+
+impl StockWithCountSnapshot {
+    pub(crate) fn valid_for(&self, warehouse_id: Uuid, position: &StockCountPosition) -> bool {
+        let selection = StockSelection {
+            item: position.item.clone(),
+            location_id: Some(position.location_id),
+        };
+        self.stock.valid_for(warehouse_id, &selection)
+            && (self.count_snapshot.is_none()
+                || self
+                    .stock
+                    .total
+                    .is_some_and(|total| total.physical.is_some_and(count_quantity)))
+    }
 }
 
 fn present_snapshot<'de, D: Deserializer<'de>>(
