@@ -158,30 +158,32 @@ async fn run(input: Operation) -> Reply {
             }
         },
     ));
-    let warehouse = Warehouse::with_transport(AsyncScopedTransport::new(
-        input.scope,
-        |scope, request: erp4us_warehouse::Request, max_bytes| {
-            let peer = &peer;
-            let bearer = &bearer;
-            async move {
-                let method = request.method.into();
-                let response = peer
-                    .send_scoped(
-                        bearer,
-                        scope,
-                        request.with_method(method),
-                        max_bytes,
-                        &[200, 201],
-                    )
-                    .await
-                    .map_err(|_| "fixture exchange failed")?;
-                if discard && response.response.status == 201 {
-                    return Err("fixture discarded committed response");
+    let warehouse = || {
+        Warehouse::with_transport(AsyncScopedTransport::new(
+            input.scope,
+            |scope, request: erp4us_warehouse::Request, max_bytes| {
+                let peer = &peer;
+                let bearer = &bearer;
+                async move {
+                    let method = request.method.into();
+                    let response = peer
+                        .send_scoped(
+                            bearer,
+                            scope,
+                            request.with_method(method),
+                            max_bytes,
+                            &[200, 201],
+                        )
+                        .await
+                        .map_err(|_| "fixture exchange failed")?;
+                    if discard && response.response.status == 201 {
+                        return Err("fixture discarded committed response");
+                    }
+                    Ok(response)
                 }
-                Ok(response)
-            }
-        },
-    ))?;
+            },
+        ))
+    };
 
     match input.action {
         Action::Release {
@@ -250,7 +252,7 @@ async fn run(input: Operation) -> Reply {
         Action::Post {
             run, completion, ..
         } => {
-            let (status, posting) = match warehouse.post_measured_run(run).await {
+            let (status, posting) = match warehouse()?.post_measured_run(run).await {
                 Ok(ReservationOutcome::Committed(posting)) => (201, posting),
                 Ok(ReservationOutcome::Replayed(posting)) => (200, posting),
                 Err(ClientError::StockRunOutcomeUnknown(error))
@@ -273,14 +275,14 @@ async fn run(input: Operation) -> Reply {
             }
             Ok(json!({"status": status, "body": posting}))
         }
-        Action::Posting { run } => match warehouse.measured_run_posting(run).await {
+        Action::Posting { run } => match warehouse()?.measured_run_posting(run).await {
             Ok(body) => Ok(json!({"status": 200, "body": body})),
             Err(error) => warehouse_error(error),
         },
         Action::Balance {
             warehouse: id,
             item,
-        } => match warehouse.exact_pool_balance(id, &item).await {
+        } => match warehouse()?.exact_pool_balance(id, &item).await {
             Ok(body) => Ok(json!({"status": 200, "body": body})),
             Err(error) => warehouse_error(error),
         },
