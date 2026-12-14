@@ -3,10 +3,35 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  consumer-compatibility:
+  consumer-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Test disposable rehearsal guards
+        run: python -B tests/integration/test_consumer.py -v
+      - name: Verify the original pinned consumer fixtures
+        env:
+          BACKEND_FIXTURE_REVISION: 66cff3b72df118dedb616662b14f30a237db1ac6
+        run: |
+          owner="$RUNNER_TEMP/backend-fixtures"
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$BACKEND_FIXTURE_REVISION"
+          python -B tests/integration/consumer.py "$owner" "$BACKEND_FIXTURE_REVISION" --fixtures-only
+
+  exact-git-consumers:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -17,8 +42,8 @@ jobs:
       BACKEND_TRANSITION_CANDIDATE: bb8e90643911452d1c74ace1b196b0431d0b77d6
       BACKEND_TRANSITION_BASE: 5d5e6da6b279a0f1139c7a63ed7f67a5575ab375
       SDK_DEPENDENCY_REVISION: c50adda337a677e90b5cada1507b8fad12b88895
-      # Resolve the exact public candidate on PRs and the immutable pushed commit on main.
-      SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Use the exact scheduled or dispatched commit, never a floating branch.
+      SDK_REVISION: ${{ github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -36,22 +61,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
-      - name: Test disposable rehearsal guards
-        run: python -B tests/integration/test_consumer.py -v
       - run: python -m pip install -r tests/contracts/requirements.txt
       - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
       - name: Share a disposable Cargo target
         run: printf 'CARGO_TARGET_DIR=%s/consumer-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Verify the original pinned consumer fixtures
+      - name: Verify Procurement v1 retry and requested-date interoperability
         env:
           BACKEND_FIXTURE_REVISION: 66cff3b72df118dedb616662b14f30a237db1ac6
         run: |
-          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_FIXTURE_REVISION"
-          python -B tests/integration/consumer.py backend-candidate "$BACKEND_FIXTURE_REVISION" --fixtures-only
-      - name: Verify Procurement v1 retry and requested-date interoperability
-        run: |
-          # #273 is already fetched; #306 supplies the historical confirmation OpenAPI.
-          git -C backend-candidate fetch --no-tags --depth=1 origin 9ffac06ca50790e3a2464873dfccc564ce50099b
+          # #273 supplies the retry fixture; #306 supplies the historical confirmation OpenAPI.
+          git -C backend-candidate fetch --no-tags --depth=1 origin "$BACKEND_FIXTURE_REVISION" 9ffac06ca50790e3a2464873dfccc564ce50099b
           python -B tests/integration/procurement_retry.py backend-candidate
       - name: Verify Procurement v2 delivery reliability with independent readers
         run: |
@@ -92,6 +111,7 @@ jobs:
       - name: Verify Registry model capability status without model requests
         run: python -B tests/integration/workspace_model_health.py backend-model-health
   joined-receipt-timing:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -122,6 +142,7 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/joined-timing-target"
           python -B tests/integration/joined_receipt_timing.py backend-joined-timing
   verified-purchase-receipts:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -158,6 +179,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           git -C backend-verified-receipts diff --exit-code -- Cargo.lock
   workspace-article-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -185,3 +207,28 @@ jobs:
         run: |
           export TMPDIR="$RUNNER_TEMP"
           python -B tests/integration/workspace_article_goals.py backend-workspace-article
+
+  consumer-compatibility:
+    if: ${{ always() }}
+    needs: [consumer-smoke, exact-git-consumers, joined-receipt-timing, verified-purchase-receipts, workspace-article-owner]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require rehearsal guards and the expected owner lane results
+        env:
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          expected_owner = "success" if os.environ["FULL"] == "true" else "skipped"
+          errors = []
+          for name, job in json.loads(os.environ["RESULTS"]).items():
+              expected = "success" if name == "consumer-smoke" else expected_owner
+              print(f"{name}: {job['result']} (expected {expected})")
+              if job["result"] != expected:
+                  errors.append(name)
+          if errors:
+              raise SystemExit(f"Unexpected lane results: {', '.join(errors)}")
+          PY

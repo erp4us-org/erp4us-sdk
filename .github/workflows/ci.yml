@@ -3,12 +3,54 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 2 * * *'
 permissions:
   contents: read
 jobs:
+  impact:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sdk: ${{ steps.paths.outputs.sdk }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exclude only prose-only changes from build and broker work
+        id: paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+
+          # Include both sides of renames and preserve unusual filenames.
+          diff = subprocess.check_output([
+              "git", "diff", "--name-only", "--no-renames", "-z",
+              f"{os.environ['BASE_SHA']}...HEAD", "--",
+          ])
+          paths = diff.split(b"\0")[:-1]
+          root_prose = {b"README.md", b"CONTRIBUTING.md", b"SECURITY.md"}
+          prose_only = bool(paths) and all(
+              path in root_prose or (path.startswith(b"docs/") and path.endswith(b".md"))
+              for path in paths
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"sdk={str(not prose_only).lower()}", file=out)
+          PY
   rust:
+    needs: impact
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.impact.outputs.sdk == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SDK_FEATURES: erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -18,8 +60,27 @@ jobs:
       - name: Verify standalone dependency resolution
         run: cargo metadata --locked --format-version 1 > /dev/null
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers -- -D warnings
-      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
+      - run: cargo clippy --workspace --all-targets --locked --features "$SDK_FEATURES" -- -D warnings
+      - run: cargo build --workspace --locked --features "$SDK_FEATURES"
+      - name: Test SDK modules, wire boundaries and default denials
+        run: cargo test --workspace --locked --features "$SDK_FEATURES"
+      - name: SDK request/reply and version routing on isolated NATS
+        run: sh tests/integration/messaging.sh
+      - name: Scoped SDK notification publishing and duplicate rejection on JetStream
+        run: sh tests/integration/notifications.sh
+      - name: Require committed standalone lock (no implicit lock changes)
+        if: always()
+        run: git diff --exit-code -- Cargo.lock
+
+  runtime-owners:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Rehearse exact Git SDK against merged Diagnostics, collector fixture, JetStream and MongoDB
         env:
           BACKEND_REVISION: bd097bb415b6e44165221bdb46ba24018afc2d5d
@@ -71,34 +132,6 @@ jobs:
         run: |
           cargo build --locked -p erp4us-service-runtime --features mongo,json-tracing --example mongo_service
           python3 -B tests/integration/service_runtime.py --example target/debug/examples/mongo_service
-      - name: Check out the exact Backend #332 evaluator
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: erp4us-org/erp4us
-          ref: e01778a103747bcaffecb071f732da994fb0a990
-          path: backend-capacity-owner
-          persist-credentials: false
-      - name: Check out the exact UI #108 projection
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: erp4us-org/erp4us-ui
-          ref: 39b607472301c2fac8b882ea18ece41b9dae0f92
-          path: ui-capacity-consumer
-          persist-credentials: false
-      - name: Verify the synthetic capacity projection with independent readers
-        run: |
-          python3 -B tests/contracts/capacity_interchange.py \
-            --backend-root backend-capacity-owner --ui-root ui-capacity-consumer
-      - name: Replay pinned Procurement issuance with an independent reader
-        run: |
-          # Backend #340 is a fixture pin, independent of capacity and runtime pins.
-          git -C backend-capacity-owner fetch --no-tags --depth=1 origin 7271b9d46e9e857fdbc84293a20a8932782f0750
-          python3 -B tests/contracts/job_cost_owner_interchange.py \
-            --backend-root backend-capacity-owner
-      - name: Real isolated NATS broker
-        run: sh tests/integration/messaging.sh
-      - name: Scoped notification example against isolated JetStream
-        run: sh tests/integration/notifications.sh
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
@@ -131,26 +164,6 @@ jobs:
       - run: node tests/contracts/wp1_business_values_reader.cjs
       - run: python -B tests/contracts/test_article_reader.py -v
       - run: python -B tests/contracts/test_config_authorization.py -v
-      - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
-      - name: Independent Python reader on isolated JetStream
-        run: sh tests/integration/messaging.sh python -B tests/contracts/article_jetstream.py -v
-      - name: Candidate organization account isolation and observer revocation on NATS
-        run: |
-          export NATS_TEST_CONFIG="$PWD/tests/integration/organization_accounts.conf"
-          for principal in OWNER_A OBSERVER_A REPLACEMENT_A OWNER_B OBSERVER_B; do
-            password=$(python -c 'import secrets; print(secrets.token_hex(24))')
-            export "ORG_TEST_${principal}_PASSWORD=fixture-$password"
-          done
-          sh tests/integration/messaging.sh python -B tests/integration/organization_accounts.py -v
-      - name: Standalone Article observer container on scoped JetStream
-        run: |
-          docker build --file examples/article-observer/Dockerfile --tag sdk-article-observer .
-          export ARTICLE_OBSERVER_TEST_IMAGE=sdk-article-observer
-          export NATS_TEST_CONFIG="$PWD/tests/integration/article_observer.conf"
-          # Keep NATS config substitution from parsing a leading digit as a number.
-          export ARTICLE_OBSERVER_TEST_PASSWORD="observer-$(python -c 'import secrets; print(secrets.token_hex(24))')"
-          export ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD="admin-$(python -c 'import secrets; print(secrets.token_hex(24))')"
-          sh tests/integration/messaging.sh python -B tests/integration/article_observer.py -v
       - name: Check out pinned Master Data contract
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -218,7 +231,78 @@ jobs:
           git -C backend-preview-owner fetch --no-tags --depth=1 origin 524a71aa42713a8da6215b724e6d31964a2a14ba
           python -B tests/contracts/job_forecast_fixture.py --owner-root backend-preview-owner \
             | node tests/contracts/job_forecast_reader.cjs
+      - name: Check out the exact Backend #332 evaluator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: e01778a103747bcaffecb071f732da994fb0a990
+          path: backend-capacity-owner
+          persist-credentials: false
+      - name: Check out the exact UI #108 projection
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us-ui
+          ref: 39b607472301c2fac8b882ea18ece41b9dae0f92
+          path: ui-capacity-consumer
+          persist-credentials: false
+      - name: Verify the synthetic capacity projection with independent readers
+        run: |
+          python -B tests/contracts/capacity_interchange.py \
+            --backend-root backend-capacity-owner --ui-root ui-capacity-consumer
+      - name: Replay pinned Procurement issuance with an independent reader
+        run: |
+          # Backend #340 is a fixture pin, independent of capacity and runtime pins.
+          git -C backend-capacity-owner fetch --no-tags --depth=1 origin 7271b9d46e9e857fdbc84293a20a8932782f0750
+          python -B tests/contracts/job_cost_owner_interchange.py \
+            --backend-root backend-capacity-owner
+
+  broker:
+    needs: impact
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.impact.outputs.sdk == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r tests/contracts/requirements.txt
+      - run: python -m pip install --require-hashes -r tests/contracts/requirements-jetstream.txt
+      - name: Independent Python reader on isolated JetStream
+        run: sh tests/integration/messaging.sh python -B tests/contracts/article_jetstream.py -v
+      - name: Broker scope, authorization and duplicate writes (also revocation on full runs)
+        env:
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          export NATS_TEST_CONFIG="$PWD/tests/integration/organization_accounts.conf"
+          for principal in OWNER_A OBSERVER_A REPLACEMENT_A OWNER_B OBSERVER_B; do
+            password=$(python -c 'import secrets; print(secrets.token_hex(24))')
+            export "ORG_TEST_${principal}_PASSWORD=fixture-$password"
+          done
+          if [ "$FULL" = true ]; then
+            set --
+          else
+            set -- OrganizationAccountsTest.test_same_tenant_subject_stays_in_its_account \
+              OrganizationAccountsTest.test_publish_replay_and_retry_route_by_authorized_scope_without_fallback
+          fi
+          sh tests/integration/messaging.sh python -B tests/integration/organization_accounts.py -v "$@"
+      - name: Standalone Article observer container on scoped JetStream
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          docker build --file examples/article-observer/Dockerfile --tag sdk-article-observer .
+          export ARTICLE_OBSERVER_TEST_IMAGE=sdk-article-observer
+          export NATS_TEST_CONFIG="$PWD/tests/integration/article_observer.conf"
+          # Keep NATS config substitution from parsing a leading digit as a number.
+          ARTICLE_OBSERVER_TEST_PASSWORD="observer-$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD="admin-$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          export ARTICLE_OBSERVER_TEST_PASSWORD ARTICLE_OBSERVER_TEST_ADMIN_PASSWORD
+          sh tests/integration/messaging.sh python -B tests/integration/article_observer.py -v
+
   warehouse-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -327,6 +411,7 @@ jobs:
             --master-data "$TMPDIR/article-owner-target/debug/master-data" \
             --example target/debug/examples/catalog_workflow
   article-pim-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -368,6 +453,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           git -C backend-article-pim-owner diff --exit-code -- Cargo.lock
   documents-storage-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -401,6 +487,7 @@ jobs:
           export CARGO_TARGET_DIR="$TMPDIR/documents-client-target"
           python -B tests/integration/documents_client.py "$TMPDIR/backend-documents" "$SDK_REVISION"
   manufacturing-run-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -458,6 +545,7 @@ jobs:
           cargo build --manifest-path "$owner/Cargo.toml" --locked -p manufacturing -p inventory -p master-data
           python -B tests/integration/measured_runs.py "$owner" "$SDK_REVISION"
   order-settlement-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -493,6 +581,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           git -C backend-settlement-owner diff --exit-code -- Cargo.lock
   sales-order-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -552,6 +641,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-owner diff --exit-code -- Cargo.lock
   sales-quotation-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -590,6 +680,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-quotation-owner diff --exit-code -- Cargo.lock
   sales-directory-owner:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -628,34 +719,57 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-directory-owner diff --exit-code -- Cargo.lock
+  consumer-rehearsal:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/consumer-rehearsal.yml
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner, sales-directory-owner]
+    needs:
+      [
+        impact,
+        rust,
+        contracts,
+        broker,
+        runtime-owners,
+        warehouse-owner,
+        article-pim-owner,
+        documents-storage-owner,
+        manufacturing-run-owner,
+        order-settlement-owner,
+        sales-order-owner,
+        sales-quotation-owner,
+        sales-directory-owner,
+        consumer-rehearsal,
+      ]
     steps:
-      - name: Require all SDK validation lanes
+      - name: Require the expected result for each SDK validation lane
         env:
-          RUST_RESULT: ${{ needs.rust.result }}
-          CONTRACTS_RESULT: ${{ needs.contracts.result }}
-          WAREHOUSE_RESULT: ${{ needs.warehouse-owner.result }}
-          PIM_RESULT: ${{ needs.article-pim-owner.result }}
-          DOCUMENTS_STORAGE_RESULT: ${{ needs.documents-storage-owner.result }}
-          MANUFACTURING_RESULT: ${{ needs.manufacturing-run-owner.result }}
-          SETTLEMENT_RESULT: ${{ needs.order-settlement-owner.result }}
-          SALES_RESULT: ${{ needs.sales-order-owner.result }}
-          QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
-          SALES_DIRECTORY_RESULT: ${{ needs.sales-directory-owner.result }}
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s manufacturing-run-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s sales-directory-owner=%s\n' \
-            "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$MANUFACTURING_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT" "$SALES_DIRECTORY_RESULT"
-          test "$RUST_RESULT" = success
-          test "$CONTRACTS_RESULT" = success
-          test "$WAREHOUSE_RESULT" = success
-          test "$PIM_RESULT" = success
-          test "$DOCUMENTS_STORAGE_RESULT" = success
-          test "$MANUFACTURING_RESULT" = success
-          test "$SETTLEMENT_RESULT" = success
-          test "$SALES_RESULT" = success
-          test "$QUOTATION_RESULT" = success
-          test "$SALES_DIRECTORY_RESULT" = success
+          python3 - <<'PY'
+          import json, os
+
+          jobs = json.loads(os.environ["RESULTS"])
+          pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+          sdk_impact = jobs["impact"]["outputs"].get("sdk")
+          if pr and sdk_impact not in ("true", "false"):
+              raise SystemExit("Missing or invalid PR impact result")
+          expected = {
+              "impact": "success" if pr else "skipped",
+              "contracts": "success",
+              "rust": "skipped" if pr and sdk_impact == "false" else "success",
+              "broker": "skipped" if pr and sdk_impact == "false" else "success",
+          }
+          expected_owner = "success" if os.environ["FULL"] == "true" else "skipped"
+          errors = []
+          for name, job in jobs.items():
+              want = expected.get(name, expected_owner)
+              print(f"{name}: {job['result']} (expected {want})")
+              if job["result"] != want:
+                  errors.append(name)
+          if errors:
+              raise SystemExit(f"Unexpected lane results: {', '.join(errors)}")
+          PY

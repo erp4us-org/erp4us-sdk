@@ -114,20 +114,36 @@ locked resolution, build and lint (Clippy), unit and changed-function tests,
 and affected offline contract cases as applicable. Keep `Cargo.lock` unchanged
 unless the change explicitly includes a reviewed dependency update.
 
-Use the existing hosted workflows for expensive integration they cover. Both
-run on PRs, including drafts:
+Both hosted workflows report their required checks on every PR, including
+drafts. The fast path also runs on main pushes and merge groups:
 
-- [SDK CI](.github/workflows/ci.yml) runs locked Rust checks and real isolated
-  NATS tests, plus offline contract checks and the live Python JetStream,
-  account isolation and observer tests. It also rehearses the exact SDK S3
-  revision in the pinned Documents owner against disposable Garage and MongoDB,
-  and runs the exact Git-pinned Documents HTTP consumer against the real owner.
-  Keep negative wire cases, including
-  scope mismatches and unsupported protocol and schema versions.
-- The [pinned consumer rehearsal](.github/workflows/consumer-rehearsal.yml)
-  checks the exact SDK PR head against an immutable Backend baseline with
-  locked owner tests and real integration fixtures. Preserve the exact Git
-  revisions and consumer lockfile checks described in the [rehearsal below](#pinned-downstream-rehearsal-candidate).
+- [SDK CI](.github/workflows/ci.yml) (`quality-gate`) retains locked workspace
+  resolution, format, Clippy, build and tests, plus independent contract
+  checks. SDK tests exercise tenant and company scope, explicit retries and
+  document digests. The disposable broker smokes exercise Rust routes and
+  notifications, Python redelivery and rejection, broker-side account
+  isolation, authorization denials and duplicate writes.
+- [Pinned SDK consumer rehearsal](.github/workflows/consumer-rehearsal.yml)
+  (`consumer-compatibility`) retains byte-for-byte checks against the original
+  pinned owner fixtures and tests the disposable Git and lockfile guards.
+
+On prose-only PRs (root `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, or
+Markdown under `docs/`), only the Rust and broker jobs are skipped. The
+contract lane, consumer smoke and both required aggregators still run. Both
+aggregators require success or an explicit expected skip for each lane.
+
+The full SDK CI run starts at **02:25 UTC** or on manual dispatch of
+[`ci.yml`](https://github.com/erp4us-org/erp4us-sdk/actions/workflows/ci.yml)
+with the reviewed branch selected and no inputs
+(`gh workflow run ci.yml --ref <reviewed-branch>`). It requires the fast
+checks and all existing live lanes, including observer revocation and the
+observer image; disposable MongoDB, Garage and owner checks; and the
+[exact Git consumer rehearsals](#pinned-downstream-rehearsal-candidate) with
+their owner pins and lockfile verification. A PR can use a focused boundary
+proof without waiting for every owner build. The full run detects wider
+breakage in the real owner and storage combinations where fixture checks
+cannot establish compatibility. Triage full-run failures on the linked
+SDK issue rather than rerunning the whole suite on every feature PR.
 
 Keep all required CI and branch protection in place. Reuse matching hosted
 broker and pinned consumer results when the candidate revision, inputs
@@ -135,8 +151,10 @@ broker and pinned consumer results when the candidate revision, inputs
 freshness match the decision. For relevant gaps, run a focused disposable
 local proof where feasible, following the [stage policy](AGENTS.md).
 Record local results and failures, pending CI checks, and any checks neither
-path covered, with reasons, in the PR. Development merge readiness is separate
-from explicit approvals for publication, release and public exposure.
+path covered, with reasons, in the PR. These are nonpublishing Alpha development
+checks with synthetic fixtures. Release qualification still needs its own
+exact-artifact, install, security and recovery evidence and explicit approval
+for publication or public exposure. The SDK does not publish to crates.io.
 
 ### Verified development image
 
@@ -341,7 +359,7 @@ schema and does not use or activate Registry grant plans.
 
 The independent `Pinned SDK consumer rehearsal` workflow uses Backend [`main` at #315](https://github.com/erp4us-org/erp4us/commit/9f5b2d998fab0195d781b595b658fe0c8d885f8e), which includes the NovaMotion scenario from [#311](https://github.com/erp4us-org/erp4us/pull/311). Its immutable pins are in [the workflow](.github/workflows/consumer-rehearsal.yml). Before testing the SDK head it still verifies the dependency-only [#313 candidate](https://github.com/erp4us-org/erp4us/commit/bb8e90643911452d1c74ace1b196b0431d0b77d6) against its original baseline: only the two SDK revisions, the two exact `serde_json` pins, and the matching lock entries (`serde_json` 1.0.157 and `foldhash` 0.2.0 for `preserve_order`) may differ. The reviewed `main` snapshot retains those dependency declarations and is checked against its own raw lock digest. The only lock change since the #313 candidate is the model adapter's edge to the already locked `tokio-rustls` package. Locked metadata must resolve both crates from the declared stable SDK dependency commit before testing the candidate.
 
-The rehearsal then replaces only the two workspace SDK `rev` values in a disposable archive with the exact SDK PR head SHA (or pushed main SHA). It retains the consuming root's nkeys patch and permits only the two SDK source IDs to change in the lock during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from that exact Git source before their locked default tests run. The original Backend checkout and SDK lock are verified unchanged.
+The full rehearsal then replaces only the two workspace SDK `rev` values in a disposable archive with the exact scheduled or dispatched SDK commit SHA. It retains the consuming root's nkeys patch and permits only the two SDK source IDs to change in the lock during reconciliation. Sales, Inventory and Procurement must each directly resolve both SDK crates from that exact Git source before their locked default tests run. The original Backend checkout and SDK lock are verified unchanged.
 
 Before Cargo or runtime checks, the rehearsal compares the SDK's shared envelope schema and the two Master Data Article Registered v1 compatibility fixtures (schema and example) byte for byte with Git blobs from that same backend revision. It fails on missing files or any byte difference, including formatting. SDK-only reader cases have no upstream counterpart. The [bundle manifest](contracts/nats-envelope-bundle-v1.json) still records `e1fb71341c6a00cd9951e82f03364633de3108c0` as the Article fixture source. The runtime baseline and the recorded fixture provenance are independent pins.
 
