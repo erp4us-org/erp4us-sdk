@@ -1,11 +1,22 @@
-# SDK engineering
+# Working in erp4us-sdk
 
-Follow the canonical [engineering standards](https://github.com/erp4us-org/erp4us/tree/main/docs/engineering), [wire specification](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md), [governance](https://github.com/erp4us-org/erp4us/blob/main/GOVERNANCE.md) and [contribution guidance](https://github.com/erp4us-org/erp4us/blob/main/CONTRIBUTING.md). Requirements and architectural decisions remain upstream. Use English, synthetic test data, explicit typed errors and workspace lints; no secrets, unsafe defaults or authorization bypass. Keep the SDK technical and language-neutral at the contract boundary. Domain contracts remain owned by the producing service; do not introduce shared business models or erpctl here. Preserve independent protocol and schema versions and test supported ranges explicitly.
+Shared **technical** Rust libraries for the erp4us services: identity (token verification),
+messaging (NATS envelope and subjects), owner HTTP helpers, S3 transport and the service runtime.
+Business rules and business data models belong to the owning service in
+[erp4us](https://github.com/erp4us-org/erp4us), not here. See the
+[project rules](https://github.com/erp4us-org/erp4us/blob/main/AGENTS.md).
 
-Use local [engineering](.agents/skills/erp4us-engineering/SKILL.md) and [code review](.agents/skills/erp4us-code-review/SKILL.md) skills. Choose [Rust](.agents/skills/erp4us-rust/SKILL.md), [contracts](.agents/skills/erp4us-contracts/SKILL.md), [messaging](.agents/skills/erp4us-messaging/SKILL.md), [security](.agents/skills/erp4us-security/SKILL.md) and [testing](.agents/skills/erp4us-testing/SKILL.md) for touched boundaries. Follow [local CONTRIBUTING.md](CONTRIBUTING.md) and [local security reporting](SECURITY.md). For contract changes also read [contracts/AGENTS.md](contracts/AGENTS.md).
+- Typed errors, no panics outside tests, no `unsafe`.
+- Keep the NATS envelope schema in `contracts/schemas` and its bundle in sync
+  (`python3 contracts/verify_nats_bundle.py`).
+- Breaking API changes: bump the pinned revision in the backend in the same change set.
 
-Apply the canonical [engineering and release stages](https://github.com/erp4us-org/erp4us/blob/main/docs/engineering/release-stages.md). For each additional check, environment, approval or evidence requirement, record the concrete risk for the stage and decision and choose the smallest effective control. Reuse matching CI and exact-digest evidence within its tested scope and trust context while it remains current. Keep optional improvements separate from blockers; redundant production hardening does not block Alpha. Preserve applicable security controls.
+## Checks
 
-Follow the reviewed [Development PR workflow](https://github.com/erp4us-org/erp4us/blob/ebc07d9095b8dfde573f9ab65d3f741ec10cb0a3/docs/engineering/agent-workflow.md#development-prs). Push the first meaningful DCO-signed-off commit on the assigned branch and open a draft PR before costly local integration; only sign for yourself. Use the [README check guidance](README.md#standalone-development-and-checks) for focused locked local checks and hosted real broker and pinned consumer suites where covered. Preserve negative wire cases, exact Cargo Git pins and consumer lockfile verification, required CI and branch protection. Report local results, pending hosted checks and gaps neither path covers. Publication, release and public exposure require separate explicit maintainer approval. Keep package publishing disabled and do not prepare crates.io publishing; no release or cutover until erp4us#190 is coordinated.
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
 
-Prefer the [verified SDK development image](README.md#verified-development-image) for agent Rust and offline contract checks. Use its pinned manifest digest and mount only your assigned SDK checkout as its non-root owner. If the image or registry is unavailable, use the [native toolchain and checks](README.md#native-checks-and-live-broker). Use a disposable runner with its own Docker daemon when local real broker checks are needed.
+Do not add process documents, evidence files or run logs to the repository.

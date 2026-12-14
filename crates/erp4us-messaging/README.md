@@ -1,10 +1,37 @@
 # erp4us-messaging
 
-Private workspace crate for the [NATS protocol](https://github.com/erp4us-org/erp4us/blob/main/docs/specifications/nats-messaging.md), not a service. Depend on `erp4us-messaging.workspace = true`. Define and test the JSON schema and subject assignment first, then implement `Contract` on your own payload. See the [relay](https://github.com/erp4us-org/erp4us/blob/main/services/article-delivery/src/main.rs) for runnable JetStream and heartbeat examples.
+NATS client for erp4us services: versioned subjects, the shared message envelope and thin
+wrappers over Core NATS and JetStream. The envelope schema is
+`contracts/schemas/nats-envelope-v1.json`.
 
-- Use `Route::subject` for an exact contract and `Route::all_scopes` only for a reviewed multi-scope subscription. Select tested `PROTOCOL_SUPPORT` and `SCHEMA_SUPPORT` requirements; do not use wildcard majors.
-- Use `Connection::connect` with `ConnectOptions` for TLS, credentials and reconnect policy; `state()` exposes connectivity and `drain()` stops accepting new work from that connection. Connection state is not business readiness.
-- Persist an `Envelope<T>` with a stable ID inside the local transaction. `JetStream::publish` validates and waits for the expected stream acknowledgement; mark the outbox only after success. For durable consumers, `operations()` exposes the native provisioning/pull lifecycle and `AckKind`; this is a deliberate escape hatch for broker operations, not application subject construction. Decode with subject, headers and bytes, then enforce domain authorization and write effect plus inbox before confirming. Use the native delayed NAK for transient failures.
-- Async commands use the same durable flow with an explicit command contract and a stable command/inbox key. Core `subscribe`, `request` and `reply` are available for read-only query handling; validate the incoming envelope before replying. Check the native request error kind and validate the contract-specific reply body. The crate does not retry implicitly.
-- For a heartbeat use `Envelope::system` and `Connection::publish`. For a config read or update follow the revision and startup reconciliation rules in the specification; the config provider is not implemented.
-- A non-Rust service can use the language-neutral contracts linked under [contract ownership](../../README.md#contract-ownership) with its native NATS client. The SDK's local copies support offline validation. Run `cargo test --workspace --locked`, `python tests/contracts/check.py` with its pinned dependencies and the [Compose delivery smoke](https://github.com/erp4us-org/erp4us#try-event-delivery).
+```rust
+use erp4us_messaging::{Connection, ConnectOptions, Contract, Delivery, Envelope, Kind, Layer, Route, Version};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Heartbeat { service: String }
+
+impl Contract for Heartbeat {
+    const ROUTE: Route<'static> = Route {
+        layer: Layer::Diagnostics, domain: "runtime", kind: Kind::Event,
+        resource: "service", action: "heartbeat",
+    };
+    const SCHEMA_VERSION: &'static str = "1.0.0";
+    const PROTOCOL_SUPPORT: &'static str = "^1";
+    const SCHEMA_SUPPORT: &'static str = "^1";
+    const DELIVERY: Delivery = Delivery::Core;
+}
+
+let nats = Connection::connect("nats://localhost:4222", ConnectOptions::new()).await?;
+let envelope = Envelope::system(heartbeat, Version::new(1, 0, 0), "my-service", Version::new(0, 1, 0))?;
+nats.publish(&envelope).await?;
+```
+
+- `Route::subject` builds an exact subject; `Route::all_scopes` subscribes across scopes but never
+  across protocol or schema majors.
+- `JetStream::publish` waits for the stream acknowledgement and fails with `UnexpectedStream` if
+  another stream acknowledged it. `operations()` exposes the native context for provisioning and
+  pull consumers.
+- `Envelope::decode` checks subject, headers and body together; inconsistent headers, unsupported
+  versions or a contract/transport mismatch return a typed `Error`. Nothing is retried implicitly.
+
+No feature flags.
