@@ -1,3 +1,4 @@
-# Contributing to the SDK
+# Contributing
 
-Follow the [project contribution rules](https://github.com/erp4us-org/erp4us/blob/main/CONTRIBUTING.md), [Code of Conduct](https://github.com/erp4us-org/erp4us/blob/main/CODE_OF_CONDUCT.md) and [governance](https://github.com/erp4us-org/erp4us/blob/main/GOVERNANCE.md). Report vulnerabilities privately via the [canonical security policy](https://github.com/erp4us-org/erp4us/blob/main/SECURITY.md). Use a focused PR linked to an issue. Follow the [SDK check guidance](README.md#standalone-development-and-checks) for focused local checks, hosted CI and reporting. Each new commit requires a [DCO 1.1](https://developercertificate.org/) sign-off (`git commit -s`); only sign for yourself. Technical API changes need compatibility evidence and coordinated consumer migration; domain schema decisions remain with their owners.
+See the [project contribution guide](https://github.com/erp4us-org/erp4us/blob/main/CONTRIBUTING.md).
+Open a focused pull request; the checks in [AGENTS.md](AGENTS.md#checks) must pass.
