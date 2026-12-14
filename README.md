@@ -8,6 +8,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
+- `crates/erp4us-diagnostics`: [opt-in read-only platform Diagnostics client](crates/erp4us-diagnostics/README.md) for application health, preview runtime scans and redacted log pages.
 - `crates/erp4us-documents`: [opt-in Documents HTTP v1 client](crates/erp4us-documents/README.md) for linked reads, recoverable upload and verified immutable downloads.
 - `crates/erp4us-s3`: [opt-in private S3 transport](crates/erp4us-s3/README.md) for owner-authorized object reads, writes and deletes.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
@@ -815,6 +816,27 @@ stop/recovery, foreign project exclusion, selector and cursor denial, and
 canary redaction through the artifact, API and browser. The preview scope is
 one disposable Compose project; these contracts expose no container
 image/version or deployment metadata.
+
+The [standalone Git-pinned client rehearsal](tests/integration/diagnostics_client.py)
+builds the Diagnostics owner from Backend
+`52ddcc108ca29ddd1142d1aa7464d870d36015e0` with its original lock. It runs the
+three actual routes with signed synthetic operators and a disposable
+JetStream broker. It covers authorization, owner/broker outage and recovery,
+runtime artifact freshness, rejected raw log fields, and bounded paginated
+logs with cross-actor and obsolete cursors. A loopback responder separately
+checks the SDK reply byte ceiling and requested-record limit.
+
+From a clean owner checkout at that pin, with the assigned disposable
+`COMPOSE_PROJECT_NAME` and the SDK Git revision accessible to Cargo:
+
+```sh
+export CARGO_TARGET_DIR="$TMPDIR/diagnostics-target"
+cargo build --manifest-path "$OWNER_CHECKOUT/Cargo.toml" --locked -p diagnostics
+python3 -B tests/integration/diagnostics_client.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"
+```
+
+`--consumer-build-only` checks the owner contract and locks without starting
+Compose. The full harness tears down its Compose project and volumes.
 
 ```sh
 cargo test --locked -p erp4us-identity platform_observation
