@@ -1,3 +1,4 @@
+use erp4us_diagnostics::restart::{RestartClient, RestartError, RestartService, RestartState};
 use erp4us_diagnostics::{
     ApplicationService, Client, Error, HeaderValue, HeartbeatState, LogCursor, LogLimit, LogPage,
     LogRecord, LogReport, MAX_RESPONSE_BYTES, NatsObserverConnection, NatsReachability, Peer,
@@ -68,8 +69,8 @@ async fn jetstream(client: &Client<'_>, health: &HeaderValue, wanted: Readiness)
 }
 
 async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
-    let [health, runtime, logs, nats, _, tenant, expired] = bearer else {
-        panic!("expected seven fixture principals");
+    let [health, runtime, logs, nats, _, tenant, expired, _] = bearer else {
+        panic!("expected eight fixture principals");
     };
     for (index, actor) in [health, runtime, logs, nats, tenant, expired]
         .into_iter()
@@ -89,6 +90,53 @@ async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
         for (operation, result) in results.into_iter().enumerate() {
             assert_eq!(result, (operation != index).then_some(expected));
         }
+    }
+}
+
+async fn restart_without_host(peer: &Peer, bearer: &[HeaderValue]) {
+    let [health, _, _, _, _, tenant, expired, operator] = bearer else {
+        panic!("expected eight fixture principals");
+    };
+    for (actor, expected) in [
+        (health, RestartError::Forbidden),
+        (tenant, RestartError::Forbidden),
+        (expired, RestartError::Unauthenticated),
+        (operator, RestartError::HostUnavailable),
+    ] {
+        assert_eq!(
+            RestartClient::new(peer, actor)
+                .preview(uuid::Uuid::from_u128(42))
+                .await
+                .err(),
+            Some(expected)
+        );
+    }
+}
+
+async fn restart_wire(address: &str, deployment: &str, mode: &str) {
+    let peer = Peer::new(address, address, Duration::from_secs(3)).unwrap();
+    let bearer = HeaderValue::from_static("Bearer synthetic-restart-fixture");
+    let deployment = deployment.parse().unwrap();
+    let preview = match RestartClient::new(&peer, &bearer).preview(deployment).await {
+        Ok(preview) => preview,
+        Err(error) => {
+            println!("{error:?}");
+            return;
+        }
+    };
+    assert_eq!(preview.deployment_id(), deployment);
+    assert_eq!(preview.service_id(), RestartService::Manufacturing);
+    assert_eq!(preview.snapshot().state, RestartState::Running);
+    assert!(!preview.preview_id().is_nil());
+    if mode == "preview" {
+        assert!(preview.expires_at_unix_ms() > now_ms());
+        println!("Previewed");
+        return;
+    }
+    assert_eq!(mode, "execute");
+    match preview.confirm().execute().await {
+        Ok(()) => println!("Restarted"),
+        Err(error) => println!("{error:?}"),
     }
 }
 
@@ -278,10 +326,10 @@ async fn rehearse() {
     let mut input = io::stdin().lines();
     let bearer: Vec<_> = input
         .by_ref()
-        .take(7)
+        .take(8)
         .map(|line| HeaderValue::from_str(&format!("Bearer {}", line.unwrap())).unwrap())
         .collect();
-    let [health, runtime, logs, nats, other_logs, _, _] = bearer.as_slice() else {
+    let [health, runtime, logs, nats, other_logs, _, _, _] = bearer.as_slice() else {
         panic!("expected fixture tokens");
     };
     let mut cursor = None;
@@ -292,6 +340,7 @@ async fn rehearse() {
             "initial" => {
                 jetstream(&client, health, Readiness::Ready).await;
                 denials(&client, &bearer).await;
+                restart_without_host(&peer, &bearer).await;
                 bounded_replies().await;
                 connections = nats_connections(&client, nats, NatsReachability::Reachable, 0).await;
                 assert!(matches!(
@@ -375,5 +424,14 @@ fn main() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(rehearse());
+        .block_on(async {
+            let args: Vec<_> = std::env::args().skip(1).collect();
+            match args.as_slice() {
+                [flag, address, deployment, mode] if flag == "--restart-wire" => {
+                    restart_wire(address, deployment, mode).await;
+                }
+                [] => rehearse().await,
+                _ => panic!("unknown rehearsal arguments"),
+            }
+        });
 }

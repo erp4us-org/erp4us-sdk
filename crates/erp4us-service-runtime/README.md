@@ -133,6 +133,18 @@ erp4us-service-runtime = { git = "https://github.com/erp4us-org/erp4us-sdk", rev
    entry and lock together; the SDK adds no business schema, storage migration or
    protocol version.
 
+For Sales and Manufacturing, the same startup and dependency-probe pattern
+applies at their [Sales][sales-main] and [Manufacturing][mfg-main] entry
+points. Keep their existing probe criteria and health responses; a MongoDB
+ping is only one possible readiness check. Use `telemetry::init_json()` for
+the subscriber and retain the service's allowlisted event fields, for example
+Manufacturing's `manufacturing_listening` and `plan_read_unavailable` in the
+[current Diagnostics log view](../erp4us-diagnostics/README.md). Event
+retention, redaction before recording and observer ingestion remain with the
+service and Platform. The future Backend catalog and Platform observer wire
+formats are tracked by [Backend #613](https://github.com/erp4us-org/erp4us/issues/613)
+and [Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243).
+
 ## Follow-ups under [Backend #511](https://github.com/erp4us-org/erp4us/issues/511)
 
 - Agree on owner- and contract-defined notification codes, localized parameters

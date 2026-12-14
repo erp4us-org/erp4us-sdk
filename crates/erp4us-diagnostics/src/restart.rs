@@ -36,10 +36,10 @@ impl<'a> RestartClient<'a> {
         }
         let target = Target {
             deployment_id,
-            service_id: ServiceId::Manufacturing,
+            service_id: RestartService::Manufacturing,
         };
         let plan: Plan = self.post(Operation::Preview, json!(target)).await?;
-        if plan.target != target || plan.preview_id.is_nil() {
+        if plan.target != target || plan.preview_id.is_nil() || plan.snapshot.revision.is_nil() {
             return Err(RestartError::Response(JsonResponseError::InvalidResponse));
         }
         Ok(RestartPreview {
@@ -118,8 +118,8 @@ impl<'a> RestartPreview<'a> {
     }
 
     /// The only service supported by the owner contract is `manufacturing`.
-    pub fn service_id(&self) -> &'static str {
-        "manufacturing"
+    pub fn service_id(&self) -> RestartService {
+        self.plan.target.service_id
     }
 
     pub fn snapshot(&self) -> RestartSnapshot {
@@ -270,9 +270,7 @@ impl Operation {
             (Self::Execute, 410, NotStarted, Reason::PreviewGone) => RestartError::PreviewGone,
             (_, 503, NotStarted, Reason::HostUnavailable) => RestartError::HostUnavailable,
             (_, 503, NotStarted, Reason::OwnerUnavailable) => RestartError::OwnerUnavailable,
-            (Self::Execute, 503, RecoveryRequired, Reason::RecoveryRequired) => {
-                RestartError::RecoveryRequired
-            }
+            (_, 503, RecoveryRequired, Reason::RecoveryRequired) => RestartError::RecoveryRequired,
             _ => self.response_error(JsonResponseError::InvalidResponse),
         }
     }
@@ -291,12 +289,12 @@ struct Plan {
 #[serde(deny_unknown_fields)]
 struct Target {
     deployment_id: Uuid,
-    service_id: ServiceId,
+    service_id: RestartService,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-enum ServiceId {
+pub enum RestartService {
     Manufacturing,
 }
 

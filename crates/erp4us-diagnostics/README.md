@@ -46,8 +46,10 @@ async fn inspect_logs(peer: &Peer, operator: &HeaderValue) -> Result<(), Error> 
   Use `RuntimeReport::state_at` with the current Unix time in milliseconds
   whenever presenting retained data. It withholds service states before the
   observation time and at or after expiry, even if they were fresh when read.
-  Runtime preview covers one disposable Compose
-  project and the three fixed services.
+  `RuntimeReport::window` and `NatsReport::window` share `ObservationWindow`
+  for showing sample time and expiry. Runtime scans can predate the HTTP
+  request, so use synchronized Unix time for them. Runtime preview covers
+  one disposable Compose project and the three fixed services.
 - Logs expose allowlisted service/severity/code tuples and observation times.
   Use `LogLimit` (1–100) and one owner-issued before or after cursor. A caught-up
   empty page is available; an unavailable source has no page. Preserve
@@ -95,6 +97,88 @@ account-scoped storage and distinctions between backlog, ACK pending and
 redelivery. `unobserved` reports broker-wide connections, traffic rates,
 quarantine and correlation history explicitly as unavailable.
 
+## Restricted Manufacturing restart
+
+The `restart` feature is separate from `hyper-transport` alone. It adds
+`restart::RestartClient`; existing reads still use `Client`. Pin the full
+reviewed SDK Git revision and commit the resolved consumer lock:
+
+```toml
+[dependencies]
+erp4us-diagnostics = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", features = ["restart"] }
+```
+
+The [owner OpenAPI 0.1.0][restart-spec] defines POST
+`/v1/admin/service-restarts:preview` and `/v1/admin/service-restarts:execute`
+for `manufacturing` in one configured deployment (non-nil UUID). Use an
+operator-configured private `Peer` and the current verified platform caller's
+original bearer. Diagnostics checks `platform.service.restart` on both
+requests. Read and tenant grants do not confer it. No tenant or organization
+headers, query parameters, arbitrary service names or host commands are sent.
+The [owner guide][restart-guide] describes opt-in adapter setup and recovery;
+keep these routes off public ingress.
+
+For a Rust operator gateway supporting [Backend #154][operator-ui], request a
+preview on the first operator action and show the exact deployment, service,
+snapshot state/revision and owner expiry. Keep that preview in the trusted
+operator flow and consume it only after a distinct confirmation of that same
+displayed plan. Clear it on sign-out, actor change or cancellation.
+
+```rust,no_run
+use erp4us_diagnostics::restart::{RestartClient, RestartError, RestartPreview};
+use erp4us_diagnostics::{HeaderValue, Peer};
+use uuid::Uuid;
+
+async fn request_preview<'a>(
+    peer: &'a Peer,
+    operator: &'a HeaderValue,
+    deployment: Uuid,
+) -> Result<RestartPreview<'a>, RestartError> {
+    RestartClient::new(peer, operator).preview(deployment).await
+}
+
+// Invoke only from the operator's separate confirmation handler.
+async fn on_confirm(preview: RestartPreview<'_>) -> Result<(), RestartError> {
+    // Keep preview.preview_id() with the private operation context for reconciliation.
+    preview.confirm().execute().await
+}
+```
+
+- A confirmation uses exactly the owner-issued preview ID and target. The SDK
+  checks the owner's absolute expiry before sending; keep clocks synchronized.
+  The owner enforces actor binding and expiry and rechecks the lifecycle
+  snapshot under its lock. An observation or health report cannot create a
+  restart preview.
+- `Expired` is a local refusal with no execute request. `PreviewGone` (410)
+  covers expiry or a preview no longer usable by this caller. `StateChanged`
+  (409) means the reviewed snapshot changed. `Forbidden` and `TargetDenied`
+  distinguish grant and target denials; `HostUnavailable` distinguishes an
+  unoffered host action from `RecoveryRequired`.
+- Successful execution means recovery was verified. For `RecoveryRequired`,
+  `Uncertain` (including a lost or invalid execute reply), or cancellation
+  after starting execution, preserve the original preview ID and reconcile
+  the owner/Platform outcome. The SDK sends neither an automatic retry nor
+  a replacement preview. This is a terminal-outcome API with no progress
+  stream or SDK receipt lookup. The owner's identical-confirmation receipt
+  window is process-local; a lost receipt does not establish rollback.
+  Set the peer deadline with the owner's bounded adapter exchange in mind.
+
+The [standalone rehearsal][rehearsal] now also drives the Git-pinned client
+against the existing restart wire fixture over loopback. `--restart-wire-only`
+checks exact forwarding, denial, staleness, expiry, recovery and no repeated
+requests after dropped or malformed replies without Docker. The pinned owner
+restart tests separately exercise signed HTTP and a synthetic Unix socket,
+including one-use dispatch and receipt handling. The full Diagnostics
+rehearsal checks signed principals against the real owner with its host
+adapter disabled. No fixture performs an actual service restart.
+
+```sh
+# From the SDK checkout, with a clean public Backend checkout at the owner pin.
+export CARGO_TARGET_DIR="$TMPDIR/diagnostics-target"
+python3 -B tests/integration/diagnostics_client.py "$OWNER_CHECKOUT" \
+  "$(git rev-parse HEAD)" --restart-wire-only
+```
+
 ## Backend adoption handoff
 
 The [standalone rehearsal][rehearsal] uses the exact Git SDK pin and the real
@@ -118,10 +202,19 @@ assertions. No deployed Backend Rust caller has adopted the crate. Roll back
 a downstream adoption by restoring the previous consumer code and Cargo
 pin/lock together.
 
-Generic service health and MongoDB remain owned by
-[Backend #122](https://github.com/erp4us-org/erp4us/issues/122) and
-[#391](https://github.com/erp4us-org/erp4us/issues/391); this client adds no
-wire types or routes for those workstreams.
+Reuse [service-runtime](../erp4us-service-runtime/README.md#first-backend-consumer-master-data-http)
+for owner-side startup/shutdown, bounded readiness and JSON tracing. Neither a
+successful local ping nor formatted JSON is a platform observation: keep the
+service's readiness criteria and redacted event codes local.
+The configured service catalog and MongoDB administration are pending in
+[Backend #613](https://github.com/erp4us-org/erp4us/issues/613).
+Generic runtime inventory, resource/storage metrics, version availability and
+structured logs across services are pending in
+[Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243).
+This SDK candidate uses only the existing fixed Diagnostics views and
+[Platform's restricted demonstrator adapter][restart-platform] contract.
+To roll back adoption, remove the restart handlers and restore the prior
+SDK pin and lock together; the read-only paths can remain enabled.
 
 [owner]: https://github.com/erp4us-org/erp4us/commit/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0
 [nats]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/contracts/openapi/diagnostics-v1.yaml
@@ -132,3 +225,7 @@ wire types or routes for those workstreams.
 [backend-proof]: https://github.com/erp4us-org/erp4us/blob/52ddcc108ca29ddd1142d1aa7464d870d36015e0/tests/integration/novamotion_sales_admission.py#L669-L678
 [rehearsal]: ../../tests/integration/diagnostics_client.py
 [platform-proof]: https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464
+[restart-spec]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/contracts/openapi/diagnostics-restart-preview-v1.yaml
+[restart-guide]: https://github.com/erp4us-org/erp4us/blob/2fd94cc63a52a4025e5b1bf32b74aa9a711592d0/docs/development/diagnostics-restart-preview.md
+[restart-platform]: https://github.com/erp4us-org/erp4us-platform/pull/93
+[operator-ui]: https://github.com/erp4us-org/erp4us/issues/154

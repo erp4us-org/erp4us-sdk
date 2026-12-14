@@ -52,6 +52,10 @@ fn runtime_never_substitutes_probe_or_unknown_state_for_a_fresh_scan() {
     assert!(serde_json::from_value::<RuntimeReport>(fixture["health"].clone()).is_err());
 
     let fresh: RuntimeReport = serde_json::from_value(reports[0].clone()).unwrap();
+    let window = fresh.window().unwrap();
+    assert!(!window.contains(OBSERVED - 1));
+    assert!(window.contains(OBSERVED));
+    assert!(!window.contains(OBSERVED + 30_000));
     assert!(matches!(
         fresh.state_at(OBSERVED - 1),
         RuntimeState::Stale {
@@ -75,6 +79,7 @@ fn runtime_never_substitutes_probe_or_unknown_state_for_a_fresh_scan() {
         }
     ));
     let stale: RuntimeReport = serde_json::from_value(reports[1].clone()).unwrap();
+    assert!(stale.window().is_none());
     for report in [fresh, stale] {
         assert!(matches!(
             report.state_at(OBSERVED + 30_000),
@@ -84,6 +89,7 @@ fn runtime_never_substitutes_probe_or_unknown_state_for_a_fresh_scan() {
         ));
     }
     let unavailable: RuntimeReport = serde_json::from_value(reports[2].clone()).unwrap();
+    assert!(unavailable.window().is_none());
     assert!(matches!(
         unavailable.state_at(OBSERVED),
         RuntimeState::Unavailable
