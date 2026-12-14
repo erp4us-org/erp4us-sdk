@@ -13,7 +13,7 @@ SDK = Path(__file__).resolve().parents[2]
 
 
 def build_http_consumer(owner, owner_revision, owner_digest, revision, root, source, name, crates,
-                        *, features=None):
+                        *, features=None, build_environment=None):
     require(FULL_SHA.fullmatch(revision), "Expected an exact SDK Git SHA")
     sdk_lock = backend_blob(SDK, revision, "Cargo.lock")
     require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "SDK lock differs from the Git pin")
@@ -64,7 +64,8 @@ uuid = "={versions['uuid']}"
     metadata = json.loads(command("cargo", "metadata", "--locked", "--format-version", "1", cwd=root, capture=True))
     require({(p["name"], p["version"], p["source"]) for p in metadata["packages"] if p["name"].startswith("erp4us-")}
             == pins, "Locked metadata did not resolve the exact SDK revision")
-    output = command("cargo", "build", "--locked", "--message-format", "json", cwd=root, capture=True)
+    env = build_environment(root) if build_environment else None
+    output = command("cargo", "build", "--locked", "--message-format", "json", cwd=root, capture=True, env=env)
     executable, = (message["executable"] for message in map(json.loads, output.splitlines())
                    if message.get("reason") == "compiler-artifact" and message.get("executable"))
     print(f"Built {name} from SDK {revision}; lock SHA-256 {sha256(reconciled).hexdigest()}.", flush=True)

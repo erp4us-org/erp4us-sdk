@@ -33,9 +33,9 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def command(*args, cwd, capture=False):
+def command(*args, cwd, capture=False, env=None):
     return subprocess.run(
-        args, cwd=cwd, check=True, text=True, stdout=subprocess.PIPE if capture else None
+        args, cwd=cwd, check=True, text=True, stdout=subprocess.PIPE if capture else None, env=env
     ).stdout
 
 

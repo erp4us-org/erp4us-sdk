@@ -1,9 +1,11 @@
 use erp4us_diagnostics::restart::{RestartClient, RestartError, RestartService, RestartState};
 use erp4us_diagnostics::{
     ApplicationService, Client, Error, HeaderValue, HeartbeatState, LogCursor, LogLimit, LogPage,
-    LogRecord, LogReport, MAX_RESPONSE_BYTES, NatsObserverConnection, NatsReachability, Peer,
-    Readiness, RuntimeState, ServiceState, Unobserved,
+    LogRecord, LogReport, MAX_RESPONSE_BYTES, MongoCollectionState, MongoReadiness,
+    NatsObserverConnection, NatsReachability, Peer, Readiness, RuntimeState, ServiceReadiness,
+    ServiceState, Unobserved,
 };
+use erp4us_service_runtime::metadata::{BuildMetadata, ServiceMetadata, SupportedContract};
 use std::{
     io::{self, BufRead, BufReader, Write},
     net::TcpListener,
@@ -69,14 +71,28 @@ async fn jetstream(client: &Client<'_>, health: &HeaderValue, wanted: Readiness)
 }
 
 async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
-    let [health, runtime, logs, nats, _, tenant, expired, _] = bearer else {
-        panic!("expected eight fixture principals");
+    let [
+        health,
+        runtime,
+        logs,
+        nats,
+        _,
+        tenant,
+        expired,
+        _,
+        services,
+        databases,
+    ] = bearer
+    else {
+        panic!("expected ten fixture principals");
     };
-    for (index, actor) in [health, runtime, logs, nats, tenant, expired]
-        .into_iter()
-        .enumerate()
+    for (index, actor) in [
+        health, runtime, logs, nats, services, databases, tenant, expired,
+    ]
+    .into_iter()
+    .enumerate()
     {
-        let expected = if index == 5 {
+        let expected = if index == 7 {
             Error::Unauthenticated
         } else {
             Error::Forbidden
@@ -86,6 +102,8 @@ async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
             client.runtime(actor).await.err(),
             client.logs(actor, LogLimit::MAX, None).await.err(),
             client.nats(actor).await.err(),
+            client.services(actor).await.err(),
+            client.databases(actor).await.err(),
         ];
         for (operation, result) in results.into_iter().enumerate() {
             assert_eq!(result, (operation != index).then_some(expected));
@@ -93,9 +111,88 @@ async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
     }
 }
 
+async fn catalog(
+    client: &Client<'_>,
+    services: &HeaderValue,
+    databases: &HeaderValue,
+    wanted: MongoReadiness,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let started = Instant::now();
+        let report = client.databases(databases).await.unwrap();
+        let sample = report.snapshot_after(started.elapsed()).unwrap();
+        assert!(report.snapshot_after(report.window().validity()).is_none());
+        if sample.server.readiness != wanted {
+            assert!(
+                Instant::now() < deadline,
+                "MongoDB did not reach {wanted:?}"
+            );
+            sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        let [database] = sample.databases.as_slice() else {
+            panic!("expected only the allowed database");
+        };
+        assert_eq!(database.name, "fixture_metrics");
+        assert_eq!(database.owner_service, "worker");
+        assert_eq!(database.storage_bytes, None);
+        let [empty, missing] = database.collections.as_slice() else {
+            panic!("expected only the allowed collections");
+        };
+        assert_eq!(empty.name, "empty");
+        assert_eq!(missing.name, "missing");
+        assert!(missing.stats.is_none() && missing.indexes.is_none());
+        if wanted == MongoReadiness::Ready {
+            assert!(
+                sample
+                    .server
+                    .version
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("8.0.")
+            );
+            assert_eq!(empty.state, MongoCollectionState::Observed);
+            assert_eq!(empty.stats.as_ref().unwrap().documents, 0);
+            let [primary, withheld] = empty.indexes.as_deref().unwrap() else {
+                panic!("expected only the projected index summaries");
+            };
+            assert_eq!(primary.name.as_deref(), Some("_id_"));
+            assert!(primary.unique);
+            assert_eq!(withheld.name, None);
+            assert_eq!(withheld.key_count, 1);
+            assert_eq!(missing.state, MongoCollectionState::Missing);
+        } else {
+            assert_eq!(sample.server.version, None);
+            assert_eq!(empty.state, MongoCollectionState::Unavailable);
+            assert!(empty.stats.is_none() && empty.indexes.is_none());
+            assert_eq!(missing.state, MongoCollectionState::Unavailable);
+        }
+        break;
+    }
+
+    let started = Instant::now();
+    let report = client.services(services).await.unwrap();
+    let [diagnostics, mongo, worker] = report.snapshot_after(started.elapsed()).unwrap() else {
+        panic!("expected only configured services");
+    };
+    assert_eq!(diagnostics.id, "diagnostics");
+    assert_eq!(diagnostics.readiness, ServiceReadiness::Ready);
+    assert!(diagnostics.version.is_some());
+    assert_eq!(mongo.display_name, "MongoDB");
+    let readiness = match wanted {
+        MongoReadiness::Ready => ServiceReadiness::Ready,
+        MongoReadiness::Unavailable => ServiceReadiness::Unavailable,
+    };
+    assert_eq!(mongo.readiness, readiness);
+    assert_eq!(worker.readiness, ServiceReadiness::Unknown);
+    assert_eq!(worker.version, None);
+    assert!(report.snapshot_after(report.window().validity()).is_none());
+}
+
 async fn restart_without_host(peer: &Peer, bearer: &[HeaderValue]) {
-    let [health, _, _, _, _, tenant, expired, operator] = bearer else {
-        panic!("expected eight fixture principals");
+    let [health, _, _, _, _, tenant, expired, operator, ..] = bearer else {
+        panic!("expected fixture principals");
     };
     for (actor, expected) in [
         (health, RestartError::Forbidden),
@@ -326,10 +423,22 @@ async fn rehearse() {
     let mut input = io::stdin().lines();
     let bearer: Vec<_> = input
         .by_ref()
-        .take(8)
+        .take(10)
         .map(|line| HeaderValue::from_str(&format!("Bearer {}", line.unwrap())).unwrap())
         .collect();
-    let [health, runtime, logs, nats, other_logs, _, _, _] = bearer.as_slice() else {
+    let [
+        health,
+        runtime,
+        logs,
+        nats,
+        other_logs,
+        _,
+        _,
+        _,
+        services,
+        databases,
+    ] = bearer.as_slice()
+    else {
         panic!("expected fixture tokens");
     };
     let mut cursor = None;
@@ -343,6 +452,7 @@ async fn rehearse() {
                 restart_without_host(&peer, &bearer).await;
                 bounded_replies().await;
                 connections = nats_connections(&client, nats, NatsReachability::Reachable, 0).await;
+                catalog(&client, services, databases, MongoReadiness::Ready).await;
                 assert!(matches!(
                     client.runtime(runtime).await.unwrap().state_at(now_ms()),
                     RuntimeState::Unavailable
@@ -373,6 +483,10 @@ async fn rehearse() {
                 nats_connections(&client, nats, NatsReachability::Reachable, connections).await;
                 jetstream(&client, health, Readiness::Ready).await;
             }
+            "mongo-down" => {
+                catalog(&client, services, databases, MongoReadiness::Unavailable).await
+            }
+            "mongo-up" => catalog(&client, services, databases, MongoReadiness::Ready).await,
             "invalid" => assert!(matches!(
                 client.runtime(runtime).await.unwrap().state_at(now_ms()),
                 RuntimeState::Unavailable
@@ -419,6 +533,24 @@ async fn rehearse() {
     }
 }
 
+fn metadata() {
+    let identity = ServiceMetadata::capture(
+        "diagnostics-client-proof",
+        BuildMetadata {
+            package_version: env!("CARGO_PKG_VERSION"),
+            git_sha: option_env!("ERP4US_BUILD_GIT_SHA"),
+            built_at_unix_ms: option_env!("ERP4US_BUILD_UNIX_MS"),
+            sdk_crates_json: option_env!("ERP4US_SDK_PROVENANCE_JSON"),
+        },
+        &[SupportedContract {
+            id: "rest.diagnostics",
+            version: "1.4.0",
+        }],
+    )
+    .unwrap();
+    println!("{}", serde_json::to_string(&identity).unwrap());
+}
+
 fn main() {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -430,6 +562,7 @@ fn main() {
                 [flag, address, deployment, mode] if flag == "--restart-wire" => {
                     restart_wire(address, deployment, mode).await;
                 }
+                [flag] if flag == "--metadata" => metadata(),
                 [] => rehearse().await,
                 _ => panic!("unknown rehearsal arguments"),
             }
