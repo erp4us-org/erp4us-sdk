@@ -19,11 +19,13 @@ impl RuntimeReport {
                 observed_at_unix_ms,
                 expires_at_unix_ms,
                 services,
-            } if (*observed_at_unix_ms..*expires_at_unix_ms).contains(&now_unix_ms) => RuntimeState::Fresh {
-                observed_at_unix_ms: *observed_at_unix_ms,
-                expires_at_unix_ms: *expires_at_unix_ms,
-                services,
-            },
+            } if (*observed_at_unix_ms..*expires_at_unix_ms).contains(&now_unix_ms) => {
+                RuntimeState::Fresh {
+                    observed_at_unix_ms: *observed_at_unix_ms,
+                    expires_at_unix_ms: *expires_at_unix_ms,
+                    services,
+                }
+            }
             WireRuntime::Fresh {
                 observed_at_unix_ms,
                 ..

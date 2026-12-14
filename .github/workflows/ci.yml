@@ -22,7 +22,7 @@ jobs:
       - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/hyper-transport,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
       - name: Rehearse exact Git SDK against the merged Diagnostics owner and JetStream
         env:
-          BACKEND_REVISION: 52ddcc108ca29ddd1142d1aa7464d870d36015e0
+          BACKEND_REVISION: 2fd94cc63a52a4025e5b1bf32b74aa9a711592d0
           SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           COMPOSE_PROJECT_NAME: sdk-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}

@@ -8,7 +8,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
-- `crates/erp4us-diagnostics`: [opt-in read-only platform Diagnostics client](crates/erp4us-diagnostics/README.md) for application health, preview runtime scans and redacted log pages.
+- `crates/erp4us-diagnostics`: [opt-in read-only platform Diagnostics client](crates/erp4us-diagnostics/README.md) for application health, NATS/JetStream, preview runtime scans and redacted log pages.
 - `crates/erp4us-documents`: [opt-in Documents HTTP v1 client](crates/erp4us-documents/README.md) for linked reads, recoverable upload and verified immutable downloads.
 - `crates/erp4us-s3`: [opt-in private S3 transport](crates/erp4us-s3/README.md) for owner-authorized object reads, writes and deletes.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
@@ -819,12 +819,14 @@ image/version or deployment metadata.
 
 The [standalone Git-pinned client rehearsal](tests/integration/diagnostics_client.py)
 builds the Diagnostics owner from Backend
-`52ddcc108ca29ddd1142d1aa7464d870d36015e0` with its original lock. It runs the
-three actual routes with signed synthetic operators and a disposable
-JetStream broker. It covers authorization, owner/broker outage and recovery,
-runtime artifact freshness, rejected raw log fields, and bounded paginated
-logs with cross-actor and obsolete cursors. A loopback responder separately
-checks the SDK reply byte ceiling and requested-record limit.
+`2fd94cc63a52a4025e5b1bf32b74aa9a711592d0` with its original lock. It runs the
+four actual routes with signed synthetic operators and a disposable JetStream
+broker. It covers authorization, owner/broker outage and recovery, runtime
+artifact freshness, rejected raw log fields, and bounded paginated logs with
+cross-actor and obsolete cursors. The NATS read distinguishes measured zero,
+null and unsupported metrics, checks the expiry of a retained sample and
+verifies that the observer reconnects. A loopback responder separately checks
+the NATS and log reply byte ceiling, HTTP 503 handling and log record limit.
 
 From a clean owner checkout at that pin, with the assigned disposable
 `COMPOSE_PROJECT_NAME` and the SDK Git revision accessible to Cargo:

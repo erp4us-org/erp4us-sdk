@@ -17,10 +17,10 @@ from uuid import uuid4
 from consumer import backend_blob, command, require
 from locked_http_consumer import SDK, build_http_consumer
 
-OWNER = "52ddcc108ca29ddd1142d1aa7464d870d36015e0"  # Backend #611 merge
+OWNER = "2fd94cc63a52a4025e5b1bf32b74aa9a711592d0"  # Backend #612 merge
 OWNER_LOCK = "a0ca6514c72f6f607e5d07e872620a221da85d318edc8a62d7e1b4e5275f383b"
 OWNER_SPECS = {
-    "diagnostics-v1.yaml": "fc70bbd7e2e4f44dc8c2920722071adf10abd8b606c4e4065cc36b38dea50677",
+    "diagnostics-v1.yaml": "52c8fdec623e868e883b398e6b800cd67655290c2b60ac04c5c119c6d8182cde",
     "diagnostics-runtime-preview-v1.yaml": "8d2ccc48d2793af9aa0ff3d5297c58e82d025883dfd73cac9654e633c23bcab4",
 }
 HERE = Path(__file__).resolve().parent
@@ -38,11 +38,11 @@ def identity_fixture(owner, root):
     sys.path.insert(0, str(owner / "tests/integration"))
     from identity_fixture import AUDIENCE, ISSUER, ORGANIZATION, TENANT, create_issuer, token
 
-    permissions = ["platform.health.read", "platform.runtime.read", "platform.logs.read"]
-    subjects = ["fixture-health", "fixture-runtime", "fixture-logs", "fixture-other-logs"]
+    permissions = ["platform.health.read", "platform.runtime.read", "platform.logs.read", "platform.nats.read"]
+    subjects = ["fixture-health", "fixture-runtime", "fixture-logs", "fixture-nats", "fixture-other-logs"]
     principals = {
         subject: {"actor_id": str(uuid4()), "grants": [], "platform_permissions": [permission]}
-        for subject, permission in zip(subjects, [*permissions, permissions[-1]], strict=True)
+        for subject, permission in zip(subjects, [*permissions, "platform.logs.read"], strict=True)
     }
     principals["fixture-tenant"] = {
         "actor_id": str(uuid4()),
@@ -140,7 +140,7 @@ def rehearse(owner, root, owner_exe, client_exe):
                     consumer.kill()
     finally:
         compose("down", "--volumes")
-    print("Verified live Diagnostics grants, runtime states, bounded log continuation, and broker/owner recovery.")
+    print("Verified live Diagnostics grants, runtime states, bounded logs, NATS expiry and broker/owner recovery.")
 
 
 def main():
