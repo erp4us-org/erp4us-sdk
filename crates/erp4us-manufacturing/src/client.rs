@@ -779,7 +779,7 @@ fn bom_path<E>(sku: &str, revision: &str) -> Result<String, Error<E>> {
     Ok(format!("{BOMS}/{sku}/{revision}"))
 }
 
-fn check_sku(sku: &str) -> Result<(), InputError> {
+pub(crate) fn check_sku(sku: &str) -> Result<(), InputError> {
     if (1..=MAX_IDENTIFIER_BYTES).contains(&sku.len())
         && sku
             .bytes()
@@ -791,7 +791,7 @@ fn check_sku(sku: &str) -> Result<(), InputError> {
     }
 }
 
-fn check_revision(revision: &str) -> Result<(), InputError> {
+pub(crate) fn check_revision(revision: &str) -> Result<(), InputError> {
     if (1..=MAX_IDENTIFIER_BYTES).contains(&revision.len())
         && !matches!(revision, "." | "..")
         && revision

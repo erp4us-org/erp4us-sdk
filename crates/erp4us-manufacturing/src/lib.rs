@@ -6,6 +6,7 @@ mod error;
 mod preview;
 mod production_run;
 mod read;
+mod stock_run;
 mod values;
 
 pub use authoring::*;
@@ -21,4 +22,5 @@ pub use production_run::{
     ReleasedProductionRun, RunConflict, RunWriteOutcome,
 };
 pub use read::*;
+pub use stock_run::{StockRunActuals, StockRunCompletion, StockRunInput, StockRunUnitRolePin};
 pub use values::{Unit, WholeEa};
