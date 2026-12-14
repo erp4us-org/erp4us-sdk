@@ -1,5 +1,6 @@
 use crate::{
-    ApplicationHealth, HeaderValue, LogCursor, LogLimit, LogReport, NatsReport, Peer, RuntimeReport,
+    ApplicationHealth, HeaderValue, LogCursor, LogLimit, LogReport, MongoDiagnostics, NatsReport,
+    Peer, RuntimeReport, ServiceCatalog,
 };
 use erp4us_owner_http::hyper_transport::{
     Error as TransportError, JsonResponseError, check_no_store_json_response,
@@ -10,6 +11,9 @@ use std::fmt;
 
 /// Preview wire ceiling and SDK bound for application health and NATS.
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+// 16 collections × 64 projected indexes with up to 80 ASCII bytes per name
+// can exceed the legacy 64 KiB limit in a valid owner response.
+const MAX_DATABASE_RESPONSE_BYTES: usize = 256 * 1024;
 const SUCCESS: &[u16] = &[200];
 
 /// Read from a fixed, trusted Diagnostics owner. Pass the current verified
@@ -39,6 +43,22 @@ impl<'a> Client<'a> {
     /// Read the fixed NATS/JetStream observation with `platform.nats.read`.
     pub async fn nats(&self, bearer: &HeaderValue) -> Result<NatsReport, Error> {
         self.read(bearer, "/v1/admin/nats", None).await
+    }
+
+    /// Read deployment-configured service readiness with `platform.services.read`.
+    pub async fn services(&self, bearer: &HeaderValue) -> Result<ServiceCatalog, Error> {
+        self.read(bearer, "/v1/admin/services", None).await
+    }
+
+    /// Read allowlisted MongoDB metadata with `platform.database.read`.
+    pub async fn databases(&self, bearer: &HeaderValue) -> Result<MongoDiagnostics, Error> {
+        self.read_bounded(
+            bearer,
+            "/v1/admin/databases",
+            None,
+            MAX_DATABASE_RESPONSE_BYTES,
+        )
+        .await
     }
 
     /// Read the newest page or continue with an owner-issued before/after
@@ -71,11 +91,22 @@ impl<'a> Client<'a> {
         path: &str,
         query: Option<Value>,
     ) -> Result<T, Error> {
+        self.read_bounded(bearer, path, query, MAX_RESPONSE_BYTES)
+            .await
+    }
+
+    async fn read_bounded<T: DeserializeOwned>(
+        &self,
+        bearer: &HeaderValue,
+        path: &str,
+        query: Option<Value>,
+        max_bytes: usize,
+    ) -> Result<T, Error> {
         let reply = self
             .peer
-            .get_authenticated_with_query(bearer, path, query, MAX_RESPONSE_BYTES, SUCCESS)
+            .get_authenticated_with_query(bearer, path, query, max_bytes, SUCCESS)
             .await;
-        check_no_store_json_response(reply, MAX_RESPONSE_BYTES, SUCCESS).map_err(Error::from)
+        check_no_store_json_response(reply, max_bytes, SUCCESS).map_err(Error::from)
     }
 }
 

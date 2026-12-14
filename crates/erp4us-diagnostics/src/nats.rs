@@ -4,7 +4,6 @@ use crate::{ObservationWindow, Readiness};
 use serde::Deserialize;
 use std::{num::NonZeroU64, time::Duration};
 
-const VALIDITY: Duration = Duration::from_secs(10);
 const CONSUMERS: [NatsConsumerName; 3] = [
     NatsConsumerName::ArticleReceipts,
     NatsConsumerName::InventorySalesV1,
@@ -51,9 +50,9 @@ impl TryFrom<WireReport> for NatsReport {
     type Error = &'static str;
 
     fn try_from(report: WireReport) -> Result<Self, Self::Error> {
-        let window = ObservationWindow::new(report.observed_at_unix_ms, report.expires_at_unix_ms)
-            .filter(|window| window.validity() == VALIDITY)
-            .ok_or("invalid NATS observation timestamps")?;
+        let window =
+            ObservationWindow::ten_seconds(report.observed_at_unix_ms, report.expires_at_unix_ms)
+                .ok_or("invalid NATS observation timestamps")?;
         if report
             .jetstream
             .consumers
