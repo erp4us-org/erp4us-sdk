@@ -1,6 +1,7 @@
 use erp4us_documents::{
-    Bytes, Client, DirectoryQuery, Error, HeaderValue, MediaType, NewDocument, Peer, Reference,
-    Scope, Sha256, StageUpload, UploadState, UploadTarget, Write,
+    AuditQuery, Bytes, Client, DirectoryQuery, DocumentPatch, Error, HeaderValue, MediaType,
+    NewDocument, OwnerDecision, Peer, Reference, ReferenceOwner, Scope, Sha256, StageUpload,
+    UploadState, UploadTarget, Write,
 };
 use serde_json::{Value, json};
 use std::{num::NonZeroU64, time::Duration};
@@ -108,6 +109,8 @@ enum Request {
     Get,
     EmptyPost,
     Json(Value),
+    Patch(Value),
+    Delete,
     Pdf,
 }
 
@@ -168,6 +171,8 @@ async fn server(steps: Vec<Step>) -> (Peer, JoinHandle<()>) {
                 Request::Get => ("GET", None),
                 Request::EmptyPost => ("POST", None),
                 Request::Json(_) => ("POST", Some("application/json")),
+                Request::Patch(_) => ("PATCH", Some("application/json")),
+                Request::Delete => ("DELETE", None),
                 Request::Pdf => ("PUT", Some("application/pdf")),
             };
             let headers = std::str::from_utf8(&input[..header_end]).unwrap();
@@ -204,9 +209,9 @@ async fn server(steps: Vec<Step>) -> (Peer, JoinHandle<()>) {
             input.extend(rest);
             let body = &input[header_end..];
             match step.request {
-                Request::Get | Request::EmptyPost => assert!(body.is_empty()),
+                Request::Get | Request::EmptyPost | Request::Delete => assert!(body.is_empty()),
                 Request::Pdf => assert_eq!(body, FILE),
-                Request::Json(value) => {
+                Request::Json(value) | Request::Patch(value) => {
                     assert_eq!(serde_json::from_slice::<Value>(body).unwrap(), value)
                 }
             }
@@ -214,6 +219,160 @@ async fn server(steps: Vec<Step>) -> (Peer, JoinHandle<()>) {
         }
     });
     (peer, task)
+}
+
+#[tokio::test]
+async fn scoped_metadata_and_links_validate_mutation_receipts() {
+    let revision = NonZeroU64::new(8).unwrap();
+    let other = Reference {
+        kind: "fixture-record".into(),
+        id: id(20),
+    };
+    let (peer, task) = server(vec![
+        Step {
+            path: document_path(),
+            request: Request::Patch(json!({"expected_revision":8,"description":"","category":""})),
+            response: response(409, "", b"untrusted body"),
+        },
+        Step {
+            path: format!("{}/links", document_path()),
+            request: Request::Json(json!({"expected_revision":8,"reference":other})),
+            response: json_response(200, document()), // Does not contain the added link.
+        },
+        Step {
+            path: format!(
+                "{}/links/{}/{}?expected_revision=8",
+                document_path(),
+                other.kind,
+                other.id
+            ),
+            request: Request::Delete,
+            response: json_response(200, document()), // Did not advance the revision.
+        },
+        Step {
+            path: format!("{}/audit?limit=1", document_path()),
+            request: Request::Get,
+            response: json_response(200, json!({"items":[], "next_cursor":""})),
+        },
+    ])
+    .await;
+    let bearer = HeaderValue::from_static(AUTH);
+    let client = Client::new(&peer, &bearer, scope(), MAX_FILE).unwrap();
+    let patch = DocumentPatch {
+        expected_revision: revision,
+        title: None,
+        description: Some(String::new()),
+        category: Some(String::new()),
+    };
+    assert_eq!(
+        client.patch_document(document_id(), &patch).await,
+        Err(Error::OwnerStatus(409))
+    );
+    let invalid = Reference {
+        kind: "fixture/record".into(),
+        id: other.id,
+    };
+    assert_eq!(
+        client.remove_link(document_id(), revision, &invalid).await,
+        Err(Error::InvalidRequest)
+    );
+    assert_eq!(
+        client.add_link(document_id(), revision, &other).await,
+        Err(Error::InvalidResponse)
+    );
+    assert_eq!(
+        client.remove_link(document_id(), revision, &other).await,
+        Err(Error::InvalidResponse)
+    );
+    assert_eq!(
+        client
+            .audit(
+                document_id(),
+                &AuditQuery {
+                    limit: Some(1),
+                    cursor: None
+                }
+            )
+            .await,
+        Err(Error::InvalidResponse)
+    );
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn reference_owner_distinguishes_read_attach_denial_and_dependency_failure() {
+    let record = Reference {
+        kind: "fixture-record".into(),
+        id: id(19),
+    };
+    let read = format!("/v1/records/{}", record.id);
+    let attach = format!("{read}/attach");
+    let (peer, task) = server(
+        [
+            (&read, 200),
+            (&read, 200),
+            (&attach, 403),
+            (&read, 404),
+            (&read, 200),
+            (&attach, 200),
+            (&read, 200),
+            (&attach, 204),
+            (&read, 302),
+        ]
+        .into_iter()
+        .map(|(path, status)| Step {
+            path: path.clone(),
+            request: Request::Get,
+            response: response(status, "", b""),
+        })
+        .collect(),
+    )
+    .await;
+    let bearer = HeaderValue::from_static(AUTH);
+    let read_template = "/v1/records/{id}";
+    let attach_template = "/v1/records/{id}/attach";
+    let owner =
+        ReferenceOwner::new(&peer, &record.kind, read_template, Some(attach_template)).unwrap();
+    let read_only = ReferenceOwner::new(&peer, &record.kind, read_template, None).unwrap();
+    for bad in [
+        read_template,
+        "/v1/records/{id}?attach=true",
+        "/v1/records/{id}/{id}",
+        "/v1/../{id}",
+    ] {
+        assert!(matches!(
+            ReferenceOwner::new(&peer, &record.kind, read_template, Some(bad)),
+            Err(Error::InvalidRequest)
+        ));
+    }
+    assert_eq!(
+        read_only.check_attach(&bearer, scope(), &record).await,
+        OwnerDecision::Hidden
+    );
+    assert_eq!(
+        owner.check_read(&bearer, scope(), &reference()).await,
+        OwnerDecision::Hidden
+    );
+    assert_eq!(
+        read_only.check_read(&bearer, scope(), &record).await,
+        OwnerDecision::Allowed
+    );
+    for decision in [
+        OwnerDecision::Hidden,
+        OwnerDecision::Hidden,
+        OwnerDecision::Unavailable,
+        OwnerDecision::Allowed,
+    ] {
+        assert_eq!(
+            owner.check_attach(&bearer, scope(), &record).await,
+            decision
+        );
+    }
+    assert_eq!(
+        owner.check_read(&bearer, scope(), &record).await,
+        OwnerDecision::Unavailable
+    );
+    task.await.unwrap();
 }
 
 #[tokio::test]

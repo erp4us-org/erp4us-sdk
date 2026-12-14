@@ -76,6 +76,10 @@ impl Reference {
     pub(crate) fn is_valid(&self) -> bool {
         valid_code(&self.kind, 32) && !self.id.is_nil()
     }
+
+    pub(crate) fn matches(&self, link: &LinkedReference) -> bool {
+        self.kind == link.kind && self.id == link.id
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -144,6 +148,99 @@ pub struct LinkedReference {
     pub id: Uuid,
     #[serde(deserialize_with = "timestamp")]
     pub linked_at: OffsetDateTime,
+}
+
+/// Omitted fields stay unchanged. Set description or category to an empty
+/// string to clear it. This revision is independent of the file version.
+#[derive(Clone, Debug, Serialize)]
+pub struct DocumentPatch {
+    pub expected_revision: NonZeroU64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+impl DocumentPatch {
+    pub(crate) fn is_valid(&self) -> bool {
+        (self.title.is_some() || self.description.is_some() || self.category.is_some())
+            && self
+                .title
+                .as_deref()
+                .is_none_or(|value| text_length(value.trim(), 200))
+            && self
+                .description
+                .as_deref()
+                .is_none_or(|value| value.trim().chars().count() <= 2000)
+            && self.category.as_deref().is_none_or(|value| {
+                let code = value.trim();
+                code.is_empty() || valid_code(code, 40)
+            })
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CreateCategory {
+    pub code: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl CreateCategory {
+    pub(crate) fn is_valid(&self) -> bool {
+        valid_code(&self.code, 40)
+            && text_length(self.name.trim(), 100)
+            && self
+                .description
+                .as_deref()
+                .is_none_or(|value| value.trim().chars().count() <= 500)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Category {
+    #[serde(deserialize_with = "category_code")]
+    pub code: String,
+    pub name: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub description: Option<String>,
+    #[serde(deserialize_with = "timestamp")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct AuditQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u16>,
+    /// Opaque cursor from the preceding page for the same document and scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct AuditPage {
+    pub items: Vec<AuditEntry>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AuditEntry {
+    #[serde(deserialize_with = "timestamp")]
+    pub at: OffsetDateTime,
+    #[serde(deserialize_with = "non_nil_uuid")]
+    pub actor_id: Uuid,
+    pub action: String,
+    pub outcome: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub reason: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub version: Option<NonZeroU64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -285,6 +382,14 @@ fn entity_kind<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::
         return Err(de::Error::custom("invalid entity kind"));
     }
     Ok(kind)
+}
+
+fn category_code<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let code = String::deserialize(deserializer)?;
+    if !valid_code(&code, 40) {
+        return Err(de::Error::custom("invalid category"));
+    }
+    Ok(code)
 }
 
 fn nullable_category<'de, D: Deserializer<'de>>(

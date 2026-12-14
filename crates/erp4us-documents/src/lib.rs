@@ -5,16 +5,18 @@
 //! future, transport failure or invalid success response does not establish
 //! that a mutation failed to commit.
 
+mod reference_owner;
 mod types;
 
 pub use erp4us_owner_http::{
     Scope,
     hyper_transport::{Bytes, HeaderValue, Peer},
 };
+pub use reference_owner::{OwnerDecision, ReferenceOwner};
 pub use types::*;
 
 use erp4us_owner_http::{
-    Method,
+    Method, Request, ScopedMethod,
     hyper_transport::{self, BoundedRequest, BoundedResponse, RequestBody, header},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -119,9 +121,8 @@ impl<'a> Client<'a> {
     }
 
     pub async fn directory(&self, query: &DirectoryQuery) -> Result<DirectoryPage, Error> {
-        let limit = query.limit.unwrap_or(25);
-        if !(1..=100).contains(&limit)
-            || query.q.as_ref().is_some_and(|q| q.chars().count() > 200)
+        let limit = page_limit(query.limit, query.cursor.as_deref())?;
+        if query.q.as_ref().is_some_and(|q| q.chars().count() > 200)
             || query
                 .category
                 .as_deref()
@@ -130,10 +131,6 @@ impl<'a> Client<'a> {
                 .reference
                 .as_ref()
                 .is_some_and(|reference| !reference.is_valid())
-            || query
-                .cursor
-                .as_deref()
-                .is_some_and(|cursor| !valid_cursor(cursor))
         {
             return Err(Error::InvalidRequest);
         }
@@ -169,20 +166,16 @@ impl<'a> Client<'a> {
             cursor: query.cursor.as_deref(),
         })?;
         let page: DirectoryPage = self.get(ROOT.into(), Some(parameters)).await?;
-        if page.items.len() > usize::from(limit)
-            || page
-                .next_cursor
-                .as_deref()
-                .is_some_and(|cursor| !valid_cursor(cursor))
+        if !valid_page(limit, page.items.len(), page.next_cursor.as_deref())
             || page.items.iter().any(|row| {
-                query.reference.as_ref().is_some_and(|filter| {
-                    !row.references
-                        .iter()
-                        .any(|link| link.kind == filter.kind && link.id == filter.id)
-                }) || query
-                    .category
+                query
+                    .reference
                     .as_ref()
-                    .is_some_and(|category| row.category.as_ref() != Some(category))
+                    .is_some_and(|filter| !row.references.iter().any(|link| filter.matches(link)))
+                    || query
+                        .category
+                        .as_ref()
+                        .is_some_and(|category| row.category.as_ref() != Some(category))
                     || query
                         .media_type
                         .is_some_and(|media| row.current.media_type != media)
@@ -200,6 +193,141 @@ impl<'a> Client<'a> {
             return Err(Error::InvalidResponse);
         }
         Ok(document)
+    }
+
+    /// Change metadata at the expected document revision without replacing bytes.
+    pub async fn patch_document(&self, id: Uuid, patch: &DocumentPatch) -> Result<Document, Error> {
+        validate_revision(id, patch.expected_revision)?;
+        if !patch.is_valid() {
+            return Err(Error::InvalidRequest);
+        }
+        let document = self
+            .scoped_document_write(Request {
+                method: ScopedMethod::Patch,
+                path: format!("{ROOT}/{id}"),
+                query: None,
+                body: Some(encode(patch)?),
+            })
+            .await?;
+        if document.document_id != id
+            || document.revision.get() != patch.expected_revision.get() + 1
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(document)
+    }
+
+    /// Add a reference. An existing reference with the current revision is
+    /// idempotent; stale revisions still conflict.
+    pub async fn add_link(
+        &self,
+        id: Uuid,
+        expected_revision: NonZeroU64,
+        reference: &Reference,
+    ) -> Result<Document, Error> {
+        validate_revision(id, expected_revision)?;
+        if !reference.is_valid() {
+            return Err(Error::InvalidRequest);
+        }
+        let body =
+            serde_json::json!({ "expected_revision": expected_revision, "reference": reference });
+        let (_, document): (_, Document) = self
+            .json(
+                write_request(
+                    Method::Post,
+                    format!("{ROOT}/{id}/links"),
+                    RequestBody::Json(body),
+                ),
+                &[200],
+            )
+            .await?;
+        if document.document_id != id
+            || !(expected_revision.get()..=expected_revision.get() + 1)
+                .contains(&document.revision.get())
+            || !document
+                .references
+                .iter()
+                .any(|link| reference.matches(link))
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(document)
+    }
+
+    /// Remove one reference at the expected revision. The owner enforces that
+    /// at least one authorized reference remains.
+    pub async fn remove_link(
+        &self,
+        id: Uuid,
+        expected_revision: NonZeroU64,
+        reference: &Reference,
+    ) -> Result<Document, Error> {
+        validate_revision(id, expected_revision)?;
+        if !reference.is_valid() {
+            return Err(Error::InvalidRequest);
+        }
+        let document = self
+            .scoped_document_write(Request {
+                method: ScopedMethod::Delete,
+                path: format!("{ROOT}/{id}/links/{}/{}", reference.kind, reference.id),
+                query: Some(serde_json::json!({ "expected_revision": expected_revision })),
+                body: None,
+            })
+            .await?;
+        if document.document_id != id
+            || document.revision.get() != expected_revision.get() + 1
+            || document.references.is_empty()
+            || document
+                .references
+                .iter()
+                .any(|link| reference.matches(link))
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(document)
+    }
+
+    /// List this organization's configured categories.
+    pub async fn categories(&self) -> Result<Vec<Category>, Error> {
+        self.get(format!("{ROOT}/categories"), None).await
+    }
+
+    pub async fn create_category(&self, category: &CreateCategory) -> Result<Category, Error> {
+        if !category.is_valid() {
+            return Err(Error::InvalidRequest);
+        }
+        let (_, created): (_, Category) = self
+            .json(
+                write_request(
+                    Method::Post,
+                    format!("{ROOT}/categories"),
+                    RequestBody::Json(encode(category)?),
+                ),
+                &[201],
+            )
+            .await?;
+        if created.code != category.code {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(created)
+    }
+
+    /// Read newest-first audit evidence. The owner applies its separate audit grant.
+    pub async fn audit(&self, id: Uuid, query: &AuditQuery) -> Result<AuditPage, Error> {
+        validate_id(id)?;
+        let limit = page_limit(query.limit, query.cursor.as_deref())?;
+        let page: AuditPage = self
+            .get(format!("{ROOT}/{id}/audit"), Some(encode(query)?))
+            .await?;
+        if !valid_page(limit, page.items.len(), page.next_cursor.as_deref())
+            || page
+                .items
+                .windows(2)
+                .any(|entries| entries[0].at < entries[1].at)
+        {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(page)
     }
 
     pub async fn versions(&self, id: Uuid) -> Result<Vec<Version>, Error> {
@@ -471,6 +599,23 @@ impl<'a> Client<'a> {
         Ok((response.response.status, body))
     }
 
+    async fn scoped_document_write(
+        &self,
+        request: Request<ScopedMethod>,
+    ) -> Result<Document, Error> {
+        let response = self
+            .peer
+            .send_scoped(self.bearer, self.scope, request, MAX_JSON_BYTES, &[200])
+            .await
+            .map_err(Error::Transport)?;
+        if response.response.status != 200 {
+            return Err(Error::OwnerStatus(response.response.status));
+        }
+        response
+            .decode_no_store_json(MAX_JSON_BYTES)
+            .map_err(|_| Error::InvalidResponse)
+    }
+
     async fn exchange(
         &self,
         request: BoundedRequest,
@@ -578,8 +723,28 @@ fn valid_cursor(cursor: &str) -> bool {
     !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES
 }
 
+fn page_limit(limit: Option<u16>, cursor: Option<&str>) -> Result<u16, Error> {
+    let limit = limit.unwrap_or(25);
+    if !(1..=100).contains(&limit) || cursor.is_some_and(|cursor| !valid_cursor(cursor)) {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(limit)
+}
+
+fn valid_page(limit: u16, count: usize, cursor: Option<&str>) -> bool {
+    count <= usize::from(limit) && cursor.is_none_or(valid_cursor)
+}
+
 fn validate_id(id: Uuid) -> Result<(), Error> {
     if id.is_nil() {
+        return Err(Error::InvalidRequest);
+    }
+    Ok(())
+}
+
+fn validate_revision(id: Uuid, revision: NonZeroU64) -> Result<(), Error> {
+    validate_id(id)?;
+    if revision.get() > i64::MAX as u64 {
         return Err(Error::InvalidRequest);
     }
     Ok(())
