@@ -3,9 +3,9 @@ use erp4us_owner_http::{Method, Request, ResponseWithMetadata, Uuid};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, de::DeserializeOwned};
 use std::{collections::BTreeMap, fmt, future::Future};
 
-const MAX_PIECES: u32 = 1_000_000;
-const MAX_INPUTS: usize = 32;
-const MAX_RESPONSE_BYTES: usize = 8 * 1024;
+pub(crate) const MAX_PIECES: u32 = 1_000_000;
+pub(crate) const MAX_INPUTS: usize = 32;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 8 * 1024;
 
 /// Exact Sales line and pinned assembly; scope comes from the transport.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,6 +53,17 @@ impl MeasuredPieces {
 impl Serialize for MeasuredPieces {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for MeasuredPieces {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse()
+            .ok()
+            .and_then(Self::new)
+            .filter(|value| value.get().to_string() == text)
+            .ok_or_else(|| de::Error::custom("expected a canonical whole-EA measurement"))
     }
 }
 
@@ -122,7 +133,7 @@ enum CompletionState {
     CompletionRecorded,
 }
 
-fn run_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
+pub(crate) fn run_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
     let text = String::deserialize(deserializer)?;
     Uuid::try_parse(&text)
         .ok()
@@ -148,6 +159,8 @@ pub enum RunConflict {
     QuantityVariance,
     AlreadyRecorded,
     CommandConflict,
+    BomChanged,
+    StockRunAlreadyCompleted,
     #[serde(other)]
     Other,
 }
@@ -354,7 +367,7 @@ fn run_http_error<E>(response: &ResponseWithMetadata) -> Error<E> {
     }
 }
 
-fn decode<R: DeserializeOwned, E>(
+pub(crate) fn decode<R: DeserializeOwned, E>(
     response: ResponseWithMetadata,
     matches: impl FnOnce(&R) -> bool,
 ) -> Result<R, Error<E>> {

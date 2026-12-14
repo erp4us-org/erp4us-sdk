@@ -13,6 +13,8 @@ pub enum InputError {
     Cursor,
     RunId,
     RunInputs,
+    BomVersion,
+    StockRunLocation,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
