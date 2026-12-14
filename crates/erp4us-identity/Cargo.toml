@@ -13,5 +13,9 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+aws-lc-rs = "=1.19.0"
+base64 = "=0.22.1"
+
 [lints]
 workspace = true
