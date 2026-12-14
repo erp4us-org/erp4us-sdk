@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from consumer import (
     lock_inventory, prepare_manifest, reconcile_coupled_sdk_pins, verify_fixtures, verify_resolution,
@@ -83,22 +84,34 @@ class ConsumerTest(unittest.TestCase):
         expected = original.replace(f'rev = "{OLD}"'.encode(), f'rev = "{CANDIDATE}"'.encode())
         self.assertEqual(self.manifest.read_bytes(), expected)
 
-    def test_coupled_rehearsals_update_only_runtime_version_and_exact_git_revisions(self):
-        names = ["erp4us-service-runtime", *(f"erp4us-fixture-{i}" for i in range(9))]
+    def test_coupled_rehearsals_update_only_changed_versions_and_exact_git_revisions(self):
+        names = ["erp4us-service-runtime", "erp4us-procurement", *(f"erp4us-fixture-{i}" for i in range(8))]
         manifest = "\n".join(
-            f'{name} = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0", features = ["mongo"] }}'
+            f'{name} = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0"'
+            + (', features = ["mongo"] }' if name == "erp4us-service-runtime" else ' }')
             for name in names
         )
         lock = "\n".join(
             f'[[package]]\nname = "{name}"\nversion = "0.1.0"\nsource = "{source(OLD)}"\n'
             for name in names
         )
-        candidate, candidate_lock = reconcile_coupled_sdk_pins(manifest, lock, OLD, CANDIDATE, "0.2.0")
-        self.assertEqual(candidate, manifest.replace(OLD, CANDIDATE).replace('"0.1.0"', '"0.2.0"', 1))
-        self.assertEqual(candidate_lock, lock.replace(OLD, CANDIDATE).replace('"0.1.0"', '"0.2.0"', 1))
-        with self.assertRaisesRegex(SystemExit, "reviewed runtime"):
-            reconcile_coupled_sdk_pins(manifest, lock.replace('"0.1.0"', '"0.3.0"', 1),
-                                      OLD, CANDIDATE, "0.2.0")
+        versions = {"erp4us-service-runtime": "0.3.0", "erp4us-procurement": "0.2.0"}
+        with patch("consumer.sdk_crate_version", side_effect=lambda _, _rev, crate: versions[crate]):
+            candidate, candidate_lock = reconcile_coupled_sdk_pins(manifest, lock, OLD, CANDIDATE, self.manifest.parent)
+            expected_manifest, expected_lock = manifest, lock
+            for name, version in versions.items():
+                expected_manifest = expected_manifest.replace(
+                    f'{name} = {{ git = "{URL}", rev = "{OLD}", version = "0.1.0"',
+                    f'{name} = {{ git = "{URL}", rev = "{OLD}", version = "{version}"',
+                )
+                expected_lock = expected_lock.replace(f'name = "{name}"\nversion = "0.1.0"',
+                                                      f'name = "{name}"\nversion = "{version}"')
+            self.assertEqual(candidate, expected_manifest.replace(OLD, CANDIDATE))
+            self.assertEqual(candidate_lock, expected_lock.replace(OLD, CANDIDATE))
+            bad_lock = lock.replace('name = "erp4us-procurement"\nversion = "0.1.0"',
+                                    'name = "erp4us-procurement"\nversion = "0.2.0"')
+            with self.assertRaisesRegex(SystemExit, "reviewed erp4us-procurement"):
+                reconcile_coupled_sdk_pins(manifest, bad_lock, OLD, CANDIDATE, self.manifest.parent)
 
     def test_rejects_unexpected_pin_without_writing(self):
         cases = {

@@ -8,7 +8,7 @@ from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
 
-from consumer import FULL_SHA, command, reconcile_coupled_sdk_pins, require, sdk_crate_version, sdk_source
+from consumer import FULL_SHA, command, reconcile_coupled_sdk_pins, require, sdk_source
 from warehouse_workflow import owner_http, replica_set
 from workspace_session import identity_fixture
 
@@ -29,9 +29,8 @@ def migrate_sales(owner, revision):
     original = lock.read_bytes()
     require(sha256(original).hexdigest() == BACKEND_LOCK, "Pinned Backend lock digest mismatch")
     sdk = Path(__file__).resolve().parents[2]
-    runtime_version = sdk_crate_version(sdk, revision, "erp4us-service-runtime")
     updated_manifest, updated_lock = reconcile_coupled_sdk_pins(
-        root.read_text(encoding="utf-8"), original.decode(), BASE_SDK, revision, runtime_version,
+        root.read_text(encoding="utf-8"), original.decode(), BASE_SDK, revision, sdk,
     )
     root.write_text(updated_manifest, encoding="utf-8")
 

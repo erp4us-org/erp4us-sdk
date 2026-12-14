@@ -436,8 +436,11 @@ impl ConfirmationCommand {
 fn post(path: String, payload: &impl Serialize) -> Result<Request, ReadError> {
     let request =
         Request::encode(Method::Post, path, Some(payload)).map_err(|_| ReadError::InvalidInput)?;
-    let body = serde_json::to_vec(&request.body).map_err(|_| ReadError::InvalidInput)?;
-    if body.len() > MAX_BODY_BYTES {
+    if request
+        .body
+        .as_ref()
+        .is_none_or(|body| body.to_string().len() > MAX_BODY_BYTES)
+    {
         return Err(ReadError::InvalidInput);
     }
     Ok(request)

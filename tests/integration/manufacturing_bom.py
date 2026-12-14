@@ -12,7 +12,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
-from consumer import FULL_SHA, backend_blob, command, reconcile_coupled_sdk_pins, require, sdk_crate_version
+from consumer import FULL_SHA, backend_blob, command, reconcile_coupled_sdk_pins, require
 from manufacturing_runs import SDK, prove_resolution
 from warehouse_workflow import replica_set
 
@@ -74,10 +74,9 @@ def rehearse(backend, revision, target):
         lock, manifest = tree / "Cargo.lock", tree / "Cargo.toml"
         original_lock = lock.read_bytes()
         require(sha256(original_lock).hexdigest() == LOCK_SHA, "Pinned owner lock digest mismatch")
-        runtime_version = sdk_crate_version(SDK, revision, "erp4us-service-runtime")
         updated, new_lock = reconcile_coupled_sdk_pins(
             manifest.read_text(encoding="utf-8"), original_lock.decode(),
-            SDK_BASE, revision, runtime_version,
+            SDK_BASE, revision, SDK,
         )
         manifest.write_text(updated, encoding="utf-8")
         reconciled = new_lock.encode()
