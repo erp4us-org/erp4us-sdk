@@ -65,8 +65,7 @@ impl IssuedPurchaseOrder {
     pub(crate) fn valid(&self) -> bool {
         let mut ids = HashSet::new();
         (1..=32).contains(&self.lines.len())
-            && code(&self.supplier.code, 32)
-            && (1..=120).contains(&self.supplier.name.chars().count())
+            && self.supplier.valid()
             && self.lines.iter().all(|line| {
                 ids.insert(line.purchase_line_id)
                     && sku(&line.sku)
@@ -82,6 +81,12 @@ pub struct SupplierSnapshot {
     pub id: Uuid,
     pub code: String,
     pub name: String,
+}
+
+impl SupplierSnapshot {
+    pub(crate) fn valid(&self) -> bool {
+        code(&self.code, 32) && (1..=120).contains(&self.name.chars().count())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

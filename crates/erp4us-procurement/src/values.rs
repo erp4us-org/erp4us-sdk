@@ -27,13 +27,28 @@ impl Pieces {
     }
 }
 
+impl std::str::FromStr for Pieces {
+    type Err = ReadError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        parse_pieces(text)
+            .filter(|pieces| *pieces > 0)
+            .map(Self)
+            .ok_or(ReadError::InvalidInput)
+    }
+}
+
+impl Serialize for Pieces {
+    fn serialize<S: serde::Serializer>(&self, output: S) -> Result<S::Ok, S::Error> {
+        output.collect_str(&self.0)
+    }
+}
+
 impl<'de> Deserialize<'de> for Pieces {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
         let text = String::deserialize(input)?;
-        parse_pieces(&text)
-            .filter(|pieces| *pieces > 0)
-            .map(Self)
-            .ok_or_else(|| de::Error::custom("expected 1 to 1000000 whole pieces"))
+        text.parse()
+            .map_err(|_| de::Error::custom("expected 1 to 1000000 whole pieces"))
     }
 }
 

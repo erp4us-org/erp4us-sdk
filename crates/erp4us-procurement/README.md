@@ -1,4 +1,4 @@
-# Procurement v1 reads
+# Procurement owner client
 
 The [owner OpenAPI] at Backend `caeac7e205d9995e9ab44654e4de652f9b8eba4c`
 defines these reads. Use [`erp4us-owner-http`](../erp4us-owner-http/src/lib.rs)
@@ -33,5 +33,43 @@ to numeric JSON or binary floating point.
 
 See the [consumer migration recipes](../../docs/migration/current-owner-queries.md)
 and [language-neutral exchanges](../../contracts/examples/procurement-purchase-reads-v1.json).
+
+## Review and confirm a supplier date
+
+The confirmation flow is pinned to Backend [#624](https://github.com/erp4us-org/erp4us/pull/624)
+at `284061c5342b078d7cccb7bc47519f52f8af9bb0`: Procurement
+[v2 preview (2.3.0)](https://github.com/erp4us-org/erp4us/blob/284061c5342b078d7cccb7bc47519f52f8af9bb0/contracts/openapi/procurement-v2.yaml)
+and [v1 apply (1.12.0)](https://github.com/erp4us-org/erp4us/blob/284061c5342b078d7cccb7bc47519f52f8af9bb0/contracts/openapi/procurement-v1.yaml)
+for an issued v1 order. Pin `erp4us-procurement` at `0.2.0` by the reviewed
+full SDK Git revision. Use the same revision for the Documents and owner HTTP
+crates if used together.
+
+1. Use `AsyncClient::preview_supplier_confirmation` with the selected plan and
+   purchase order UUIDs and the review text. The owner's path takes the plan
+   UUID; the SDK refuses a match to another order. Review the typed extraction
+   statuses and exact issued line alongside the proposed, requested and
+   current confirmed dates where present. The preview does not save anything.
+2. After the buyer explicitly confirms, submit a `ConfirmationCommand` with
+   `AsyncClient::apply_supplier_confirmation` for the reviewed plan and both
+   purchase UUIDs. Use the reviewed confirmation revision, a stable command
+   UUID and the labeled excerpt. For a mail-backed command, copy the document
+   UUID, exact version, digest and MIME part from the
+   [Documents result](../erp4us-documents/README.md#native-mail-evidence)
+   into `MailSource` and preserve the original excerpt, including line endings.
+   Omit `mail_source` for manually entered or corrected excerpts. Procurement
+   decides whether the scope, grants, issued values, revision and source allow
+   the confirmation. The excerpt does not authenticate the supplier.
+3. Use `ConfirmationOutcome::Created` (201) or `Replayed` (200) and keep the
+   original receipt, including optional mail provenance. A conflict (409)
+   calls for fresh review. After an uncertain outcome, the caller can explicitly
+   retry with the identical command, target, actor and scope. Procurement
+   reauthorizes the operation and rechecks the linked EML even on replay.
+
+The `AsyncScopedTransport` adapter forwards the verified bearer and scope
+to the configured Procurement peer, applies the supplied collection limit
+(`CONFIRMATION_MAX_REPLY_BYTES`), and can collect response bodies for statuses
+200 and 201 for these two operations. The client requires `application/json`
+and `Cache-Control: no-store` on accepted responses. There is no automatic
+retry or confirmation.
 
 [owner OpenAPI]: https://github.com/erp4us-org/erp4us/blob/caeac7e205d9995e9ab44654e4de652f9b8eba4c/contracts/openapi/procurement-v1.yaml

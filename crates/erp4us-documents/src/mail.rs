@@ -79,17 +79,13 @@ impl Client<'_> {
             "{ROOT}/{}/versions/{}/purchase-orders/{purchase_order_id}/mail-evidence",
             expected.document_id, expected.version
         );
-        let reply = self
-            .exchange(
+        let (_, wire): (_, Evidence) = self
+            .json_bounded(
                 write_request(Method::Get, path, RequestBody::Empty),
-                MAX_REPLY_BYTES,
                 &[200],
+                MAX_REPLY_BYTES,
             )
             .await?;
-        let wire: Evidence = reply
-            .message
-            .decode_no_store_json(MAX_REPLY_BYTES)
-            .map_err(|_| Error::InvalidResponse)?;
         if wire.document_id != expected.document_id
             || wire.version != expected.version
             || wire.purchase_order_id != purchase_order_id
@@ -119,7 +115,9 @@ struct Evidence {
     text: Option<String>,
 }
 
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(input: D) -> Result<Option<T>, D::Error> {
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(input).map(Some)
 }
 
@@ -153,9 +151,7 @@ impl Evidence {
             (MediaType::Eml, Status::MailTooLarge, None, None) => MailExtraction::MailTooLarge,
             (MediaType::Eml, Status::TextTooLarge, None, None) => MailExtraction::TextTooLarge,
             (MediaType::Msg, Status::UnsupportedMsg, None, None) => MailExtraction::UnsupportedMsg,
-            (media, Status::UnsupportedMediaType, None, None)
-                if !matches!(media, MediaType::Eml | MediaType::Msg) =>
-            {
+            (media, Status::UnsupportedMediaType, None, None) if media != MediaType::Msg => {
                 MailExtraction::UnsupportedMediaType
             }
             (MediaType::Eml, Status::NoPlainText, None, None) => MailExtraction::NoPlainText,

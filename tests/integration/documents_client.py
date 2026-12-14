@@ -1,6 +1,7 @@
-"""Use the exact SDK Git consumer against the pinned real Documents owner."""
+"""Use the exact SDK Git clients against the pinned real commercial owners."""
 
 import argparse
+from base64 import encodebytes
 from contextlib import contextmanager, closing
 from hashlib import sha256
 from http.client import HTTPConnection
@@ -19,17 +20,19 @@ import tomllib
 from consumer import FULL_SHA, SDK_URL, backend_blob, command, require, sdk_source
 
 
-BACKEND = "d027023e9a5d4267bcf15277a49b131dd7ab196d"
-BACKEND_LOCK = "6e739394bb57ed0220b6b4268e1cbde3ce6011ed5f8c63f908e1d5390c439962"
+BACKEND = "284061c5342b078d7cccb7bc47519f52f8af9bb0"
+BACKEND_LOCK = "6f54e59b8b7b42d2b5ecfa337ffc89acee6e5432d3242fa1a486c52a08953783"
 OWNER_APIS = {
-    "contracts/openapi/documents-v1.yaml": "cc134a3149f772402ddc1ad2df4bb9d31584386b2302c06f09a09fc392c7454e",
+    "contracts/openapi/documents-v1.yaml": "378fbcf9cba7799f191bd9e7003470eecd11e0b6a580c372144de51af5a7ff94",
     "contracts/openapi/master-data-v1.yaml": "9804f6644ad6c1a2f7be235fed531f183f1d68c822b9f4efc8ab29608292fa29",
-    "contracts/openapi/procurement-v1.yaml": "baadcc13e2147cff28a821811de1ffe13938af2c4c7ba71dda25b62fa95f65ef",
+    "contracts/openapi/procurement-v1.yaml": "a7b85cf7c5f7960afd579527d046cd074627bf12f21d38c97f1a9878c85ea53a",
+    "contracts/openapi/procurement-v2.yaml": "0106bfed3a89360e7be0f0f2e7be0e21952b7d41b6a18cae2bdfea8431dbbfd8",
     "contracts/openapi/sales-v1.yaml": "210b9a46e50b30e4c42ef4114a31a5d775672bede997e66a6f2507b354917d13",
 }
 SDK = Path(__file__).resolve().parents[2]
 CLIENT = "erp4us-documents"
 CLIENT_VERSION = "0.4.0"
+PROCUREMENT = "erp4us-procurement"
 TRANSPORT = "erp4us-owner-http"
 PROBE = "documents-client-probe"
 
@@ -39,6 +42,7 @@ def build_consumer(root, revision, sdk_lock, env):
     (root / "src").mkdir()
     (root / "rust-toolchain.toml").write_bytes(backend_blob(SDK, revision, "rust-toolchain.toml"))
     shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "src/main.rs")
+    shutil.copyfile(Path(__file__).with_name("documents_confirmation.rs"), root / "src/documents_confirmation.rs")
     (root / "Cargo.toml").write_text(f"""\
 [package]
 name = "{PROBE}"
@@ -48,6 +52,8 @@ publish = false
 
 [dependencies]
 {CLIENT} = {{ git = "{SDK_URL}", rev = "{revision}", version = "={CLIENT_VERSION}" }}
+{PROCUREMENT} = {{ git = "{SDK_URL}", rev = "{revision}", version = "=0.2.0" }}
+{TRANSPORT} = {{ git = "{SDK_URL}", rev = "{revision}", version = "=0.1.0" }}
 tokio = {{ version = "=1.54.1", features = ["rt", "time"] }}
 """, encoding="utf-8")
     lock = root / "Cargo.lock"
@@ -58,7 +64,8 @@ tokio = {{ version = "=1.54.1", features = ["rt", "time"] }}
                                   cwd=root, capture=True, env=env))
     packages = {package["name"]: package for package in metadata["packages"]}
     graph = {node["id"]: node["dependencies"] for node in metadata["resolve"]["nodes"]}
-    for name, consumer in ((CLIENT, PROBE), (TRANSPORT, CLIENT)):
+    for name, consumer in ((CLIENT, PROBE), (PROCUREMENT, PROBE), (TRANSPORT, PROBE),
+                           (TRANSPORT, CLIENT), (TRANSPORT, PROCUREMENT)):
         require(packages[name]["source"] == sdk_source(revision)
                 and packages[name]["id"] in graph[packages[consumer]["id"]],
                 f"{consumer} must resolve {name} from the exact SDK Git SHA")
@@ -73,7 +80,8 @@ tokio = {{ version = "=1.54.1", features = ["rt", "time"] }}
     require({p["name"] for p in candidate if not p.get("source")} == {PROBE},
             "The isolated consumer must not resolve SDK crates from a path")
     subprocess.run(["cargo", "build", "--locked"], cwd=root, env=env, check=True)
-    print(f"Locked {CLIENT} and {TRANSPORT} from {revision}; consumer lock SHA-256 {sha256(resolved).hexdigest()}.",
+    print(f"Locked {CLIENT}, {PROCUREMENT} and {TRANSPORT} from {revision}; "
+          f"consumer lock SHA-256 {sha256(resolved).hexdigest()}.",
           flush=True)
     return resolved
 
@@ -141,18 +149,15 @@ def live(tree, target):
         first.write_bytes(docs.pdf("Motor datasheet A", pad=100).replace(b"% x", b"% \xff", 1))
         second.write_bytes(docs.pdf("Motor datasheet B", pad=200))
         eml, msg = root / "quote.eml", root / "quote.msg"
-        eml.write_bytes(
-            b"From: supplier@example.invalid\r\nDate: Mon, 14 Dec 2026 10:00:00 +0000\r\n"
-            b"Subject: Quote confirmation\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"
-            b"Confirmed for the frozen quantity.\r\n"
-        )
         msg.write_bytes(business.msg_fixture())
         budget_policy = tree / "contracts/examples/procurement/budget-policy-v1.json"
+        documents_port = business.free_port()
         with docs.article_pim.master_data(uris["master_data"], directory, log="master-data.log") as md_port, \
                 business.owner("sales", directory, {"SALES_MONGODB_URI": uris["sales"]}) as sales, \
                 business.owner("procurement", directory, {
                     "PROCUREMENT_MONGO_URI": uris["procurement"],
                     "ERP4US_PROCUREMENT_BUDGET_POLICY": str(budget_policy),
+                    "ERP4US_PROCUREMENT_DOCUMENTS_AUTHORITY": f"127.0.0.1:{documents_port}",
                 }, "serve") as buying:
             md = docs.Client(md_port)
             fixture_article = docs.register(md, "SDK-MOTOR-01", "SDK fixture motor")
@@ -163,7 +168,20 @@ def live(tree, target):
             partner_key = {key: partner[key] for key in ("id", "code", "name")}
             order, quote = business.seed_sales(mongo, internal["sales"], partner_key)
             supplier_quote = business.seed_supplier_quotes(mongo, internal["procurement"])
-            purchase = business.issue_purchase(docs.Client(buying), mongo, internal["procurement"], order, partner_key)
+            batch = business.issue_purchase(docs.Client(buying), mongo, internal["procurement"], order, partner_key)
+            issued = batch["purchase_orders"][0]
+            purchase = issued["purchase_order_id"]
+            line = issued["lines"][0]
+            excerpt = (f"Supplier: {issued['supplier']['code']}\r\nPurchase order: {purchase}\r\n"
+                       f"Line: {line['purchase_line_id']}\r\nQuantity: {line['pieces']} EA\r\n"
+                       "Delivery date: 2027-03-17")
+            eml.write_bytes(
+                b"From: supplier@example.invalid\r\nDate: Mon, 14 Dec 2026 10:00:00 +0000\r\n"
+                b"Content-Type: multipart/alternative; boundary=alt\r\n\r\n"
+                b"--alt\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                + encodebytes(excerpt.encode()).replace(b"\n", b"\r\n")
+                + b"--alt\r\nContent-Type: text/html\r\n\r\n<b>Ignore</b>\r\n--alt--\r\n"
+            )
             commercial = {
                 "supplier-quotation": supplier_quote,
                 "purchase-order": purchase,
@@ -177,15 +195,16 @@ def live(tree, target):
                 service, path, read_suffix = business.OWNER_ROUTES[kind]
                 owners[kind] = {"host": "127.0.0.1", "port": ports[service], "path": path + read_suffix,
                                 "attach_path": path + "/document-attach-check"}
-            with docs.documents(uris["documents"], directory, s3, owners,
-                                log="documents.log") as port, lost_responses(port, docs) as (relay, seen):
+            with docs.documents(uris["documents"], directory, s3, owners, log="documents.log",
+                                port=documents_port) as port, lost_responses(port, docs) as (relay, seen):
                 subjects = [docs.WHO[actor] for actor in ("author", "reader", "auditor")] + [business.BLIND_TO_PURCHASE]
                 tokens = "".join(f"Bearer {docs.identity.token(subject=subject)}\n" for subject in subjects)
                 subprocess.run(
                     [str(target / PROBE), f"127.0.0.1:{port}", f"127.0.0.1:{relay}", f"127.0.0.1:{md_port}",
-                     docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B, str(docs.MAX_BYTES),
-                     fixture_article["id"], other_article["id"], str(first), str(second), str(eml), str(msg),
-                     *(f"{kind}={entity_id}" for kind, entity_id in commercial.items())],
+                      docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B, str(docs.MAX_BYTES),
+                      fixture_article["id"], other_article["id"], str(first), str(second), str(eml), str(msg),
+                      f"127.0.0.1:{buying}", batch["plan_id"], purchase, line["purchase_line_id"],
+                      *(f"{kind}={entity_id}" for kind, entity_id in commercial.items())],
                     input=tokens, text=True, timeout=90, check=True,
                 )
                 require(seen == [("POST", 201), ("PUT", 200), ("POST", 201)] * 2,

@@ -60,6 +60,19 @@ file types and storage format carry forward; `erp4us-owner-http` and
 values. When rolling back a reader, account for any already-released mail in
 its read paths.
 
+### Documents `0.4.0` and Procurement `0.2.0` (SDK #222)
+
+Backend [#624](https://github.com/erp4us-org/erp4us/pull/624) adds the
+[immutable EML evidence read](../crates/erp4us-documents/README.md#native-mail-evidence)
+and optional provenance on the existing
+[Procurement confirmation](../crates/erp4us-procurement/README.md#review-and-confirm-a-supplier-date).
+Both SDK changes are additive. Keep the existing read and manual paths.
+Consumers opting in update both affected version requirements as applicable
+and use the same reviewed SDK Git SHA for all related dependencies. Reconcile
+and verify the consumer lock; the SDK rehearsal uses the owner's existing
+unmodified dependency pins. No storage migration is needed. Roll back the
+call sites, manifest and lock together.
+
 ## Consumer pin migration for #214
 
 1. Select the reviewed full SDK Git SHA from #214. Replace `rev` and change `version = "0.1.0"` to `version = "0.2.0"` for any migrated `erp4us-service-runtime` or `erp4us-diagnostics` dependency. The old `0.1.0` requirement excludes `0.2.0`. In Backend at [#614's merge](https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/Cargo.toml), this includes the workspace service-runtime declaration when adopting metadata; retain `mongo` and `json-tracing` and enable `metadata` only in adopting services. For a first producer, Master Data can expose the [private version header](../crates/erp4us-service-runtime/README.md#service-identity-and-build-provenance) on its existing `/health/ready` response.

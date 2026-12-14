@@ -586,10 +586,16 @@ impl<'a> Client<'a> {
         request: BoundedRequest,
         statuses: &[u16],
     ) -> Result<(u16, T), Error> {
-        let response = self
-            .exchange(request, MAX_JSON_BYTES, statuses)
-            .await?
-            .message;
+        self.json_bounded(request, statuses, MAX_JSON_BYTES).await
+    }
+
+    async fn json_bounded<T: DeserializeOwned>(
+        &self,
+        request: BoundedRequest,
+        statuses: &[u16],
+        limit: usize,
+    ) -> Result<(u16, T), Error> {
+        let response = self.exchange(request, limit, statuses).await?.message;
         response
             .metadata
             .require_json()
