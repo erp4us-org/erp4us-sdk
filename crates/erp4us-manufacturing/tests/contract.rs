@@ -72,23 +72,37 @@ type AsyncFixtureReply = Ready<Result<ResponseWithMetadata, Infallible>>;
 fn async_exchange(
     name: &str,
 ) -> AsyncClient<impl Fn(Scope, HttpRequest, usize) -> AsyncFixtureReply> {
+    AsyncClient::with_transport(AsyncScopedTransport::new(
+        scope(&fixture()),
+        fixture_adapter(name),
+    ))
+}
+
+fn fixture_adapter<M: serde::Serialize>(
+    name: &str,
+) -> impl Fn(Scope, HttpRequest<M>, usize) -> AsyncFixtureReply + use<M> {
     let fixture = fixture();
     let scope = scope(&fixture);
     let case = fixture["exchanges"][name].clone();
     let sent = Cell::new(false);
-    AsyncClient::with_transport(AsyncScopedTransport::new(
-        scope,
-        move |actual_scope: Scope, request, max_bytes| {
-            assert!(!sent.replace(true), "one exchange per read");
-            assert_eq!(max_bytes, MAX_RESPONSE_BYTES);
-            assert_eq!(actual_scope, scope);
-            for (header, value) in actual_scope.headers() {
-                assert_eq!(fixture["headers"][header], value);
+    move |actual_scope: Scope, request, max_bytes| {
+        assert!(!sent.replace(true), "one exchange per operation");
+        assert_eq!(max_bytes, MAX_RESPONSE_BYTES);
+        assert_eq!(actual_scope, scope);
+        for (header, value) in actual_scope.headers() {
+            assert_eq!(fixture["headers"][header], value);
+        }
+        assert_eq!(serde_json::to_value(request).unwrap(), case["request"]);
+        let response = fixture_response(&case);
+        ready(Ok(if response.status == 204 {
+            ResponseWithMetadata {
+                response,
+                metadata: ResponseMetadata::default(),
             }
-            assert_eq!(serde_json::to_value(request).unwrap(), case["request"]);
-            ready(Ok(with_json(fixture_response(&case))))
-        },
-    ))
+        } else {
+            with_json(response)
+        }))
+    }
 }
 
 fn complete<F: Future>(future: F) -> F::Output {
@@ -246,6 +260,124 @@ fn authoring_versions_and_patch_presence_match_the_owner() {
     assert_eq!(problem.issues[0].severity, Severity::Error);
     assert_eq!(problem.issues[0].code, ProblemCode::NoLines);
     exchange("discard").discard_draft("KIT", "C", next).unwrap();
+}
+
+#[test]
+fn async_authoring_uses_the_same_pinned_exchanges() {
+    let exchange = |name| {
+        AsyncClient::with_transport(AsyncScopedTransport::with_requests(
+            scope(&fixture()),
+            fixture_adapter(name),
+        ))
+    };
+    let created = complete(exchange("create").create_draft(&CreateDraft {
+        sku: "KIT".into(),
+        revision: "B".into(),
+        start: DraftStart::BasedOn {
+            based_on: "A".into(),
+        },
+        valid_from: Some("2026-12-01".into()),
+        valid_to: None,
+        note: Some("Copied from A".into()),
+    }))
+    .unwrap();
+    assert_eq!(created.based_on_revision.as_deref(), Some("A"));
+    let patched = complete(exchange("patch").update_properties(
+        "KIT",
+        "B",
+        &DraftProperties {
+            expected_version: version(created.summary.version).expected_version,
+            valid_from: PropertyChange::Keep,
+            valid_to: PropertyChange::Set("2026-12-31".into()),
+            note: PropertyChange::Clear,
+        },
+    ))
+    .unwrap();
+    let change = LineChange {
+        expected_version: version(patched.summary.version).expected_version,
+        pieces: 6.try_into().unwrap(),
+        revision: None,
+        unit: Some(Unit::Each),
+    };
+    let edited = complete(exchange("set_line").set_line("KIT", "B", "CLIP", &change)).unwrap();
+    assert_eq!(edited.lines[0].pieces.get(), 6);
+    assert!(matches!(
+        complete(exchange("stale_line").set_line("KIT", "B", "CLIP", &change)),
+        Err(Error::Conflict(Some(Problem {
+            code: ProblemCode::StaleRevision,
+            ..
+        })))
+    ));
+
+    let report = complete(exchange("validate").validate_draft("KIT", "B")).unwrap();
+    assert!(report.valid);
+    assert_eq!(report.version.get(), edited.summary.version);
+    let released = complete(exchange("release").release(
+        "KIT",
+        "B",
+        VersionToken {
+            expected_version: report.version,
+        },
+    ))
+    .unwrap();
+    assert_eq!(released.summary.status, BomStatus::Released);
+
+    let removed =
+        complete(exchange("remove_line").remove_line("KIT", "C", "CLIP", version(1))).unwrap();
+    assert!(removed.lines.is_empty());
+    let next = version(removed.summary.version);
+    let Err(Error::Rejected(Some(problem))) =
+        complete(exchange("release_blocked").release("KIT", "C", next))
+    else {
+        panic!("expected structured release rejection");
+    };
+    assert_eq!(problem.code, ProblemCode::ReleaseBlocked);
+    assert_eq!(problem.issues[0].code, ProblemCode::NoLines);
+    complete(exchange("discard").discard_draft("KIT", "C", next)).unwrap();
+}
+
+#[test]
+fn async_authoring_does_not_retry_or_infer_success_from_unusable_replies() {
+    let fixture = fixture();
+    let scope = scope(&fixture);
+    let case = &fixture["exchanges"]["release"];
+    let sent = Cell::new(0);
+    let release = |result: Cell<Option<Result<ResponseWithMetadata, &'static str>>>| {
+        let transport = AsyncScopedTransport::with_requests(scope, |_, _, _| {
+            sent.set(sent.get() + 1);
+            ready(result.take().unwrap())
+        });
+        complete(AsyncClient::with_transport(transport).release("KIT", "B", version(3)))
+    };
+    assert!(matches!(
+        release(Cell::new(Some(Err("lost reply")))),
+        Err(Error::Transport(_))
+    ));
+
+    let mut invalid = with_json(fixture_response(case));
+    invalid
+        .metadata
+        .content_type
+        .push(b"application/json".to_vec());
+    assert!(matches!(
+        release(Cell::new(Some(Ok(invalid)))),
+        Err(Error::InvalidResponse)
+    ));
+
+    for (field, invalid) in [
+        ("sku", json!("OTHER")),
+        ("version", json!(3)),
+        ("status", json!("draft")),
+    ] {
+        let mut malformed = case.clone();
+        malformed["response"][field] = invalid;
+        let reply = with_json(fixture_response(&malformed));
+        assert!(matches!(
+            release(Cell::new(Some(Ok(reply)))),
+            Err(Error::InvalidResponse)
+        ));
+    }
+    assert_eq!(sent.get(), 5);
 }
 
 #[test]

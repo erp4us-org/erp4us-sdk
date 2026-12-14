@@ -2,7 +2,7 @@
 
 use crate::{
     DecodeError, ExchangeError, Method, Request, Response, ResponseMetadata, ResponseWithMetadata,
-    Scope, check_exchange,
+    Scope, ScopedMethod, check_exchange,
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
@@ -23,8 +23,8 @@ pub use hyper::header::{self, HeaderValue};
 
 /// An owner-generated request for an endpoint that needs explicit body framing.
 /// Like [`Request`], `path` is an origin-form path and `query` is unencoded.
-pub struct BoundedRequest {
-    pub method: Method,
+pub struct BoundedRequest<M = Method> {
+    pub method: M,
     pub path: String,
     pub query: Option<Value>,
     pub body: RequestBody,
@@ -115,6 +115,30 @@ impl Peer {
         max_response_bytes: usize,
         body_statuses: &[u16],
     ) -> Result<ResponseWithMetadata, Error> {
+        if request.method == Method::Post && request.body.is_none() {
+            return Err(Error::InvalidRequest);
+        }
+        let method = request.method.into();
+        self.send_request(
+            bearer,
+            Some(scope),
+            request.with_method(method),
+            max_response_bytes,
+            body_statuses,
+        )
+        .await
+    }
+
+    /// Use the same bounded exchange for owner routes that also use PATCH
+    /// (JSON), DELETE (query only), or bodyless POST.
+    pub async fn send_scoped(
+        &self,
+        bearer: &HeaderValue,
+        scope: Scope,
+        request: Request<ScopedMethod>,
+        max_response_bytes: usize,
+        body_statuses: &[u16],
+    ) -> Result<ResponseWithMetadata, Error> {
         self.send_request(
             bearer,
             Some(scope),
@@ -160,7 +184,7 @@ impl Peer {
             bearer,
             None,
             Request {
-                method: Method::Get,
+                method: ScopedMethod::Get,
                 path: path.into(),
                 query: None,
                 body: None,
@@ -175,7 +199,7 @@ impl Peer {
         &self,
         bearer: &HeaderValue,
         scope: Option<Scope>,
-        request: Request,
+        request: Request<ScopedMethod>,
         max_response_bytes: usize,
         body_statuses: &[u16],
     ) -> Result<ResponseWithMetadata, Error> {
@@ -209,13 +233,9 @@ impl Peer {
         &self,
         bearer: &HeaderValue,
         scope: Option<Scope>,
-        request: Request,
+        request: Request<impl Into<ScopedMethod>>,
     ) -> Result<HttpRequest<Full<Bytes>>, Error> {
-        let body = match (request.method, request.body) {
-            (Method::Get, None) => RequestBody::Empty,
-            (Method::Post | Method::Put, Some(body)) => RequestBody::Json(body),
-            _ => return Err(Error::InvalidRequest),
-        };
+        let body = request.body.map_or(RequestBody::Empty, RequestBody::Json);
         self.bounded_request(
             bearer,
             scope,
@@ -232,7 +252,7 @@ impl Peer {
         &self,
         bearer: &HeaderValue,
         scope: Option<Scope>,
-        request: BoundedRequest,
+        request: BoundedRequest<impl Into<ScopedMethod>>,
     ) -> Result<HttpRequest<Full<Bytes>>, Error> {
         let (scheme, token) = bearer
             .to_str()
@@ -248,7 +268,8 @@ impl Peer {
         }
         let mut bearer = bearer.clone();
         bearer.set_sensitive(true);
-        if request.method != Method::Get && request.query.is_some() {
+        let method = request.method.into();
+        if !matches!(method, ScopedMethod::Get | ScopedMethod::Delete) && request.query.is_some() {
             return Err(Error::InvalidRequest);
         }
         let target = request_target(request.path, request.query)?;
@@ -262,39 +283,34 @@ impl Peer {
                 wire = wire.header(name, value);
             }
         }
-        let body = match (request.method, request.body) {
-            (Method::Get, RequestBody::Empty) => {
-                wire = wire
-                    .method(HttpMethod::GET)
-                    .header(header::ACCEPT, "application/json");
+        let method = match method {
+            ScopedMethod::Get => HttpMethod::GET,
+            ScopedMethod::Post => HttpMethod::POST,
+            ScopedMethod::Put => HttpMethod::PUT,
+            ScopedMethod::Patch => HttpMethod::PATCH,
+            ScopedMethod::Delete => HttpMethod::DELETE,
+        };
+        wire = wire.method(method.clone());
+        let body = match (method, request.body) {
+            (HttpMethod::GET, RequestBody::Empty) => {
+                wire = wire.header(header::ACCEPT, "application/json");
                 Bytes::new()
             }
-            (Method::Post, RequestBody::Empty) => {
-                wire = wire.method(HttpMethod::POST);
-                Bytes::new()
-            }
-            (method @ (Method::Post | Method::Put), RequestBody::Json(body)) => {
-                wire = wire
-                    .method(if method == Method::Post {
-                        HttpMethod::POST
-                    } else {
-                        HttpMethod::PUT
-                    })
-                    .header(header::CONTENT_TYPE, "application/json");
+            (HttpMethod::POST | HttpMethod::DELETE, RequestBody::Empty) => Bytes::new(),
+            (HttpMethod::POST | HttpMethod::PUT | HttpMethod::PATCH, RequestBody::Json(body)) => {
+                wire = wire.header(header::CONTENT_TYPE, "application/json");
                 serde_json::to_vec(&body)
                     .map_err(|_| Error::InvalidRequest)?
                     .into()
             }
             (
-                Method::Put,
+                HttpMethod::PUT,
                 RequestBody::Binary {
                     content_type,
                     bytes,
                 },
             ) => {
-                wire = wire
-                    .method(HttpMethod::PUT)
-                    .header(header::CONTENT_TYPE, content_type);
+                wire = wire.header(header::CONTENT_TYPE, content_type);
                 bytes
             }
             _ => return Err(Error::InvalidRequest),
