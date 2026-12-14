@@ -5,12 +5,14 @@
 //! future, transport failure or invalid success response does not establish
 //! that a mutation failed to commit.
 
+mod reference_owner;
 mod types;
 
 pub use erp4us_owner_http::{
     Scope,
     hyper_transport::{Bytes, HeaderValue, Peer},
 };
+pub use reference_owner::{OwnerDecision, ReferenceOwner};
 pub use types::*;
 
 use erp4us_owner_http::{

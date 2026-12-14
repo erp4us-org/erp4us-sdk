@@ -63,6 +63,32 @@ and rechecks access. The client checks `no-store`, `nosniff`, attachment, exact
 MIME and SHA-256 headers, body length and SHA-256 against the immutable version
 before returning any bytes. There is no client-side access to object storage.
 
+## Check a reference at its owner
+
+`ReferenceOwner` is an optional server-side adapter for a configured kind. It
+forwards the original verified bearer and scope through the same bounded
+`Peer`, with a `200` from the exact read endpoint required for visibility and
+a separate `204` from the exact attach endpoint required for attachment. The
+adapter reads no body. Denied and missing references share `Hidden`; unexpected
+statuses and failed exchanges give `Unavailable`. It never constructs endpoints
+from caller-supplied URLs or permissions.
+
+For Master Data's [published Article check](https://github.com/erp4us-org/erp4us/blob/26952a23262d92d67656ea38068caabd3ad3fc39/contracts/openapi/master-data-v1.yaml#L1031):
+
+```rust,ignore
+let article_owner = ReferenceOwner::new(
+    &master_data_peer,
+    "article",
+    "/v1/articles/{id}",
+    Some("/v1/articles/{id}/document-attach-check"),
+)?;
+let decision = article_owner.check_attach(&verified_bearer, scope, &reference).await;
+```
+
+Documents still applies its own grants and checks all affected references.
+Only register kinds with published owner APIs; omitting the attach route
+deliberately leaves the kind read-only.
+
 ## Verification
 
 `cargo test --locked -p erp4us-documents -p erp4us-owner-http --features
