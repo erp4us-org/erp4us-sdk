@@ -27,7 +27,7 @@ MASTER_DATA_API = Path("contracts/openapi/master-data-v1.yaml")
 MASTER_DATA_API_SHA = "452bac8962abb51de2b4fbbedf547e10afe87e6526d6fc083fa9726a7be586de"
 SDK = Path(__file__).resolve().parents[2]
 CLIENT = "erp4us-documents"
-CLIENT_VERSION = "0.2.0"
+CLIENT_VERSION = "0.3.0"
 TRANSPORT = "erp4us-owner-http"
 PROBE = "documents-client-probe"
 

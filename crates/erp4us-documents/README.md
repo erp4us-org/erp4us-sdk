@@ -1,19 +1,17 @@
 # Documents owner client
 
 `erp4us-documents` is an opt-in Rust consumer for the Documents owner's
-[HTTP OpenAPI 1.0.0](https://github.com/erp4us-org/erp4us/blob/26952a23262d92d67656ea38068caabd3ad3fc39/contracts/openapi/documents-v1.yaml),
-as implemented in Backend [#591](https://github.com/erp4us-org/erp4us/pull/591).
+[HTTP OpenAPI 1.0.0](https://github.com/erp4us-org/erp4us/blob/d027023e9a5d4267bcf15277a49b131dd7ab196d/contracts/openapi/documents-v1.yaml),
+including native mail as implemented in Backend [#622](https://github.com/erp4us-org/erp4us/pull/622).
 Pin the crate by full SDK Git SHA and commit the reconciled consumer lockfile:
 
 ```toml
-erp4us-documents = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<full-reviewed-SDK-SHA>", version = "0.2.0" }
+erp4us-documents = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<full-reviewed-SDK-SHA>", version = "0.3.0" }
 ```
 
-`Reference` takes an owner-configured kind code and a non-nil UUID; it does
-not maintain a list of ERP business types. Article is the real attach path
-verified at the pinned owner. Follow [Backend #621](https://github.com/erp4us-org/erp4us/issues/621)
-for additional owner routes and native `.eml`/`.msg`. The client's upload
-media types are the six types in the pinned contract.
+`Reference` takes an owner-configured kind code and a non-nil UUID. The
+[pinned owner runbook](https://github.com/erp4us-org/erp4us/blob/d027023e9a5d4267bcf15277a49b131dd7ab196d/docs/development/documents.md#business-references-and-ui-handoff)
+lists the supported namespaces and their separate read and attach decisions.
 
 Construct a `Peer` from trusted Documents configuration and a `Client` from
 that peer, the original verified `Authorization` header, the selected
@@ -119,6 +117,53 @@ and rechecks access. The client checks `no-store`, `nosniff`, attachment, exact
 MIME and SHA-256 headers, body length and SHA-256 against the immutable version
 before returning any bytes. There is no client-side access to object storage.
 
+## Native mail evidence
+
+- `.eml` is `MediaType::Eml` (`message/rfc822`). Documents requires a
+  newline-terminated outer header block of at most 64 KiB, at most 998 bytes
+  per line, one nonempty `From` and `Date`, and a blank separator.
+- `.msg` is `MediaType::Msg` (`application/vnd.ms-outlook`). Documents accepts
+  a strict compound-file subset with top-level `IPM.Note` mail properties,
+  including supported subclasses, limited to 4 MiB or the configured per-file
+  limit, whichever is smaller. A compound-file signature alone is insufficient.
+
+The owner configures the general limit (10 MiB by default, at most 64 MiB).
+The SDK uses the caller's independent transfer cap and passes owner decisions
+through (e.g. `413` for size and `422` for rejected content). Both formats
+preserve the original bytes. Hash the bytes you will send, without normalizing
+line endings, and download as an attachment. Neither client nor owner extracts
+MIME parts, MSG body streams or attachments in this workflow.
+
+For example, attach the same original EML to a saved supplier quotation and
+an issued v1 purchase order:
+
+```rust,ignore
+let declaration = StageUpload {
+    command_id: saved_command_id,
+    target: UploadTarget::NewDocument {
+        document: NewDocument {
+            title: "Original supplier confirmation".into(),
+            description: None,
+            category: None,
+            references: vec![
+                Reference { kind: "supplier-quotation".into(), id: saved_quote_id },
+                Reference { kind: "purchase-order".into(), id: issued_v1_order_id },
+            ],
+        },
+    },
+    file_name: "supplier-confirmation.eml".into(),
+    media_type: MediaType::Eml,
+    size_bytes: NonZeroU64::new(original_bytes.len().try_into()?).ok_or("empty file")?,
+    sha256: Sha256::digest(&original_bytes),
+};
+```
+
+`configured-supplier-quotation` is a distinct namespace; an identical UUID
+does not identify the same record across the two kinds. The `sales-quotation`,
+`sales-order`, `partner` and `stock-run-completion` kinds use their own saved
+record IDs and owner checks. The pinned owner does not map exact-v2 purchase
+orders, partial Sales orders, measured runs or composite identities.
+
 ## Check a reference at its owner
 
 `ReferenceOwner` is an optional server-side adapter for a configured kind. It
@@ -129,7 +174,7 @@ adapter reads no body. Denied and missing references share `Hidden`; unexpected
 statuses and failed exchanges give `Unavailable`. It never constructs endpoints
 from caller-supplied URLs or permissions.
 
-For Master Data's [published Article check](https://github.com/erp4us-org/erp4us/blob/26952a23262d92d67656ea38068caabd3ad3fc39/contracts/openapi/master-data-v1.yaml#L1031):
+For Master Data's [published Article check](https://github.com/erp4us-org/erp4us/blob/d027023e9a5d4267bcf15277a49b131dd7ab196d/contracts/openapi/master-data-v1.yaml):
 
 ```rust,ignore
 let article_owner = ReferenceOwner::new(
