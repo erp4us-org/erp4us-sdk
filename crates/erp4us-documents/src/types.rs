@@ -51,6 +51,12 @@ pub enum MediaType {
     Csv,
     #[serde(rename = "application/json")]
     Json,
+    /// Original RFC 822 mail. The owner validates the outer header block.
+    #[serde(rename = "message/rfc822")]
+    Eml,
+    /// Original Outlook mail in the owner's bounded IPM.Note compound-file subset.
+    #[serde(rename = "application/vnd.ms-outlook")]
+    Msg,
 }
 
 impl MediaType {
@@ -62,6 +68,8 @@ impl MediaType {
             Self::PlainText => "text/plain",
             Self::Csv => "text/csv",
             Self::Json => "application/json",
+            Self::Eml => "message/rfc822",
+            Self::Msg => "application/vnd.ms-outlook",
         }
     }
 }

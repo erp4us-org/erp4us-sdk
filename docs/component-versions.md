@@ -46,9 +46,19 @@ requirement to `0.2.0`, and reconcile and verify the consumer lock.
 stored-data migration. Roll back the Documents requirement, pin, lock and call
 sites together.
 
-Follow up with EML/MSG media types and an exact contract rehearsal after
-[Backend #622](https://github.com/erp4us-org/erp4us/pull/622) merges. Its pending
-contract is not used as a pin or evidence of Outlook compatibility.
+### Documents `0.3.0` (SDK #220)
+
+The existing HTTP v1 client adds `MediaType::Eml` and `MediaType::Msg` for the
+[bounded native mail support](../crates/erp4us-documents/README.md#native-mail-evidence)
+merged in [Backend #622](https://github.com/erp4us-org/erp4us/pull/622).
+Consumers selecting a reviewed full SDK Git SHA update the Documents requirement
+to `0.3.0` and reconcile the lock; exhaustive Rust matches on `MediaType`
+need the two new arms. Enable these types and commercial references only where
+the corresponding owner support is configured. The HTTP API version, existing
+file types and storage format carry forward; `erp4us-owner-http` and
+`erp4us-s3` remain at `0.1.0`. Older SDK clients cannot decode the new media
+values. When rolling back a reader, account for any already-released mail in
+its read paths.
 
 ## Consumer pin migration for #214
 

@@ -372,7 +372,7 @@ jobs:
     timeout-minutes: 30
     env:
       BACKEND_DOCUMENTS_REVISION: c4e0cf7e63b21ffdd1e7b8df05b176d0c3a3b4e8
-      BACKEND_DOCUMENTS_CLIENT_REVISION: 26952a23262d92d67656ea38068caabd3ad3fc39
+      BACKEND_DOCUMENTS_CLIENT_REVISION: d027023e9a5d4267bcf15277a49b131dd7ab196d
       SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
       CARGO_INCREMENTAL: '0'

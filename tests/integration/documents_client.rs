@@ -3,7 +3,7 @@
 use erp4us_documents::{
     AuditQuery, Bytes, Client, CreateCategory, DirectoryQuery, DirectorySort, Document,
     DocumentPatch, Error, HeaderValue, MediaType, NewDocument, OwnerDecision, Peer, Reference,
-    ReferenceOwner, Scope, Sha256, StageUpload, UploadState, UploadTarget, Write,
+    ReferenceOwner, Released, Scope, Sha256, StageUpload, Upload, UploadState, UploadTarget, Write,
 };
 use std::{
     env, fs,
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-fn declaration(command: &str, target: UploadTarget, bytes: &[u8]) -> StageUpload {
+fn pdf_declaration(command: &str, target: UploadTarget, bytes: &[u8]) -> StageUpload {
     StageUpload {
         command_id: command.into(),
         target,
@@ -40,10 +40,14 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         org,
         other_tenant,
         other_org,
+        max_bytes,
         article,
         other_article,
         first,
         second,
+        eml,
+        msg,
+        commercial @ ..,
     ] = args.as_slice()
     else {
         return Err("expected fixture arguments".into());
@@ -52,6 +56,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     let author_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture author")??)?;
     let reader_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture reader")??)?;
     let auditor_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture auditor")??)?;
+    let blind_token = HeaderValue::from_str(&tokens.next().ok_or("missing restricted reader")??)?;
     let scope = Scope {
         tenant_id: tenant.parse()?,
         organization_id: org.parse()?,
@@ -59,11 +64,12 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     let peer = Peer::new(owner, owner, Duration::from_secs(8))?;
     let relay = Peer::new(dropping, dropping, Duration::from_secs(8))?;
     let master_data = Peer::new(master_data, master_data, Duration::from_secs(8))?;
-    let max_content_bytes = 1024 * 1024;
+    let max_content_bytes = max_bytes.parse()?;
     let author = Client::new(&peer, &author_token, scope, max_content_bytes)?;
     let interrupted = Client::new(&relay, &author_token, scope, max_content_bytes)?;
     let reader = Client::new(&peer, &reader_token, scope, max_content_bytes)?;
     let auditor = Client::new(&peer, &auditor_token, scope, max_content_bytes)?;
+    let blind = Client::new(&peer, &blind_token, scope, max_content_bytes)?;
     let reference = Reference {
         kind: "article".into(),
         id: article.parse()?,
@@ -111,7 +117,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     );
     let first = Bytes::from(fs::read(first)?);
     let second = Bytes::from(fs::read(second)?);
-    let initial = declaration(
+    let initial = pdf_declaration(
         "motor-rev-a",
         UploadTarget::NewDocument {
             document: NewDocument {
@@ -124,47 +130,16 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         &first,
     );
     assert!(matches!(
-        reader.stage(&initial).await,
+        auditor.stage(&initial).await,
         Err(Error::OwnerStatus(403))
     ));
-    assert!(matches!(
-        interrupted.stage(&initial).await,
-        Err(Error::Transport(_))
-    ));
-    let Write::Replayed(staged) = author.stage(&initial).await? else {
-        return Err("stage did not replay the committed upload".into());
-    };
-    let upload_id = staged.evidence().upload_id;
-    assert_eq!(staged.evidence().state, UploadState::Staged);
-    assert_eq!(author.get_upload(upload_id).await?, staged);
-    assert_eq!(author.finalize(&staged).await, Err(Error::OwnerStatus(409)));
-    let mut conflicting = initial.clone();
-    conflicting.file_name = "different.pdf".into();
-    assert_eq!(
-        author.stage(&conflicting).await,
-        Err(Error::OwnerStatus(409))
-    );
-
-    assert!(matches!(
-        interrupted.put_content(&staged, first.clone()).await,
-        Err(Error::Transport(_))
-    ));
-    let stored = author.get_upload(upload_id).await?;
-    assert_eq!(stored.evidence().state, UploadState::Stored);
-    assert_eq!(author.put_content(&stored, first.clone()).await?, stored);
-    assert!(matches!(
-        interrupted.finalize(&stored).await,
-        Err(Error::Transport(_))
-    ));
-    let released = author.get_upload(upload_id).await?;
-    assert_eq!(released.evidence().state, UploadState::Released);
+    let (released, first_release) =
+        recover_release(&author, &interrupted, &initial, &first).await?;
+    let upload_id = released.evidence().upload_id;
     let first_number = released
         .evidence()
         .version
         .ok_or("missing released version")?;
-    let Write::Replayed(first_release) = author.finalize(&released).await? else {
-        return Err("finalize did not replay the committed version".into());
-    };
     let document_id = first_release.document.document_id;
     assert_eq!(first_number.get(), 1);
     assert_eq!(first_release.version.evidence().sha256, initial.sha256);
@@ -173,7 +148,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         first_release.version
     );
 
-    let revised = declaration(
+    let revised = pdf_declaration(
         "motor-rev-b",
         UploadTarget::NewVersion {
             document_id,
@@ -221,6 +196,26 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     check_audit(&auditor, &reader, &current).await?;
+    let mut references = Vec::new();
+    for pair in commercial {
+        let (kind, id) = pair
+            .split_once('=')
+            .ok_or("expected commercial kind=UUID")?;
+        references.push(Reference {
+            kind: kind.into(),
+            id: id.parse()?,
+        });
+    }
+    let mail = check_mail(
+        &author,
+        &interrupted,
+        &reader,
+        &blind,
+        references,
+        Bytes::from(fs::read(eml)?),
+        Bytes::from(fs::read(msg)?),
+    )
+    .await?;
     for selected in [
         Scope {
             tenant_id: other_tenant.parse()?,
@@ -240,6 +235,10 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
             foreign.get_upload(upload_id).await,
             Err(Error::OwnerStatus(404))
         );
+        assert_eq!(
+            foreign.document(mail.document_id).await,
+            Err(Error::OwnerStatus(404))
+        );
         assert!(foreign.categories().await?.is_empty());
     }
     let history = reader.versions(document_id).await?;
@@ -255,9 +254,186 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     tokio::time::sleep(Duration::from_nanos(remaining as u64) + Duration::from_millis(50)).await;
     assert_eq!(expiring.redeem().await, Err(Error::OwnerStatus(410)));
     println!(
-        "Typed Documents lifecycle, real Article authorization and immutable byte readback passed"
+        "Typed PDF and native mail lifecycle, real Article and commercial authorization, and immutable byte readback passed"
     );
     Ok(())
+}
+
+async fn recover_release(
+    author: &Client<'_>,
+    interrupted: &Client<'_>,
+    declaration: &StageUpload,
+    bytes: &Bytes,
+) -> Result<(Upload, Released), Box<dyn std::error::Error>> {
+    assert!(matches!(
+        interrupted.stage(declaration).await,
+        Err(Error::Transport(_))
+    ));
+    let Write::Replayed(staged) = author.stage(declaration).await? else {
+        return Err("stage did not replay the committed upload".into());
+    };
+    let upload_id = staged.evidence().upload_id;
+    assert_eq!(staged.evidence().state, UploadState::Staged);
+    assert_eq!(author.get_upload(upload_id).await?, staged);
+    assert_eq!(author.finalize(&staged).await, Err(Error::OwnerStatus(409)));
+    let mut conflicting = declaration.clone();
+    conflicting.file_name = format!("other-{}", declaration.file_name);
+    assert_eq!(
+        author.stage(&conflicting).await,
+        Err(Error::OwnerStatus(409))
+    );
+    assert!(matches!(
+        interrupted.put_content(&staged, bytes.clone()).await,
+        Err(Error::Transport(_))
+    ));
+    let stored = author.get_upload(upload_id).await?;
+    assert_eq!(stored.evidence().state, UploadState::Stored);
+    assert_eq!(author.put_content(&stored, bytes.clone()).await?, stored);
+    assert!(matches!(
+        interrupted.finalize(&stored).await,
+        Err(Error::Transport(_))
+    ));
+    let released = author.get_upload(upload_id).await?;
+    assert_eq!(released.evidence().state, UploadState::Released);
+    let Write::Replayed(release) = author.finalize(&released).await? else {
+        return Err("finalize did not replay the committed version".into());
+    };
+    Ok((released, release))
+}
+
+async fn check_mail(
+    author: &Client<'_>,
+    interrupted: &Client<'_>,
+    reader: &Client<'_>,
+    blind: &Client<'_>,
+    references: Vec<Reference>,
+    eml: Bytes,
+    msg: Bytes,
+) -> Result<Document, Box<dyn std::error::Error>> {
+    let initial = StageUpload {
+        command_id: "supplier-email".into(),
+        target: UploadTarget::NewDocument {
+            document: NewDocument {
+                title: "Original supplier confirmation".into(),
+                description: None,
+                category: None,
+                references: references.clone(),
+            },
+        },
+        file_name: "quote.eml".into(),
+        media_type: MediaType::Eml,
+        size_bytes: NonZeroU64::new(eml.len() as u64).unwrap(),
+        sha256: Sha256::digest(&eml),
+    };
+    // This reader has documents.upload and can see the references but cannot attach.
+    assert_eq!(reader.stage(&initial).await, Err(Error::OwnerStatus(404)));
+    let (released_eml, first) = recover_release(author, interrupted, &initial, &eml).await?;
+    let document_id = first.document.document_id;
+    assert_eq!(first.version.evidence().version.get(), 1);
+    assert_eq!(first.document.references.len(), references.len());
+
+    let replacement = StageUpload {
+        command_id: "supplier-outlook".into(),
+        target: UploadTarget::NewVersion {
+            document_id,
+            expected_version: first.version.evidence().version,
+        },
+        file_name: "quote.msg".into(),
+        media_type: MediaType::Msg,
+        size_bytes: NonZeroU64::new(msg.len() as u64).unwrap(),
+        sha256: Sha256::digest(&msg),
+    };
+    let oversized_msg = StageUpload {
+        command_id: "oversized-supplier-outlook".into(),
+        size_bytes: NonZeroU64::new(4 * 1024 * 1024 + 1).unwrap(),
+        ..replacement.clone()
+    };
+    assert_eq!(
+        author.stage(&oversized_msg).await,
+        Err(Error::OwnerStatus(413))
+    );
+    for (command_id, declaration, invalid) in [
+        (
+            "bad-eml",
+            &initial,
+            Bytes::from_static(b"From: supplier@example.invalid\r\n\r\n"),
+        ),
+        ("bad-msg", &replacement, msg.slice(..8)),
+    ] {
+        let invalid_declaration = StageUpload {
+            command_id: command_id.into(),
+            size_bytes: NonZeroU64::new(invalid.len() as u64).unwrap(),
+            sha256: Sha256::digest(&invalid),
+            ..declaration.clone()
+        };
+        let Write::Created(staged) = author.stage(&invalid_declaration).await? else {
+            return Err("expected a fresh upload for the invalid file".into());
+        };
+        assert_eq!(
+            author.put_content(&staged, invalid).await,
+            Err(Error::OwnerStatus(422))
+        );
+        assert_eq!(author.finalize(&staged).await, Err(Error::OwnerStatus(409)));
+    }
+    let Write::Created(staged_msg) = author.stage(&replacement).await? else {
+        return Err("expected a fresh upload for the MSG version".into());
+    };
+    let stored_msg = author.put_content(&staged_msg, msg.clone()).await?;
+    let Write::Created(second) = author.finalize(&stored_msg).await? else {
+        return Err("expected a fresh release for the MSG version".into());
+    };
+    assert_eq!(second.version.evidence().version.get(), 2);
+    let stale = StageUpload {
+        command_id: "stale-supplier-outlook".into(),
+        ..replacement
+    };
+    assert_eq!(author.stage(&stale).await, Err(Error::OwnerStatus(409)));
+    assert_eq!(
+        author.finalize(&released_eml).await?,
+        Write::Replayed(Released {
+            document: second.document.clone(),
+            version: first.version.clone(),
+        })
+    );
+    for reference in references {
+        let query = DirectoryQuery {
+            reference: Some(reference.clone()),
+            media_type: Some(MediaType::Msg),
+            ..DirectoryQuery::default()
+        };
+        assert_eq!(
+            reader.directory(&query).await?.items,
+            [second.document.clone()]
+        );
+        if reference.kind == "supplier-quotation" {
+            assert!(blind.directory(&query).await?.items.is_empty());
+        }
+    }
+    assert_eq!(
+        blind.document(document_id).await,
+        Err(Error::OwnerStatus(404))
+    );
+    assert!(matches!(
+        blind.create_download_grant(&first.version).await,
+        Err(Error::OwnerStatus(404))
+    ));
+    let history = reader.versions(document_id).await?;
+    assert_eq!(history, [first.version, second.version]);
+    for (version, (bytes, media)) in history
+        .iter()
+        .zip([(eml, MediaType::Eml), (msg, MediaType::Msg)])
+    {
+        let evidence = version.evidence();
+        assert_eq!(evidence.media_type, media);
+        assert_eq!(evidence.sha256, Sha256::digest(&bytes));
+        assert_eq!(
+            reader.version(document_id, evidence.version).await?,
+            *version
+        );
+        let grant = reader.create_download_grant(version).await?;
+        assert_eq!(grant.redeem().await?, bytes.as_ref());
+    }
+    Ok(second.document)
 }
 
 async fn check_metadata_and_links(
@@ -337,7 +513,7 @@ async fn check_metadata_and_links(
         [linked.clone()]
     );
 
-    let second_declaration = declaration(
+    let second_declaration = pdf_declaration(
         "other-motor",
         UploadTarget::NewDocument {
             document: NewDocument {

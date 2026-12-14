@@ -19,15 +19,17 @@ import tomllib
 from consumer import FULL_SHA, SDK_URL, backend_blob, command, require, sdk_source
 
 
-BACKEND = "26952a23262d92d67656ea38068caabd3ad3fc39"
-BACKEND_LOCK = "33ad00fe97c814f62d212623ed5aef22855ef063298e6c282d218b5591a3766e"
-OPENAPI = Path("contracts/openapi/documents-v1.yaml")
-OPENAPI_SHA = "07516af5e90e81477e7e32c311bea71a187e85d4abfc29f4384abee2ad6395fd"
-MASTER_DATA_API = Path("contracts/openapi/master-data-v1.yaml")
-MASTER_DATA_API_SHA = "452bac8962abb51de2b4fbbedf547e10afe87e6526d6fc083fa9726a7be586de"
+BACKEND = "d027023e9a5d4267bcf15277a49b131dd7ab196d"
+BACKEND_LOCK = "6e739394bb57ed0220b6b4268e1cbde3ce6011ed5f8c63f908e1d5390c439962"
+OWNER_APIS = {
+    "contracts/openapi/documents-v1.yaml": "cc134a3149f772402ddc1ad2df4bb9d31584386b2302c06f09a09fc392c7454e",
+    "contracts/openapi/master-data-v1.yaml": "9804f6644ad6c1a2f7be235fed531f183f1d68c822b9f4efc8ab29608292fa29",
+    "contracts/openapi/procurement-v1.yaml": "baadcc13e2147cff28a821811de1ffe13938af2c4c7ba71dda25b62fa95f65ef",
+    "contracts/openapi/sales-v1.yaml": "210b9a46e50b30e4c42ef4114a31a5d775672bede997e66a6f2507b354917d13",
+}
 SDK = Path(__file__).resolve().parents[2]
 CLIENT = "erp4us-documents"
-CLIENT_VERSION = "0.2.0"
+CLIENT_VERSION = "0.3.0"
 TRANSPORT = "erp4us-owner-http"
 PROBE = "documents-client-probe"
 
@@ -95,10 +97,10 @@ def lost_responses(owner_port, docs):
             with closing(HTTPConnection("127.0.0.1", owner_port, timeout=6)) as connection:
                 connection.request(self.command, self.path, body, headers)
                 result = connection.getresponse()
-                seen.append((self.command, result.status))
                 raw = result.read()
                 if 200 <= result.status < 300:
                     docs.conforms(self.command, self.path, result.status, json.loads(raw))
+                seen.append((self.command, result.status))
             self.close_connection = True
 
         do_POST = forward
@@ -119,34 +121,76 @@ def live(tree, target):
     os.chdir(tree)
     sys.path.insert(0, str(tree / "tests/integration"))
     import documents as docs
+    import documents_business as business
 
     docs.BINARY = target / "documents"
     docs.article_pim.BINARY = target / "master-data"
+    # Keep the general owner limit above the MSG-specific 4 MiB limit.
+    docs.MAX_BYTES = 5 * 1024 * 1024
+    business.ROOT = target
     require(docs.API is not None, "Install the SDK contract test requirements")
+    databases = {name: name for name in ("master_data", "documents", "sales", "procurement")}
     with TemporaryDirectory(prefix="documents-fixture-") as directory, docs.fixture_s3("documents") as s3, \
-            docs.fixture_replica_databases({"master_data": "master_data", "documents": "documents"}) as (uris, _, _):
+            docs.fixture_replica_databases(databases) as (uris, mongo, internal):
         root = Path(directory)
         docs.identity.DIRECTORY = root / "identity"
         docs.identity.KEY = docs.identity.DIRECTORY / "issuer-test.key"
         docs.identity.initialize()
+        business.fixture_policy()
         first, second = root / "first.pdf", root / "second.pdf"
         first.write_bytes(docs.pdf("Motor datasheet A", pad=100).replace(b"% x", b"% \xff", 1))
         second.write_bytes(docs.pdf("Motor datasheet B", pad=200))
-        with docs.article_pim.master_data(uris["master_data"], directory, log="master-data.log") as md_port:
+        eml, msg = root / "quote.eml", root / "quote.msg"
+        eml.write_bytes(
+            b"From: supplier@example.invalid\r\nDate: Mon, 14 Dec 2026 10:00:00 +0000\r\n"
+            b"Subject: Quote confirmation\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"
+            b"Confirmed for the frozen quantity.\r\n"
+        )
+        msg.write_bytes(business.msg_fixture())
+        budget_policy = tree / "contracts/examples/procurement/budget-policy-v1.json"
+        with docs.article_pim.master_data(uris["master_data"], directory, log="master-data.log") as md_port, \
+                business.owner("sales", directory, {"SALES_MONGODB_URI": uris["sales"]}) as sales, \
+                business.owner("procurement", directory, {
+                    "PROCUREMENT_MONGO_URI": uris["procurement"],
+                    "ERP4US_PROCUREMENT_BUDGET_POLICY": str(budget_policy),
+                }, "serve") as buying:
             md = docs.Client(md_port)
             fixture_article = docs.register(md, "SDK-MOTOR-01", "SDK fixture motor")
             other_article = docs.register(md, "SDK-MOTOR-02", "SDK fixture second motor")
-            with docs.documents(uris["documents"], directory, s3, docs.article_owner(md_port),
+            partner = md.ok(201, "POST", "/v1/partners:register",
+                            {"code": "SDK-PARTNER", "name": "Fixture Partner", "roles": ["customer", "supplier"]},
+                            subject="synthetic-writer")
+            partner_key = {key: partner[key] for key in ("id", "code", "name")}
+            order, quote = business.seed_sales(mongo, internal["sales"], partner_key)
+            supplier_quote = business.seed_supplier_quotes(mongo, internal["procurement"])
+            purchase = business.issue_purchase(docs.Client(buying), mongo, internal["procurement"], order, partner_key)
+            commercial = {
+                "supplier-quotation": supplier_quote,
+                "purchase-order": purchase,
+                "sales-quotation": quote,
+                "sales-order": order,
+                "configured-supplier-quotation": supplier_quote,
+            }
+            owners = docs.article_owner(md_port)
+            ports = {"sales": sales, "procurement": buying}
+            for kind in commercial:
+                service, path, read_suffix = business.OWNER_ROUTES[kind]
+                owners[kind] = {"host": "127.0.0.1", "port": ports[service], "path": path + read_suffix,
+                                "attach_path": path + "/document-attach-check"}
+            with docs.documents(uris["documents"], directory, s3, owners,
                                 log="documents.log") as port, lost_responses(port, docs) as (relay, seen):
-                tokens = "".join(f"Bearer {docs.identity.token(subject=docs.WHO[actor])}\n"
-                                 for actor in ("author", "reader", "auditor"))
-                subprocess.run([str(target / PROBE), f"127.0.0.1:{port}", f"127.0.0.1:{relay}", f"127.0.0.1:{md_port}",
-                                 docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B,
-                                 fixture_article["id"], other_article["id"], str(first), str(second)],
-                                input=tokens, text=True, timeout=90, check=True)
-                require(seen == [("POST", 201), ("PUT", 200), ("POST", 201)],
-                        "Expected exactly one successful owner mutation per lost response")
-                require(len(docs.checked) == 3, "The three lost replies must match the pinned OpenAPI")
+                subjects = [docs.WHO[actor] for actor in ("author", "reader", "auditor")] + [business.BLIND_TO_PURCHASE]
+                tokens = "".join(f"Bearer {docs.identity.token(subject=subject)}\n" for subject in subjects)
+                subprocess.run(
+                    [str(target / PROBE), f"127.0.0.1:{port}", f"127.0.0.1:{relay}", f"127.0.0.1:{md_port}",
+                     docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B, str(docs.MAX_BYTES),
+                     fixture_article["id"], other_article["id"], str(first), str(second), str(eml), str(msg),
+                     *(f"{kind}={entity_id}" for kind, entity_id in commercial.items())],
+                    input=tokens, text=True, timeout=90, check=True,
+                )
+                require(seen == [("POST", 201), ("PUT", 200), ("POST", 201)] * 2,
+                        "Expected one successful stage, PUT and finalize per interrupted PDF and EML upload")
+                require(len(docs.checked) == 3, "Lost replies must match the pinned stage, PUT and finalize shapes")
 
 
 def rehearse(backend, revision, *, locked_only):
@@ -155,10 +199,9 @@ def rehearse(backend, revision, *, locked_only):
     require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "Working SDK lock differs from the exact Git pin")
     owner_lock = backend_blob(backend, BACKEND, "Cargo.lock")
     require(sha256(owner_lock).hexdigest() == BACKEND_LOCK, "Pinned owner lock digest mismatch")
-    require(sha256(backend_blob(backend, BACKEND, OPENAPI.as_posix())).hexdigest() == OPENAPI_SHA,
-             "Pinned owner OpenAPI digest mismatch")
-    require(sha256(backend_blob(backend, BACKEND, MASTER_DATA_API.as_posix())).hexdigest() == MASTER_DATA_API_SHA,
-            "Pinned Master Data OpenAPI digest mismatch")
+    for path, digest in OWNER_APIS.items():
+        require(sha256(backend_blob(backend, BACKEND, path)).hexdigest() == digest,
+                f"Pinned OpenAPI digest mismatch: {path}")
     backend_status = command("git", "status", "--porcelain", cwd=backend, capture=True)
     with TemporaryDirectory(prefix="documents-client-") as directory:
         root = Path(directory)
@@ -173,10 +216,10 @@ def rehearse(backend, revision, *, locked_only):
             with tarfile.open(archive) as source:
                 source.extractall(tree, filter="data")
             require((tree / "Cargo.lock").read_bytes() == owner_lock, "Archived owner lock mismatch")
-            require(sha256((tree / OPENAPI).read_bytes()).hexdigest() == OPENAPI_SHA, "Archived OpenAPI mismatch")
-            require(sha256((tree / MASTER_DATA_API).read_bytes()).hexdigest() == MASTER_DATA_API_SHA,
-                    "Archived Master Data OpenAPI mismatch")
-            subprocess.run(["cargo", "build", "--locked", "-p", "documents", "-p", "master-data"],
+            for path, digest in OWNER_APIS.items():
+                require(sha256((tree / path).read_bytes()).hexdigest() == digest, f"Archived OpenAPI mismatch: {path}")
+            subprocess.run(["cargo", "build", "--locked", "-p", "documents", "-p", "master-data",
+                            "-p", "sales", "-p", "procurement"],
                            cwd=tree, env=env, check=True)
             original = Path.cwd()
             try:

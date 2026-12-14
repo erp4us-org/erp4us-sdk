@@ -19,6 +19,29 @@ const NOW: &str = "2026-12-13T10:01:00Z";
 const MAX_FILE: usize = 1024;
 const GRANT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+#[test]
+fn native_mail_media_types_use_exact_wire_values() {
+    for (media, wire) in [
+        (MediaType::Eml, "message/rfc822"),
+        (MediaType::Msg, "application/vnd.ms-outlook"),
+        (MediaType::Pdf, "application/pdf"),
+    ] {
+        assert_eq!(media.as_str(), wire);
+        assert_eq!(serde_json::to_value(media).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<MediaType>(json!(wire)).unwrap(),
+            media
+        );
+    }
+    for unsupported in [
+        "message/rfc822; charset=utf-8",
+        "application/x-msg",
+        "application/octet-stream",
+    ] {
+        assert!(serde_json::from_value::<MediaType>(json!(unsupported)).is_err());
+    }
+}
+
 fn id(number: u128) -> Uuid {
     Uuid::from_u128(number)
 }
