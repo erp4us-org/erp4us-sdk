@@ -334,7 +334,17 @@ where
         match status {
             200 => decode(response, matches).map(RunWriteOutcome::Replayed),
             status if status == created => decode(response, matches).map(RunWriteOutcome::Created),
-            409 => return Err(run_conflict(response)),
+            409 => {
+                #[derive(Deserialize)]
+                struct Conflict {
+                    code: RunConflict,
+                }
+                return Err(ProductionRunError::Conflict(
+                    decode::<Conflict, E>(response, |_| true)
+                        .ok()
+                        .map(|conflict| conflict.code),
+                ));
+            }
             400 | 401 | 403 | 404 | 413 => {
                 return Err(ProductionRunError::Request(run_http_error(&response)));
             }
@@ -342,18 +352,6 @@ where
         }
         .map_err(ProductionRunError::Uncertain)
     }
-}
-
-pub(crate) fn run_conflict<E>(response: ResponseWithMetadata) -> ProductionRunError<E> {
-    #[derive(Deserialize)]
-    struct Conflict {
-        code: RunConflict,
-    }
-    ProductionRunError::Conflict(
-        decode::<Conflict, E>(response, |_| true)
-            .ok()
-            .map(|conflict| conflict.code),
-    )
 }
 
 fn run_http_error<E>(response: &ResponseWithMetadata) -> Error<E> {

@@ -1,7 +1,7 @@
 use crate::{
-    AsyncClient, Error, InputError, MeasuredPieces, ProductionRunError, RunWriteOutcome, Scope,
-    Unit, WholeEa, client,
-    production_run::{MAX_INPUTS, MAX_PIECES, MAX_RESPONSE_BYTES, decode, run_conflict, run_id},
+    AsyncClient, Error, InputError, MeasuredPieces, ProblemCode, ProductionRunError, RunConflict,
+    RunWriteOutcome, Scope, Unit, WholeEa, client,
+    production_run::{MAX_INPUTS, MAX_PIECES, MAX_RESPONSE_BYTES, decode, run_id},
 };
 use erp4us_owner_http::{Method, Request, ResponseWithMetadata, Uuid};
 use serde::{Deserialize, Serialize};
@@ -171,7 +171,22 @@ where
         match reply.response.status {
             200 => decode(reply, matches).map(RunWriteOutcome::Replayed),
             201 => decode(reply, matches).map(RunWriteOutcome::Created),
-            409 => return Err(run_conflict(reply)),
+            409 => {
+                // Standalone runs use Manufacturing's HTTP problem documents.
+                let code = match completion_error::<E>(&reply) {
+                    Error::Conflict(Some(problem)) => Some(match problem.code {
+                        ProblemCode::Other(code) if code == "bom_changed" => {
+                            RunConflict::BomChanged
+                        }
+                        ProblemCode::Other(code) if code == "stock_run_already_completed" => {
+                            RunConflict::StockRunAlreadyCompleted
+                        }
+                        _ => RunConflict::Other,
+                    }),
+                    _ => None,
+                };
+                return Err(ProductionRunError::Conflict(code));
+            }
             400 | 401 | 403 | 404 | 413 | 415 | 422 => {
                 return Err(ProductionRunError::Request(completion_error(&reply)));
             }

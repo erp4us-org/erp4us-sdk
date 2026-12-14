@@ -197,6 +197,17 @@ fn standalone_completion_rejects_bad_intent_before_io_and_never_retries() {
         complete(lost.record_stock_run_completion(RUN, &actuals)),
         Err(ProductionRunError::Uncertain(Error::Transport(())))
     ));
+
+    let mut stale = response(
+        409,
+        json!({"status":409, "code":"bom_changed", "detail":"Expected BOM version differs"}),
+    );
+    stale.metadata.content_type = vec![b"application/problem+json".to_vec()];
+    let rejected = exchange(|_| (), Ok(stale));
+    assert!(matches!(
+        complete(rejected.record_stock_run_completion(RUN, &actuals)),
+        Err(ProductionRunError::Conflict(Some(RunConflict::BomChanged)))
+    ));
 }
 
 #[test]
