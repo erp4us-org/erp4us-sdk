@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 2 * * *'
 permissions:
   contents: read
 jobs:
@@ -628,11 +632,14 @@ jobs:
         run: |
           git diff --exit-code -- Cargo.lock
           git -C backend-sales-directory-owner diff --exit-code -- Cargo.lock
+  consumer-rehearsal:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/consumer-rehearsal.yml
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner, sales-directory-owner]
+    needs: [rust, contracts, warehouse-owner, article-pim-owner, documents-storage-owner, manufacturing-run-owner, order-settlement-owner, sales-order-owner, sales-quotation-owner, sales-directory-owner, consumer-rehearsal]
     steps:
       - name: Require all SDK validation lanes
         env:
@@ -646,6 +653,8 @@ jobs:
           SALES_RESULT: ${{ needs.sales-order-owner.result }}
           QUOTATION_RESULT: ${{ needs.sales-quotation-owner.result }}
           SALES_DIRECTORY_RESULT: ${{ needs.sales-directory-owner.result }}
+          CONSUMER_RESULT: ${{ needs.consumer-rehearsal.result }}
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           printf 'rust=%s contracts=%s warehouse-owner=%s article-pim-owner=%s documents-storage-owner=%s manufacturing-run-owner=%s order-settlement-owner=%s sales-order-owner=%s sales-quotation-owner=%s sales-directory-owner=%s\n' \
             "$RUST_RESULT" "$CONTRACTS_RESULT" "$WAREHOUSE_RESULT" "$PIM_RESULT" "$DOCUMENTS_STORAGE_RESULT" "$MANUFACTURING_RESULT" "$SETTLEMENT_RESULT" "$SALES_RESULT" "$QUOTATION_RESULT" "$SALES_DIRECTORY_RESULT"
@@ -659,3 +668,8 @@ jobs:
           test "$SALES_RESULT" = success
           test "$QUOTATION_RESULT" = success
           test "$SALES_DIRECTORY_RESULT" = success
+          if [ "$FULL" = true ]; then
+            test "$CONSUMER_RESULT" = success
+          else
+            test "$CONSUMER_RESULT" = skipped
+          fi
