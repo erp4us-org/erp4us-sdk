@@ -57,10 +57,11 @@ def rehearse(backend, sdk_revision):
                 f'features = {json.dumps(dependency["features"])} }}'
             )
     for name in sorted(SDK_PACKAGES - {"erp4us-partner-catalog"}):
+        version = "0.2.0" if name == "erp4us-procurement" else "0.1.0"
         features = (', features = ["hyper-transport"]'
                     if name in {"erp4us-owner-http", "erp4us-workspace-session"} else "")
         manifest.append(
-            f'{name} = {{ git = "{SDK_URL}", rev = "{sdk_revision}", version = "0.1.0"{features} }}'
+            f'{name} = {{ git = "{SDK_URL}", rev = "{sdk_revision}", version = "{version}"{features} }}'
         )
 
     with tempfile.TemporaryDirectory(prefix="inventory-owner-http-") as directory:

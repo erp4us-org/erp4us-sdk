@@ -1,10 +1,11 @@
-//! Scoped consumer for the Documents owner's HTTP OpenAPI 1.0.0.
+//! Scoped consumer for the Documents owner's HTTP v1 API.
 //!
 //! Staging, uploading, finalizing and redeeming each perform one exchange.
 //! Keep the original declaration and upload ID for explicit recovery. A dropped
 //! future, transport failure or invalid success response does not establish
 //! that a mutation failed to commit.
 
+mod mail;
 mod reference_owner;
 mod types;
 
@@ -12,6 +13,7 @@ pub use erp4us_owner_http::{
     Scope,
     hyper_transport::{Bytes, HeaderValue, Peer},
 };
+pub use mail::{MailEvidence, MailExtraction, PlainMailText, PurchaseOrderMailEvidence};
 pub use reference_owner::{OwnerDecision, ReferenceOwner};
 pub use types::*;
 
@@ -584,10 +586,16 @@ impl<'a> Client<'a> {
         request: BoundedRequest,
         statuses: &[u16],
     ) -> Result<(u16, T), Error> {
-        let response = self
-            .exchange(request, MAX_JSON_BYTES, statuses)
-            .await?
-            .message;
+        self.json_bounded(request, statuses, MAX_JSON_BYTES).await
+    }
+
+    async fn json_bounded<T: DeserializeOwned>(
+        &self,
+        request: BoundedRequest,
+        statuses: &[u16],
+        limit: usize,
+    ) -> Result<(u16, T), Error> {
+        let response = self.exchange(request, limit, statuses).await?.message;
         response
             .metadata
             .require_json()

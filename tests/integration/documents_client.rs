@@ -1,10 +1,15 @@
 //! Built outside the SDK by documents_client.py against its exact Git revision.
 
+mod documents_confirmation;
+
+use documents_confirmation::Fixture as ConfirmationFixture;
 use erp4us_documents::{
     AuditQuery, Bytes, Client, CreateCategory, DirectoryQuery, DirectorySort, Document,
     DocumentPatch, Error, HeaderValue, MediaType, NewDocument, OwnerDecision, Peer, Reference,
-    ReferenceOwner, Released, Scope, Sha256, StageUpload, Upload, UploadState, UploadTarget, Write,
+    ReferenceOwner, Released, Scope, Sha256, StageUpload, Upload, UploadState, UploadTarget,
+    Version, Write,
 };
+use erp4us_procurement::PurchaseLineKey;
 use std::{
     env, fs,
     io::{self, BufRead},
@@ -47,6 +52,10 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         second,
         eml,
         msg,
+        buying,
+        plan,
+        purchase,
+        line,
         commercial @ ..,
     ] = args.as_slice()
     else {
@@ -216,7 +225,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         Bytes::from(fs::read(msg)?),
     )
     .await?;
-    for selected in [
+    let foreign_scopes = [
         Scope {
             tenant_id: other_tenant.parse()?,
             ..scope
@@ -225,7 +234,22 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
             organization_id: other_org.parse()?,
             ..scope
         },
-    ] {
+    ];
+    let buying = Peer::new(buying, buying, Duration::from_secs(8))?;
+    let confirmation = ConfirmationFixture {
+        plan_id: plan.parse()?,
+        line: PurchaseLineKey {
+            purchase_order_id: purchase.parse()?,
+            purchase_line_id: line.parse()?,
+        },
+        scope,
+        foreign_scopes,
+        buying: &buying,
+        author: &author_token,
+        reader: &reader_token,
+    };
+    confirmation.check(&reader, &blind, &mail).await?;
+    for selected in foreign_scopes {
         let foreign = Client::new(&peer, &author_token, selected, max_content_bytes)?;
         assert_eq!(
             foreign.document(document_id).await,
@@ -236,7 +260,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
             Err(Error::OwnerStatus(404))
         );
         assert_eq!(
-            foreign.document(mail.document_id).await,
+            foreign.document(mail[0].evidence().document_id).await,
             Err(Error::OwnerStatus(404))
         );
         assert!(foreign.categories().await?.is_empty());
@@ -309,7 +333,7 @@ async fn check_mail(
     references: Vec<Reference>,
     eml: Bytes,
     msg: Bytes,
-) -> Result<Document, Box<dyn std::error::Error>> {
+) -> Result<[Version; 2], Box<dyn std::error::Error>> {
     let initial = StageUpload {
         command_id: "supplier-email".into(),
         target: UploadTarget::NewDocument {
@@ -418,7 +442,8 @@ async fn check_mail(
         Err(Error::OwnerStatus(404))
     ));
     let history = reader.versions(document_id).await?;
-    assert_eq!(history, [first.version, second.version]);
+    let versions = [first.version, second.version];
+    assert_eq!(history, versions);
     for (version, (bytes, media)) in history
         .iter()
         .zip([(eml, MediaType::Eml), (msg, MediaType::Msg)])
@@ -433,7 +458,7 @@ async fn check_mail(
         let grant = reader.create_download_grant(version).await?;
         assert_eq!(grant.redeem().await?, bytes.as_ref());
     }
-    Ok(second.document)
+    Ok(versions)
 }
 
 async fn check_metadata_and_links(

@@ -1,12 +1,19 @@
-//! Read-only client for the Procurement owner's issued v1 purchase evidence.
+//! Client for issued purchase evidence and explicit supplier confirmation.
 
 mod client;
+mod confirmation;
 mod directory;
 mod issued;
 mod receipt;
 mod values;
 
 pub use client::{AsyncClient, Client, Error, OwnerError, PURCHASE_READ_MAX_BYTES, ReadError};
+pub use confirmation::{
+    CONFIRMATION_MAX_REPLY_BYTES, ConfirmationCommand, ConfirmationFields, ConfirmationLine,
+    ConfirmationOutcome, ConfirmationPreview, ConfirmationReceipt, ConfirmationResolution,
+    ConfirmationReview, ConfirmationState, DeliveryDate, Field, FieldStatus, MailSource,
+    RequestedDelivery,
+};
 pub use directory::{DirectoryBrowse, DirectoryEntry, DirectoryOptions, DirectoryPage};
 pub use erp4us_owner_http::{
     AsyncScopedTransport, Method, Request, Response, Scope, ScopedTransport,

@@ -48,21 +48,21 @@ def sdk_crate_version(sdk, revision, crate):
     return tomllib.loads(manifest.decode())["package"]["version"]
 
 
-def reconcile_coupled_sdk_pins(manifest, lock, old_pin, revision, runtime_version):
+def reconcile_coupled_sdk_pins(manifest, lock, old_pin, revision, sdk):
     """Reconcile the ten coupled pins in the disposable Manufacturing/Sales fixtures."""
     old_revision = f'rev = "{old_pin}"'
     old_source = sdk_source(old_pin)
     require(manifest.count(old_revision) == 10, "Expected the ten coupled SDK declarations")
     require(lock.count(old_source) == 10, "Expected the ten coupled SDK lock entries")
-    dependency = (
-        f'erp4us-service-runtime = {{ git = "{SDK_URL}", {old_revision}, version = "0.1.0",'
-    )
-    package = f'name = "erp4us-service-runtime"\nversion = "0.1.0"\nsource = "{old_source}"'
-    require(manifest.count(dependency) == lock.count(package) == 1,
-            "Expected the reviewed runtime dependency and lock entry")
-    version = f'version = "{runtime_version}"'
-    manifest = manifest.replace(dependency, dependency.replace('version = "0.1.0"', version))
-    lock = lock.replace(package, package.replace('version = "0.1.0"', version))
+    for crate, suffix in (("erp4us-service-runtime", ","), ("erp4us-procurement", " }")):
+        old_version = 'version = "0.1.0"'
+        dependency = f'{crate} = {{ git = "{SDK_URL}", {old_revision}, {old_version}{suffix}'
+        package = f'name = "{crate}"\n{old_version}\nsource = "{old_source}"'
+        require(manifest.count(dependency) == lock.count(package) == 1,
+                f"Expected the reviewed {crate} dependency and lock entry")
+        version = f'version = "{sdk_crate_version(sdk, revision, crate)}"'
+        manifest = manifest.replace(dependency, dependency.replace(old_version, version))
+        lock = lock.replace(package, package.replace(old_version, version))
     return (manifest.replace(old_revision, f'rev = "{revision}"'),
             lock.replace(old_source, sdk_source(revision)))
 

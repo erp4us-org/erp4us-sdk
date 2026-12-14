@@ -1,7 +1,7 @@
 use erp4us_documents::{
-    AuditQuery, Bytes, Client, DirectoryQuery, DocumentPatch, Error, HeaderValue, MediaType,
-    NewDocument, OwnerDecision, Peer, Reference, ReferenceOwner, Scope, Sha256, StageUpload,
-    UploadState, UploadTarget, Write,
+    AuditQuery, Bytes, Client, DirectoryQuery, DocumentPatch, Error, HeaderValue, MailExtraction,
+    MediaType, NewDocument, OwnerDecision, Peer, Reference, ReferenceOwner, Scope, Sha256,
+    StageUpload, UploadState, UploadTarget, Write,
 };
 use serde_json::{Value, json};
 use std::{num::NonZeroU64, time::Duration};
@@ -111,6 +111,127 @@ fn version() -> Value {
         "media_type": "application/pdf", "size_bytes": FILE.len(),
         "sha256": Sha256::digest(FILE).as_str(), "released_at": NOW, "released_by": id(8),
     })
+}
+
+#[tokio::test]
+async fn mail_evidence_binds_the_exact_version_order_and_scoped_hash() {
+    let order = id(7);
+    let number = NonZeroU64::new(1).unwrap();
+    let version_path = format!("{}/versions/{number}", document_path());
+    let mail_path = format!("{version_path}/purchase-orders/{order}/mail-evidence");
+    let mut version_json = version();
+    version_json["media_type"] = json!("message/rfc822");
+    let wire = json!({
+        "document_id": document_id(), "purchase_order_id": order, "version": 1,
+        "sha256": version_json["sha256"], "media_type": "message/rfc822",
+        "status": "text_available", "mime_part": 2, "text": "Supplier: FIXTURE\r\nDelivery date: 2028-02-29",
+    });
+    let mut steps = vec![Step {
+        path: version_path,
+        request: Request::Get,
+        response: json_response(200, version_json),
+    }];
+    for (field, invalid) in [
+        ("purchase_order_id", json!(id(9))),
+        ("document_id", json!(id(9))),
+        ("version", json!(2)),
+        ("sha256", json!("0".repeat(64))),
+        ("media_type", json!("application/vnd.ms-outlook")),
+        ("mime_part", json!(33)),
+        ("status", json!("ambiguous_plain_text")),
+        ("text", json!("ä".repeat(2049))),
+        ("text", json!("x\n".repeat(33))),
+        ("text", json!("text\0")),
+    ] {
+        let mut malformed = wire.clone();
+        malformed[field] = invalid;
+        steps.push(Step {
+            path: mail_path.clone(),
+            request: Request::Get,
+            response: json_response(200, malformed),
+        });
+    }
+    let invalid_count = steps.len() - 1;
+    steps.push(Step {
+        path: mail_path.clone(),
+        request: Request::Get,
+        response: response(
+            200,
+            "Content-Type: application/json\r\n",
+            &serde_json::to_vec(&wire).unwrap(),
+        ),
+    });
+    steps.push(Step {
+        path: mail_path.clone(),
+        request: Request::Get,
+        response: json_response(200, wire.clone()),
+    });
+    for status in ["ambiguous_plain_text", "unsupported_media_type"] {
+        let mut unusable = wire.clone();
+        unusable["status"] = json!(status);
+        let members = unusable.as_object_mut().unwrap();
+        members.remove("mime_part");
+        members.remove("text");
+        steps.push(Step {
+            path: mail_path.clone(),
+            request: Request::Get,
+            response: json_response(200, unusable),
+        });
+    }
+    let (peer, server) = server(steps).await;
+    let bearer = HeaderValue::from_static(AUTH);
+    let client = Client::new(&peer, &bearer, scope(), MAX_FILE).unwrap();
+    let foreign = Client::new(
+        &peer,
+        &bearer,
+        Scope {
+            organization_id: id(42),
+            ..scope()
+        },
+        MAX_FILE,
+    )
+    .unwrap();
+    let version = client.version(document_id(), number).await.unwrap();
+    assert_eq!(
+        foreign.purchase_order_mail_evidence(&version, order).await,
+        Err(Error::ScopeMismatch),
+    );
+    assert_eq!(
+        client
+            .purchase_order_mail_evidence(&version, Uuid::nil())
+            .await,
+        Err(Error::InvalidRequest),
+    );
+    for _ in 0..=invalid_count {
+        assert_eq!(
+            client.purchase_order_mail_evidence(&version, order).await,
+            Err(Error::InvalidResponse),
+        );
+    }
+    let evidence = client
+        .purchase_order_mail_evidence(&version, order)
+        .await
+        .unwrap();
+    let MailExtraction::TextAvailable(text) = &evidence.evidence().extraction else {
+        panic!("expected unmodified text");
+    };
+    assert_eq!(text.mime_part.get(), 2);
+    assert_eq!(
+        text.as_str(),
+        "Supplier: FIXTURE\r\nDelivery date: 2028-02-29"
+    );
+    assert!(!format!("{evidence:?}").contains("FIXTURE"));
+    for expected in [
+        MailExtraction::AmbiguousPlainText,
+        MailExtraction::UnsupportedMediaType,
+    ] {
+        let unusable = client
+            .purchase_order_mail_evidence(&version, order)
+            .await
+            .unwrap();
+        assert_eq!(unusable.evidence().extraction, expected);
+    }
+    server.await.unwrap();
 }
 
 fn document() -> Value {

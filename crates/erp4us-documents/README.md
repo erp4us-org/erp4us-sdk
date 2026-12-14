@@ -1,12 +1,13 @@
 # Documents owner client
 
 `erp4us-documents` is an opt-in Rust consumer for the Documents owner's
-[HTTP OpenAPI 1.0.0](https://github.com/erp4us-org/erp4us/blob/d027023e9a5d4267bcf15277a49b131dd7ab196d/contracts/openapi/documents-v1.yaml),
-including native mail as implemented in Backend [#622](https://github.com/erp4us-org/erp4us/pull/622).
+[HTTP v1 API](https://github.com/erp4us-org/erp4us/blob/284061c5342b078d7cccb7bc47519f52f8af9bb0/contracts/openapi/documents-v1.yaml),
+including the order-linked mail evidence operation in OpenAPI 1.2.0
+from Backend [#624](https://github.com/erp4us-org/erp4us/pull/624).
 Pin the crate by full SDK Git SHA and commit the reconciled consumer lockfile:
 
 ```toml
-erp4us-documents = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<full-reviewed-SDK-SHA>", version = "0.3.0" }
+erp4us-documents = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<full-reviewed-SDK-SHA>", version = "0.4.0" }
 ```
 
 `Reference` takes an owner-configured kind code and a non-nil UUID. The
@@ -131,8 +132,8 @@ The owner configures the general limit (10 MiB by default, at most 64 MiB).
 The SDK uses the caller's independent transfer cap and passes owner decisions
 through (e.g. `413` for size and `422` for rejected content). Both formats
 preserve the original bytes. Hash the bytes you will send, without normalizing
-line endings, and download as an attachment. Neither client nor owner extracts
-MIME parts, MSG body streams or attachments in this workflow.
+line endings, and download as an attachment. Upload and download do not
+extract text or attachments.
 
 The existing owner HTTP adapter buffers binary PUTs, limits collected frames
 even without `Content-Length`, and applies one deadline to the exchange. For
@@ -140,6 +141,18 @@ redemption, the client uses the verified version size as the response limit
 and checks the complete hash before releasing evidence bytes. This path
 supports the owner's mail sizes with a suitable caller cap; it has no
 streaming download API.
+
+For a linked v1 purchase order, get the chosen immutable `Version` from
+`Client::version` or finalize, then call
+`Client::purchase_order_mail_evidence(&version, purchase_order_id)`. The SDK
+checks the returned document, version, order, digest and media type against
+that selection. Documents checks the current link and read grants, verifies the
+original bytes for supported extraction and returns a bounded outcome.
+`MailExtraction::TextAvailable` carries the one-based MIME part and the exact
+plain-text excerpt. Render it as inert text. Unusable mail (including ambiguous
+plain text and unsupported MSG) returns an explicit status. Continue with
+manual review when evidence is unavailable or needs correcting. See the
+[Procurement confirmation flow](../erp4us-procurement/README.md#review-and-confirm-a-supplier-date).
 
 For example, attach the same original EML to a saved supplier quotation and
 an issued v1 purchase order:
@@ -210,9 +223,10 @@ bounded binary content and explicit recovery after lost replies.
 
 The existing SDK `documents-storage-owner` job also runs
 [`documents_client.py`](../../tests/integration/documents_client.py) on the
-exact SDK head. The disposable downstream Cargo project resolves both the
-client and transport from that Git SHA and verifies its reconciled lock.
-The [pinned Backend merge](https://github.com/erp4us-org/erp4us/commit/d027023e9a5d4267bcf15277a49b131dd7ab196d)
+exact SDK head. The disposable downstream Cargo project resolves the Documents
+and Procurement clients and transport from that Git SHA and verifies its
+reconciled lock.
+The [pinned Backend merge](https://github.com/erp4us-org/erp4us/commit/284061c5342b078d7cccb7bc47519f52f8af9bb0)
 builds with its original lock. The rehearsal reuses the owner's synthetic
 identity, Sales and Procurement fixtures with real Master Data, MongoDB and
 Garage. The loopback relay loses already accepted stage, PUT and finalize
@@ -224,6 +238,13 @@ client verifies immutable versions, exact bytes and SHA-256 for both formats,
 and observes the owner's rejections for malformed mail, an oversized MSG and
 a stale replacement. It also exercises owner attach denial and exclusion when
 one reference is unreadable.
+
+After the MSG release, the client can still read the older EML's exact inline
+MIME evidence. The test checks the typed unsupported MSG and ambiguous date
+outcomes, wrong order and foreign-scope denials, preview without a write,
+source mismatch and stale conflicts, an explicit date change and a later
+manual correction. Replaying the original command returns its original
+receipt with provenance and leaves the corrected date in place.
 
 The PDF proof still exercises real Article authorization, link and revision
 changes, scoped categories, directory and audit paging, tenant/organization

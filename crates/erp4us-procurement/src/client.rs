@@ -2,10 +2,13 @@ use crate::{
     DirectoryBrowse, DirectoryPage, ExpectedPurchaseSupply, IssuedPurchaseBatch, Method,
     PurchaseLineKey, PurchaseReceiptSource, PurchaseReceiptStatus, Request, Response, Scope,
     ScopedTransport,
+    confirmation::{ConfirmationCommand, ConfirmationOutcome, ConfirmationPreview},
     receipt::{line_path, purchase_path},
     sku,
 };
-use erp4us_owner_http::{AsyncScopedTransport, DecodeError, MetadataError, ResponseWithMetadata};
+use erp4us_owner_http::{
+    AsyncScopedTransport, DecodeError, MetadataError, NoStoreJsonError, ResponseWithMetadata,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{fmt, future::Future};
 use uuid::Uuid;
@@ -21,6 +24,7 @@ pub enum OwnerError {
     Unauthorized,
     Forbidden,
     NotFound,
+    Conflict,
     Unavailable,
     UnexpectedStatus(u16),
 }
@@ -30,6 +34,7 @@ pub enum OwnerError {
 pub enum ReadError {
     InvalidInput,
     ScopeMismatch,
+    TargetMismatch,
     Owner(OwnerError),
     InvalidResponse,
     ResponseMetadata(MetadataError),
@@ -38,7 +43,7 @@ pub enum ReadError {
 
 impl fmt::Display for ReadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Procurement read: {self:?}")
+        write!(formatter, "Procurement request: {self:?}")
     }
 }
 
@@ -171,7 +176,7 @@ where
     }
 }
 
-/// Awaitable Procurement v1 receipt-source read with strict response metadata.
+/// Awaitable Procurement client with strict response metadata.
 pub struct AsyncClient<T> {
     transport: AsyncScopedTransport<T>,
 }
@@ -197,6 +202,64 @@ where
             plan_id, &response,
         )?)
     }
+
+    /// Read-only v2 preview for an issued v1 order. The owner resolves the
+    /// pasted text within the plan; a match to another order is rejected.
+    pub async fn preview_supplier_confirmation(
+        &self,
+        plan_id: Uuid,
+        purchase_order_id: Uuid,
+        text: &str,
+    ) -> Result<ConfirmationPreview, Error<E>> {
+        let request = ConfirmationPreview::request(plan_id, purchase_order_id, text)?;
+        let (_, preview): (_, ConfirmationPreview) =
+            self.confirmation_exchange(request, &[200]).await?;
+        preview.check(plan_id, purchase_order_id, text)?;
+        Ok(preview)
+    }
+
+    /// Send an explicitly reviewed v1 command exactly once. On uncertain
+    /// outcomes the caller can explicitly replay the identical command with
+    /// the same actor and scope. The owner rechecks authorization and provenance.
+    pub async fn apply_supplier_confirmation(
+        &self,
+        plan_id: Uuid,
+        line: PurchaseLineKey,
+        command: &ConfirmationCommand,
+    ) -> Result<ConfirmationOutcome, Error<E>> {
+        let request = command.request(plan_id, line)?;
+        let (status, receipt) = self.confirmation_exchange(request, &[200, 201]).await?;
+        Ok(command.outcome(status, receipt)?)
+    }
+
+    async fn confirmation_exchange<R: DeserializeOwned>(
+        &self,
+        request: Request,
+        accepted: &[u16],
+    ) -> Result<(u16, R), Error<E>> {
+        let limit = crate::CONFIRMATION_MAX_REPLY_BYTES;
+        check_scope(self.transport.scope())?;
+        let response = self
+            .transport
+            .send(request, limit)
+            .await
+            .map_err(Error::Transport)?;
+        let status = response.response.status;
+        if !accepted.contains(&status) {
+            let error = match status {
+                409 => OwnerError::Conflict,
+                status => owner_error(status),
+            };
+            return Err(ReadError::Owner(error).into());
+        }
+        let result = response
+            .decode_no_store_json(limit)
+            .map_err(|error| match error {
+                NoStoreJsonError::Metadata(error) => ReadError::ResponseMetadata(error),
+                NoStoreJsonError::Body(error) => decode_error(error),
+            })?;
+        Ok((status, result))
+    }
 }
 
 fn check_scope(scope: Scope) -> Result<(), ReadError> {
@@ -211,19 +274,25 @@ pub(crate) fn decode<T: DeserializeOwned>(
     max_bytes: usize,
 ) -> Result<T, ReadError> {
     if response.status != 200 {
-        return Err(ReadError::Owner(match response.status {
-            400 => OwnerError::MalformedRequest,
-            401 => OwnerError::Unauthorized,
-            403 => OwnerError::Forbidden,
-            404 => OwnerError::NotFound,
-            503 => OwnerError::Unavailable,
-            status => OwnerError::UnexpectedStatus(status),
-        }));
+        return Err(ReadError::Owner(owner_error(response.status)));
     }
-    response
-        .decode_bounded(max_bytes)
-        .map_err(|error| match error {
-            DecodeError::TooLarge => ReadError::ResponseTooLarge,
-            DecodeError::InvalidPayload => ReadError::InvalidResponse,
-        })
+    response.decode_bounded(max_bytes).map_err(decode_error)
+}
+
+fn owner_error(status: u16) -> OwnerError {
+    match status {
+        400 => OwnerError::MalformedRequest,
+        401 => OwnerError::Unauthorized,
+        403 => OwnerError::Forbidden,
+        404 => OwnerError::NotFound,
+        503 => OwnerError::Unavailable,
+        status => OwnerError::UnexpectedStatus(status),
+    }
+}
+
+fn decode_error(error: DecodeError) -> ReadError {
+    match error {
+        DecodeError::TooLarge => ReadError::ResponseTooLarge,
+        DecodeError::InvalidPayload => ReadError::InvalidResponse,
+    }
 }
