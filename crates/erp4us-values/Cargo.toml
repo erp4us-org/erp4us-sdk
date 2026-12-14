@@ -1,0 +1,21 @@
+[package]
+name = "erp4us-values"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Exact quantities, money and unit prices (ADR 0009)"
+
+[dependencies]
+num-bigint = "=0.4.8"
+num-integer = "=0.1.47"
+num-traits = "=0.2.19"
+serde.workspace = true
+thiserror = "=2.0.21"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
