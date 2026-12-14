@@ -15,7 +15,7 @@ import yaml
 from pinned_owner import verified_blobs
 
 FIXTURE = Path(__file__).resolve().parents[2] / "contracts/examples/manufacturing-bom-structure.json"
-OWNER_REVISION = "5960c766a05e2732095e2a0a5d996a8a58a6ffbf"
+OWNER_REVISION = "c9e5d5653bb29df4b6a894fb6050cd4ca27bf31f"
 OPENAPI = "contracts/openapi/manufacturing-v1.yaml"
 ARTICLE = "contracts/schemas/register-article-v1.json"
 OWNER_SHA256 = {

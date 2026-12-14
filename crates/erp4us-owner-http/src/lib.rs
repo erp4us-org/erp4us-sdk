@@ -37,6 +37,27 @@ pub enum Method {
     Put,
 }
 
+/// Methods for callers that opt in to owner routes with PATCH and DELETE.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ScopedMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl From<Method> for ScopedMethod {
+    fn from(method: Method) -> Self {
+        match method {
+            Method::Get => Self::Get,
+            Method::Post => Self::Post,
+            Method::Put => Self::Put,
+        }
+    }
+}
+
 /// Relative owner path and unencoded query or JSON body. The method parameter
 /// allows an owner to expose only the methods supported by its legacy adapter.
 #[derive(Serialize)]
@@ -361,9 +382,10 @@ impl<T, R> ScopedTransport<T, R> {
 /// (also after any decompression), and disable redirects, caching and automatic
 /// retries. Non-success bodies may be discarded, retaining the actual status.
 /// This wrapper delegates all I/O and network policy to the adapter.
-pub struct AsyncScopedTransport<T> {
+pub struct AsyncScopedTransport<T, R = Request> {
     scope: Scope,
     send: T,
+    request: PhantomData<fn(R)>,
 }
 
 impl<T, F, E> AsyncScopedTransport<T>
@@ -372,7 +394,22 @@ where
     F: Future<Output = Result<ResponseWithMetadata, E>>,
 {
     pub fn new(scope: Scope, send: T) -> Self {
-        Self { scope, send }
+        Self::with_requests(scope, send)
+    }
+}
+
+impl<T, R, F, E> AsyncScopedTransport<T, R>
+where
+    T: Fn(Scope, R, usize) -> F,
+    F: Future<Output = Result<ResponseWithMetadata, E>>,
+{
+    /// Bind an adapter that accepts an opt-in request type.
+    pub fn with_requests(scope: Scope, send: T) -> Self {
+        Self {
+            scope,
+            send,
+            request: PhantomData,
+        }
     }
 
     pub fn scope(&self) -> Scope {
@@ -381,7 +418,7 @@ where
 
     pub async fn send(
         &self,
-        request: Request,
+        request: R,
         max_response_bytes: usize,
     ) -> Result<ResponseWithMetadata, E> {
         (self.send)(self.scope, request, max_response_bytes).await

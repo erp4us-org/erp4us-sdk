@@ -183,8 +183,8 @@ jobs:
           python -B tests/contracts/test_manufacturing_bom_revision.py --owner-root backend-preview-owner -v
       - name: Verify Manufacturing v1.1 BOM structure exchanges
         run: |
-          # Backend #546 is an offline contract pin; retain the separate legacy pin.
-          git -C backend-preview-owner fetch --no-tags --depth=1 origin 5960c766a05e2732095e2a0a5d996a8a58a6ffbf
+          # Current BOM authoring contract; retain the separate legacy pin.
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin c9e5d5653bb29df4b6a894fb6050cd4ca27bf31f
           python -B tests/contracts/test_manufacturing_bom_structure.py --owner-root backend-preview-owner -v
       - name: Verify Procurement v1 reads and Master Data facets against current owner OpenAPI
         run: |
