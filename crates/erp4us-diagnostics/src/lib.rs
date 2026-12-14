@@ -1,9 +1,13 @@
 //! Read-only platform observations from the Diagnostics owner.
 
 mod health;
+mod nats;
+mod observation;
 mod preview;
 
 pub use health::*;
+pub use nats::*;
+pub use observation::ObservationWindow;
 pub use preview::*;
 
 #[cfg(feature = "hyper-transport")]

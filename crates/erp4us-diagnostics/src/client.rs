@@ -1,4 +1,6 @@
-use crate::{ApplicationHealth, HeaderValue, LogCursor, LogLimit, LogReport, Peer, RuntimeReport};
+use crate::{
+    ApplicationHealth, HeaderValue, LogCursor, LogLimit, LogReport, NatsReport, Peer, RuntimeReport,
+};
 use erp4us_owner_http::hyper_transport::{
     Error as TransportError, JsonResponseError, check_no_store_json_response,
 };
@@ -6,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::fmt;
 
-/// Preview wire ceiling and SDK bound for application health.
+/// Preview wire ceiling and SDK bound for application health and NATS.
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const SUCCESS: &[u16] = &[200];
 
@@ -32,6 +34,11 @@ impl<'a> Client<'a> {
 
     pub async fn runtime(&self, bearer: &HeaderValue) -> Result<RuntimeReport, Error> {
         self.read(bearer, "/v1/admin/runtime", None).await
+    }
+
+    /// Read the fixed NATS/JetStream observation with `platform.nats.read`.
+    pub async fn nats(&self, bearer: &HeaderValue) -> Result<NatsReport, Error> {
+        self.read(bearer, "/v1/admin/nats", None).await
     }
 
     /// Read the newest page or continue with an owner-issued before/after

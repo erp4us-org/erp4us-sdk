@@ -1,6 +1,7 @@
 use erp4us_diagnostics::{
     ApplicationService, Client, Error, HeaderValue, HeartbeatState, LogCursor, LogLimit, LogPage,
-    LogRecord, LogReport, MAX_RESPONSE_BYTES, Peer, Readiness, RuntimeState, ServiceState,
+    LogRecord, LogReport, MAX_RESPONSE_BYTES, NatsObserverConnection, NatsReachability, Peer,
+    Readiness, RuntimeState, ServiceState, Unobserved,
 };
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -67,14 +68,14 @@ async fn jetstream(client: &Client<'_>, health: &HeaderValue, wanted: Readiness)
 }
 
 async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
-    let [health, runtime, logs, _, tenant, expired] = bearer else {
-        panic!("expected six fixture principals");
+    let [health, runtime, logs, nats, _, tenant, expired] = bearer else {
+        panic!("expected seven fixture principals");
     };
-    for (index, actor) in [health, runtime, logs, tenant, expired]
+    for (index, actor) in [health, runtime, logs, nats, tenant, expired]
         .into_iter()
         .enumerate()
     {
-        let expected = if index == 4 {
+        let expected = if index == 5 {
             Error::Unauthenticated
         } else {
             Error::Forbidden
@@ -83,10 +84,64 @@ async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
             client.application_health(actor).await.err(),
             client.runtime(actor).await.err(),
             client.logs(actor, LogLimit::MAX, None).await.err(),
+            client.nats(actor).await.err(),
         ];
         for (operation, result) in results.into_iter().enumerate() {
             assert_eq!(result, (operation != index).then_some(expected));
         }
+    }
+}
+
+async fn nats_connections(
+    client: &Client<'_>,
+    bearer: &HeaderValue,
+    wanted: NatsReachability,
+    after_connection: u64,
+) -> u64 {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let started = Instant::now();
+        match client.nats(bearer).await {
+            Ok(report) => {
+                let sample = report.snapshot_after(started.elapsed()).unwrap();
+                let connections = sample.server.observer_successful_connections;
+                if sample.server.state == wanted && connections > after_connection {
+                    if wanted == NatsReachability::Reachable {
+                        assert_eq!(
+                            sample.server.observer_connection,
+                            NatsObserverConnection::Connected
+                        );
+                        assert_eq!(sample.jetstream.readiness, Readiness::Ready);
+                        let storage = sample.jetstream.account_storage.as_ref().unwrap();
+                        assert_eq!((storage.memory_bytes, storage.file_bytes), (0, 0));
+                    } else {
+                        assert_eq!(sample.jetstream.readiness, Readiness::Unreachable);
+                        assert!(sample.jetstream.account_storage.is_none());
+                    }
+                    assert!(sample.jetstream.stream.metrics.is_none());
+                    assert!(
+                        sample
+                            .jetstream
+                            .consumers
+                            .iter()
+                            .all(|consumer| consumer.metrics.is_none())
+                    );
+                    assert_eq!(sample.unobserved.connections, Unobserved::Unavailable);
+                    assert_eq!(sample.unobserved.traffic_rates, Unobserved::Unavailable);
+                    assert_eq!(sample.unobserved.quarantine, Unobserved::Unavailable);
+                    assert_eq!(
+                        sample.unobserved.correlation_history,
+                        Unobserved::Unavailable
+                    );
+                    assert!(report.snapshot_after(report.window().validity()).is_none());
+                    return connections;
+                }
+            }
+            Err(Error::Unavailable) => {}
+            Err(error) => panic!("NATS read failed: {error}"),
+        }
+        assert!(Instant::now() < deadline, "NATS did not reach {wanted:?}");
+        sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -145,7 +200,11 @@ async fn pagination(
     newest.after_cursor
 }
 
-async fn reject_log_reply(body: String, expected: Error) {
+fn reply_from_loopback(
+    request_line: &'static str,
+    status: &'static str,
+    body: String,
+) -> (Peer, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let peer = Peer::new(&address, &address, Duration::from_secs(2)).unwrap();
@@ -155,21 +214,30 @@ async fn reject_log_reply(body: String, expected: Error) {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         let mut lines = BufReader::new(&socket).lines();
-        assert_eq!(
-            lines.next().unwrap().unwrap(),
-            "GET /v1/admin/diagnostic-logs?limit=1 HTTP/1.1"
-        );
+        assert_eq!(lines.next().unwrap().unwrap(), request_line);
         for line in lines {
             let line = line.unwrap().to_ascii_lowercase();
             if line.is_empty() {
                 break;
             }
-            assert!(!line.starts_with("x-tenant-id:") && !line.starts_with("x-organization-id:"));
+            assert!(
+                !line.starts_with("x-erp4us-tenant:")
+                    && !line.starts_with("x-erp4us-organization:")
+            );
         }
-        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+        write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
         // The client may close immediately after seeing the oversized length.
         let _ = socket.write_all(body.as_bytes());
     });
+    (peer, responder)
+}
+
+async fn reject_log_reply(body: String, expected: Error) {
+    let (peer, responder) = reply_from_loopback(
+        "GET /v1/admin/diagnostic-logs?limit=1 HTTP/1.1",
+        "200 OK",
+        body,
+    );
     let bearer = HeaderValue::from_static("Bearer synthetic-wire-fixture");
     let result = Client::new(&peer)
         .logs(&bearer, LogLimit::new(1).unwrap(), None)
@@ -191,6 +259,17 @@ async fn bounded_replies() {
     });
     reject_log_reply(report.to_string(), Error::InvalidResponse).await;
     reject_log_reply(" ".repeat(MAX_RESPONSE_BYTES + 1), Error::ResponseTooLarge).await;
+    for (status, expected) in [
+        ("200 OK", Error::ResponseTooLarge),
+        ("503 Service Unavailable", Error::Unavailable),
+    ] {
+        let body = " ".repeat(MAX_RESPONSE_BYTES + 1);
+        let (peer, responder) = reply_from_loopback("GET /v1/admin/nats HTTP/1.1", status, body);
+        let bearer = HeaderValue::from_static("Bearer synthetic-wire-fixture");
+        let result = Client::new(&peer).nats(&bearer).await;
+        responder.join().unwrap();
+        assert_eq!(result.err(), Some(expected));
+    }
 }
 
 async fn rehearse() {
@@ -199,13 +278,14 @@ async fn rehearse() {
     let mut input = io::stdin().lines();
     let bearer: Vec<_> = input
         .by_ref()
-        .take(6)
+        .take(7)
         .map(|line| HeaderValue::from_str(&format!("Bearer {}", line.unwrap())).unwrap())
         .collect();
-    let [health, runtime, logs, other_logs, _, _] = bearer.as_slice() else {
+    let [health, runtime, logs, nats, other_logs, _, _] = bearer.as_slice() else {
         panic!("expected fixture tokens");
     };
     let mut cursor = None;
+    let mut connections = 0;
     for step in input {
         let step = step.unwrap();
         match step.as_str() {
@@ -213,6 +293,7 @@ async fn rehearse() {
                 jetstream(&client, health, Readiness::Ready).await;
                 denials(&client, &bearer).await;
                 bounded_replies().await;
+                connections = nats_connections(&client, nats, NatsReachability::Reachable, 0).await;
                 assert!(matches!(
                     client.runtime(runtime).await.unwrap().state_at(now_ms()),
                     RuntimeState::Unavailable
@@ -232,8 +313,17 @@ async fn rehearse() {
                 client.runtime(runtime).await.unwrap().state_at(now_ms()),
                 RuntimeState::Stale { .. }
             )),
-            "broker-down" => jetstream(&client, health, Readiness::Unreachable).await,
-            "broker-up" => jetstream(&client, health, Readiness::Ready).await,
+            "broker-down" => {
+                jetstream(&client, health, Readiness::Unreachable).await;
+                assert_eq!(
+                    nats_connections(&client, nats, NatsReachability::Unavailable, 0).await,
+                    connections
+                );
+            }
+            "broker-up" => {
+                nats_connections(&client, nats, NatsReachability::Reachable, connections).await;
+                jetstream(&client, health, Readiness::Ready).await;
+            }
             "invalid" => assert!(matches!(
                 client.runtime(runtime).await.unwrap().state_at(now_ms()),
                 RuntimeState::Unavailable
