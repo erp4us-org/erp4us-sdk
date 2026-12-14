@@ -12,14 +12,14 @@ pub struct RuntimeReport(WireRuntime);
 
 impl RuntimeReport {
     /// Interpret the scan at the supplied current Unix time in milliseconds.
-    /// At expiry the service states are no longer available.
+    /// Service states are available only from observation time until expiry.
     pub fn state_at(&self, now_unix_ms: u64) -> RuntimeState<'_> {
         match &self.0 {
             WireRuntime::Fresh {
                 observed_at_unix_ms,
                 expires_at_unix_ms,
                 services,
-            } if now_unix_ms < *expires_at_unix_ms => RuntimeState::Fresh {
+            } if (*observed_at_unix_ms..*expires_at_unix_ms).contains(&now_unix_ms) => RuntimeState::Fresh {
                 observed_at_unix_ms: *observed_at_unix_ms,
                 expires_at_unix_ms: *expires_at_unix_ms,
                 services,

@@ -53,6 +53,16 @@ fn runtime_never_substitutes_probe_or_unknown_state_for_a_fresh_scan() {
 
     let fresh: RuntimeReport = serde_json::from_value(reports[0].clone()).unwrap();
     assert!(matches!(
+        fresh.state_at(OBSERVED - 1),
+        RuntimeState::Stale {
+            observed_at_unix_ms: OBSERVED
+        }
+    ));
+    assert!(matches!(
+        fresh.state_at(OBSERVED),
+        RuntimeState::Fresh { .. }
+    ));
+    assert!(matches!(
         fresh.state_at(OBSERVED + 29_999),
         RuntimeState::Fresh {
             observed_at_unix_ms: OBSERVED,
