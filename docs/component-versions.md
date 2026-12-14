@@ -34,6 +34,17 @@ The verified baseline is SDK `78d1b24bee40897ab8081a8bdbe1fa01bfaae966` (#213 me
 - **Diagnostics `0.2.0`** adds the configured service catalog and allowlisted MongoDB metadata reads against Backend #614. The actual `0.1.0` baseline already contained NATS/JetStream observations and opt-in restart preview/confirmation; those APIs and their owner contracts carry forward.
 - **Service runtime `0.2.0`** adds opt-in service identity, build metadata and per-service SDK dependency provenance. The actual `0.1.0` baseline already contained config, lifecycle, MongoDB readiness and telemetry primitives; existing entry points carry forward.
 
+### Documents `0.2.0` (SDK #216)
+
+The `0.1.0` baseline gains [HTTP v1 metadata, link, category and audit
+operations plus a reference owner adapter](../crates/erp4us-documents/README.md).
+Existing upload, read and download entry points carry forward. Consumers
+adopting the new API select the reviewed full SDK Git SHA, update the Documents
+requirement to `0.2.0`, and reconcile and verify the consumer lock.
+`erp4us-owner-http` and `erp4us-s3` remain at `0.1.0`; there is no wire or
+stored-data migration. Roll back the Documents requirement, pin, lock and call
+sites together.
+
 ## Consumer pin migration for #214
 
 1. Select the reviewed full SDK Git SHA from #214. Replace `rev` and change `version = "0.1.0"` to `version = "0.2.0"` for any migrated `erp4us-service-runtime` or `erp4us-diagnostics` dependency. The old `0.1.0` requirement excludes `0.2.0`. In Backend at [#614's merge](https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/Cargo.toml), this includes the workspace service-runtime declaration when adopting metadata; retain `mongo` and `json-tracing` and enable `metadata` only in adopting services. For a first producer, Master Data can expose the [private version header](../crates/erp4us-service-runtime/README.md#service-identity-and-build-provenance) on its existing `/health/ready` response.

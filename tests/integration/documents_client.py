@@ -16,15 +16,18 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import tomllib
 
-from consumer import FULL_SHA, SDK_URL, SDK_VERSION, backend_blob, command, require, sdk_source
+from consumer import FULL_SHA, SDK_URL, backend_blob, command, require, sdk_source
 
 
 BACKEND = "26952a23262d92d67656ea38068caabd3ad3fc39"
 BACKEND_LOCK = "33ad00fe97c814f62d212623ed5aef22855ef063298e6c282d218b5591a3766e"
 OPENAPI = Path("contracts/openapi/documents-v1.yaml")
 OPENAPI_SHA = "07516af5e90e81477e7e32c311bea71a187e85d4abfc29f4384abee2ad6395fd"
+MASTER_DATA_API = Path("contracts/openapi/master-data-v1.yaml")
+MASTER_DATA_API_SHA = "452bac8962abb51de2b4fbbedf547e10afe87e6526d6fc083fa9726a7be586de"
 SDK = Path(__file__).resolve().parents[2]
 CLIENT = "erp4us-documents"
+CLIENT_VERSION = "0.2.0"
 TRANSPORT = "erp4us-owner-http"
 PROBE = "documents-client-probe"
 
@@ -42,14 +45,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
-{CLIENT} = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}" }}
+{CLIENT} = {{ git = "{SDK_URL}", rev = "{revision}", version = "={CLIENT_VERSION}" }}
 tokio = {{ version = "=1.54.1", features = ["rt", "time"] }}
 """, encoding="utf-8")
     lock = root / "Cargo.lock"
     lock.write_bytes(sdk_lock)
-    command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
+    command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True, env=env)
     resolved = lock.read_bytes()
-    metadata = json.loads(command("cargo", "metadata", "--locked", "--format-version", "1", cwd=root, capture=True))
+    metadata = json.loads(command("cargo", "metadata", "--locked", "--format-version", "1",
+                                  cwd=root, capture=True, env=env))
     packages = {package["name"]: package for package in metadata["packages"]}
     graph = {node["id"]: node["dependencies"] for node in metadata["resolve"]["nodes"]}
     for name, consumer in ((CLIENT, PROBE), (TRANSPORT, CLIENT)):
@@ -131,16 +135,15 @@ def live(tree, target):
         with docs.article_pim.master_data(uris["master_data"], directory, log="master-data.log") as md_port:
             md = docs.Client(md_port)
             fixture_article = docs.register(md, "SDK-MOTOR-01", "SDK fixture motor")
-            path = f"/v1/articles/{fixture_article['id']}/document-attach-check"
-            require(md("GET", path, subject=docs.WHO["author"])[0] == 204,
-                    "Pinned Master Data must authorize the synthetic author's Article attachment")
+            other_article = docs.register(md, "SDK-MOTOR-02", "SDK fixture second motor")
             with docs.documents(uris["documents"], directory, s3, docs.article_owner(md_port),
                                 log="documents.log") as port, lost_responses(port, docs) as (relay, seen):
-                author, reader = (docs.identity.token(subject=docs.WHO[actor]) for actor in ("author", "reader"))
-                subprocess.run([str(target / PROBE), f"127.0.0.1:{port}", f"127.0.0.1:{relay}",
-                                docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B,
-                                fixture_article["id"], str(first), str(second)],
-                               input=f"Bearer {author}\nBearer {reader}\n", text=True, timeout=90, check=True)
+                tokens = "".join(f"Bearer {docs.identity.token(subject=docs.WHO[actor])}\n"
+                                 for actor in ("author", "reader", "auditor"))
+                subprocess.run([str(target / PROBE), f"127.0.0.1:{port}", f"127.0.0.1:{relay}", f"127.0.0.1:{md_port}",
+                                 docs.TENANT, docs.COMPANY_A, docs.OTHER_TENANT, docs.COMPANY_B,
+                                 fixture_article["id"], other_article["id"], str(first), str(second)],
+                                input=tokens, text=True, timeout=90, check=True)
                 require(seen == [("POST", 201), ("PUT", 200), ("POST", 201)],
                         "Expected exactly one successful owner mutation per lost response")
                 require(len(docs.checked) == 3, "The three lost replies must match the pinned OpenAPI")
@@ -153,7 +156,9 @@ def rehearse(backend, revision, *, locked_only):
     owner_lock = backend_blob(backend, BACKEND, "Cargo.lock")
     require(sha256(owner_lock).hexdigest() == BACKEND_LOCK, "Pinned owner lock digest mismatch")
     require(sha256(backend_blob(backend, BACKEND, OPENAPI.as_posix())).hexdigest() == OPENAPI_SHA,
-            "Pinned owner OpenAPI digest mismatch")
+             "Pinned owner OpenAPI digest mismatch")
+    require(sha256(backend_blob(backend, BACKEND, MASTER_DATA_API.as_posix())).hexdigest() == MASTER_DATA_API_SHA,
+            "Pinned Master Data OpenAPI digest mismatch")
     backend_status = command("git", "status", "--porcelain", cwd=backend, capture=True)
     with TemporaryDirectory(prefix="documents-client-") as directory:
         root = Path(directory)
@@ -169,6 +174,8 @@ def rehearse(backend, revision, *, locked_only):
                 source.extractall(tree, filter="data")
             require((tree / "Cargo.lock").read_bytes() == owner_lock, "Archived owner lock mismatch")
             require(sha256((tree / OPENAPI).read_bytes()).hexdigest() == OPENAPI_SHA, "Archived OpenAPI mismatch")
+            require(sha256((tree / MASTER_DATA_API).read_bytes()).hexdigest() == MASTER_DATA_API_SHA,
+                    "Archived Master Data OpenAPI mismatch")
             subprocess.run(["cargo", "build", "--locked", "-p", "documents", "-p", "master-data"],
                            cwd=tree, env=env, check=True)
             original = Path.cwd()

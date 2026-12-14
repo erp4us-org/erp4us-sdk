@@ -3,8 +3,17 @@
 `erp4us-documents` is an opt-in Rust consumer for the Documents owner's
 [HTTP OpenAPI 1.0.0](https://github.com/erp4us-org/erp4us/blob/26952a23262d92d67656ea38068caabd3ad3fc39/contracts/openapi/documents-v1.yaml),
 as implemented in Backend [#591](https://github.com/erp4us-org/erp4us/pull/591).
-Pin the crate by full SDK Git SHA and commit the consumer lockfile. Package
-publishing is disabled.
+Pin the crate by full SDK Git SHA and commit the reconciled consumer lockfile:
+
+```toml
+erp4us-documents = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<full-reviewed-SDK-SHA>", version = "0.2.0" }
+```
+
+`Reference` takes an owner-configured kind code and a non-nil UUID; it does
+not maintain a list of ERP business types. Article is the real attach path
+verified at the pinned owner. Follow [Backend #621](https://github.com/erp4us-org/erp4us/issues/621)
+for additional owner routes and native `.eml`/`.msg`. The client's upload
+media types are the six types in the pinned contract.
 
 Construct a `Peer` from trusted Documents configuration and a `Client` from
 that peer, the original verified `Authorization` header, the selected
@@ -49,8 +58,55 @@ failure, invalid success response or cancellation is not a negative receipt.
 If the stage response is lost, replay the identical declaration with the same
 command ID and actor. If a PUT or finalize response is lost, read back the known
 upload ID, then choose the same PUT or finalize again as appropriate; confirmed
-immutable versions can also be fetched by number. Owner status codes are surfaced
-without raw error bodies. A 503 or 409 is never turned into automatic replay.
+immutable versions can also be fetched by number.
+
+## Metadata, links, categories and audit
+
+Use the document's `revision` for `patch_document`, `add_link` and `remove_link`.
+This revision is separate from the immutable file version used for a replacement
+upload. A patch changes only supplied fields; empty description and category
+strings clear their fields. Use `categories` and `create_category` for the
+organization's owner-managed codes, and use `DirectoryQuery::category` to filter.
+Categories are scoped to the selected organization; creating one requires its
+own grant.
+
+```rust,ignore
+let current = client.document(document_id).await?;
+let patched = client.patch_document(document_id, &DocumentPatch {
+    expected_revision: current.revision,
+    title: None,
+    description: None,
+    category: Some(configured_category.code.clone()),
+}).await?;
+let linked = client.add_link(document_id, patched.revision, &another_reference).await?;
+let page = client.directory(&DirectoryQuery {
+    reference: Some(another_reference.clone()),
+    category: linked.category.clone(),
+    limit: Some(25),
+    ..DirectoryQuery::default()
+}).await?;
+```
+
+Starting a document or changing links requires owner read and attach decisions
+on all affected references, including the one to remove. Even a directory
+filtered by one reference only returns documents for which every link is
+readable. A document must retain at least one link. With the current revision,
+adding an existing link returns unchanged metadata. After an uncertain link or
+metadata write, use `document` to reconcile the revision and the intended change
+before deciding whether to submit another write. After uncertain category
+creation, use `categories` to inspect the requested code.
+
+`audit` requires `documents.audit.read` and access to the document. It yields
+newest-first entries. Continue with the returned cursor on the same document;
+directory and audit cursors are opaque and distinct.
+
+`Error::OwnerStatus` preserves the actual status while discarding raw error
+bodies: for example `403` for missing operation permission, `404` for hidden
+or absent records, `409` for stale state or a conflicting change, `410` for
+expiry, `422` for rejected input or an unconfigured reference kind, and `503`
+for dependency failure. The pinned owner can also return `422` at the link
+limit. Transport failures and invalid successful replies have separate error
+variants; the SDK does not retry or interpret free-form owner problem text.
 
 ## Download
 
@@ -103,8 +159,11 @@ The pinned Backend owner builds with its original lock. With the owner's
 existing synthetic identity, Master Data, MongoDB and Garage fixtures, the
 loopback relay loses already accepted stage, PUT and finalize responses.
 Typed readback and replay recover one release, and a subsequent version leaves
-the first version and bytes intact. The proof also covers linked-reader access,
-tenant/organization denials and owner-decided grant expiry.
+the first version and bytes intact. The proof also exercises the real Article
+read/attach split, multi-reference link and revision changes, scoped categories,
+directory and audit paging, tenant/organization denials and owner-decided grant
+expiry. Synthetic transport tests exercise an arbitrary configured kind without
+claiming a new live Backend contract.
 
 To reproduce, fetch the exact Backend pin in a disposable local repository,
 install `tests/contracts/requirements.txt`, and run on an isolated Docker

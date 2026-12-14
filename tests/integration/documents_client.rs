@@ -1,8 +1,9 @@
 //! Built outside the SDK by documents_client.py against its exact Git revision.
 
 use erp4us_documents::{
-    Bytes, Client, DirectoryQuery, Error, HeaderValue, MediaType, NewDocument, Peer, Reference,
-    Scope, Sha256, StageUpload, UploadState, UploadTarget, Write,
+    AuditQuery, Bytes, Client, CreateCategory, DirectoryQuery, DirectorySort, Document,
+    DocumentPatch, Error, HeaderValue, MediaType, NewDocument, OwnerDecision, Peer, Reference,
+    ReferenceOwner, Scope, Sha256, StageUpload, UploadState, UploadTarget, Write,
 };
 use std::{
     env, fs,
@@ -34,11 +35,13 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     let [
         owner,
         dropping,
+        master_data,
         tenant,
         org,
         other_tenant,
         other_org,
         article,
+        other_article,
         first,
         second,
     ] = args.as_slice()
@@ -48,20 +51,64 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     let mut tokens = io::stdin().lock().lines();
     let author_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture author")??)?;
     let reader_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture reader")??)?;
+    let auditor_token = HeaderValue::from_str(&tokens.next().ok_or("missing fixture auditor")??)?;
     let scope = Scope {
         tenant_id: tenant.parse()?,
         organization_id: org.parse()?,
     };
     let peer = Peer::new(owner, owner, Duration::from_secs(8))?;
     let relay = Peer::new(dropping, dropping, Duration::from_secs(8))?;
+    let master_data = Peer::new(master_data, master_data, Duration::from_secs(8))?;
     let max_content_bytes = 1024 * 1024;
     let author = Client::new(&peer, &author_token, scope, max_content_bytes)?;
     let interrupted = Client::new(&relay, &author_token, scope, max_content_bytes)?;
     let reader = Client::new(&peer, &reader_token, scope, max_content_bytes)?;
+    let auditor = Client::new(&peer, &auditor_token, scope, max_content_bytes)?;
     let reference = Reference {
         kind: "article".into(),
         id: article.parse()?,
     };
+    let other_reference = Reference {
+        kind: reference.kind.clone(),
+        id: other_article.parse()?,
+    };
+    let article_owner = ReferenceOwner::new(
+        &master_data,
+        "article",
+        "/v1/articles/{id}",
+        Some("/v1/articles/{id}/document-attach-check"),
+    )?;
+    assert_eq!(
+        article_owner
+            .check_read(&reader_token, scope, &reference)
+            .await,
+        OwnerDecision::Allowed
+    );
+    assert_eq!(
+        article_owner
+            .check_attach(&reader_token, scope, &reference)
+            .await,
+        OwnerDecision::Hidden
+    );
+    assert_eq!(
+        article_owner
+            .check_attach(&author_token, scope, &reference)
+            .await,
+        OwnerDecision::Allowed
+    );
+    assert_eq!(
+        article_owner
+            .check_attach(
+                &author_token,
+                Scope {
+                    organization_id: other_org.parse()?,
+                    ..scope
+                },
+                &reference
+            )
+            .await,
+        OwnerDecision::Hidden
+    );
     let first = Bytes::from(fs::read(first)?);
     let second = Bytes::from(fs::read(second)?);
     let initial = declaration(
@@ -154,16 +201,26 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     );
     let directory = reader
         .directory(&DirectoryQuery {
-            reference: Some(reference),
+            reference: Some(reference.clone()),
             ..DirectoryQuery::default()
         })
         .await?;
-    assert_eq!(directory.items, [current]);
+    assert_eq!(directory.items.as_slice(), std::slice::from_ref(&current));
     assert!(directory.next_cursor.is_none());
     assert!(matches!(
         reader.directory(&DirectoryQuery::default()).await,
         Err(Error::OwnerStatus(403))
     ));
+    check_metadata_and_links(
+        &author,
+        &reader,
+        &current,
+        &reference,
+        &other_reference,
+        &second,
+    )
+    .await?;
+    check_audit(&auditor, &reader, &current).await?;
     for selected in [
         Scope {
             tenant_id: other_tenant.parse()?,
@@ -183,6 +240,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
             foreign.get_upload(upload_id).await,
             Err(Error::OwnerStatus(404))
         );
+        assert!(foreign.categories().await?.is_empty());
     }
     let history = reader.versions(document_id).await?;
     assert_eq!(history, [first_release.version, second_release.version]);
@@ -196,6 +254,185 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
     assert!(remaining <= 5_000_000_000, "unexpected fixture expiry");
     tokio::time::sleep(Duration::from_nanos(remaining as u64) + Duration::from_millis(50)).await;
     assert_eq!(expiring.redeem().await, Err(Error::OwnerStatus(410)));
-    println!("Typed Documents recovery, scope and immutable byte readback passed");
+    println!(
+        "Typed Documents lifecycle, real Article authorization and immutable byte readback passed"
+    );
+    Ok(())
+}
+
+async fn check_metadata_and_links(
+    author: &Client<'_>,
+    reader: &Client<'_>,
+    original: &Document,
+    reference: &Reference,
+    other_reference: &Reference,
+    bytes: &Bytes,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let id = original.document_id;
+    let category_request = CreateCategory {
+        code: "datasheet".into(),
+        name: "  Datasheet  ".into(),
+        description: None,
+    };
+    assert_eq!(
+        reader.create_category(&category_request).await,
+        Err(Error::OwnerStatus(403))
+    );
+    let category = author.create_category(&category_request).await?;
+    assert_eq!(category.name, "Datasheet");
+    assert_eq!(
+        author.create_category(&category_request).await,
+        Err(Error::OwnerStatus(409))
+    );
+    assert_eq!(reader.categories().await?, [category.clone()]);
+
+    let patch = DocumentPatch {
+        expected_revision: original.revision,
+        title: Some("A motor datasheet".into()),
+        description: Some("Reference PDF".into()),
+        category: Some(category.code.clone()),
+    };
+    let updated = author.patch_document(id, &patch).await?;
+    assert_eq!(updated.current, original.current);
+    assert_eq!(updated.description.as_deref(), Some("Reference PDF"));
+    assert_eq!(updated.category.as_deref(), Some(category.code.as_str()));
+    assert_eq!(
+        author.patch_document(id, &patch).await,
+        Err(Error::OwnerStatus(409))
+    );
+    assert_eq!(
+        reader.add_link(id, updated.revision, other_reference).await,
+        Err(Error::OwnerStatus(403))
+    );
+    let unsupported = Reference {
+        kind: "unconfigured-fixture-kind".into(),
+        id: other_reference.id,
+    };
+    assert_eq!(
+        author.add_link(id, updated.revision, &unsupported).await,
+        Err(Error::OwnerStatus(422))
+    );
+    let linked = author
+        .add_link(id, updated.revision, other_reference)
+        .await?;
+    assert_eq!(linked.references.len(), 2);
+    assert_eq!(
+        author.add_link(id, updated.revision, other_reference).await,
+        Err(Error::OwnerStatus(409))
+    );
+    assert_eq!(
+        author
+            .add_link(id, linked.revision, other_reference)
+            .await?,
+        linked
+    );
+    assert_eq!(
+        reader
+            .directory(&DirectoryQuery {
+                reference: Some(other_reference.clone()),
+                ..DirectoryQuery::default()
+            })
+            .await?
+            .items,
+        [linked.clone()]
+    );
+
+    let second_declaration = declaration(
+        "other-motor",
+        UploadTarget::NewDocument {
+            document: NewDocument {
+                title: "B motor datasheet".into(),
+                description: None,
+                category: Some(category.code.clone()),
+                references: vec![reference.clone(), other_reference.clone()],
+            },
+        },
+        bytes,
+    );
+    let Write::Created(staged) = author.stage(&second_declaration).await? else {
+        return Err("expected a fresh document upload".into());
+    };
+    let stored = author.put_content(&staged, bytes.clone()).await?;
+    let Write::Created(other) = author.finalize(&stored).await? else {
+        return Err("expected second document release".into());
+    };
+    assert_eq!(other.document.references.len(), 2);
+    let mut query = DirectoryQuery {
+        category: Some(category.code),
+        reference: Some(reference.clone()),
+        media_type: Some(MediaType::Pdf),
+        sort: Some(DirectorySort::TitleAsc),
+        limit: Some(1),
+        ..DirectoryQuery::default()
+    };
+    let page = reader.directory(&query).await?;
+    assert_eq!(page.items, [linked.clone()]);
+    query.cursor = Some(page.next_cursor.ok_or("missing next directory cursor")?);
+    let page = reader.directory(&query).await?;
+    assert_eq!(page.items, [other.document]);
+    assert!(page.next_cursor.is_none());
+    query.category = None;
+    assert_eq!(reader.directory(&query).await, Err(Error::OwnerStatus(400)));
+
+    let removed = author
+        .remove_link(id, linked.revision, other_reference)
+        .await?;
+    assert_eq!(removed.references, original.references);
+    assert_eq!(
+        author.remove_link(id, removed.revision, reference).await,
+        Err(Error::OwnerStatus(409))
+    );
+    let cleared = author
+        .patch_document(
+            id,
+            &DocumentPatch {
+                expected_revision: removed.revision,
+                title: None,
+                description: Some(String::new()),
+                category: Some(String::new()),
+            },
+        )
+        .await?;
+    assert_eq!(cleared.title, updated.title);
+    assert_eq!(cleared.description, None);
+    assert_eq!(cleared.category, None);
+    assert_eq!(cleared.current, original.current);
+    Ok(())
+}
+
+async fn check_audit(
+    auditor: &Client<'_>,
+    reader: &Client<'_>,
+    document: &Document,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let id = document.document_id;
+    let mut query = AuditQuery {
+        limit: Some(2),
+        cursor: None,
+    };
+    assert_eq!(reader.audit(id, &query).await, Err(Error::OwnerStatus(403)));
+    let first = auditor.audit(id, &query).await?;
+    assert_eq!(first.items.len(), 2);
+    query.cursor = Some(first.next_cursor.ok_or("missing next audit cursor")?);
+    let second = auditor.audit(id, &query).await?;
+    assert_eq!(second.items.len(), 2);
+    assert!(first.items[1].at >= second.items[0].at);
+    let mut actions: Vec<_> = first
+        .items
+        .iter()
+        .chain(&second.items)
+        .map(|row| row.action.as_str())
+        .collect();
+    actions.sort_unstable();
+    assert_eq!(
+        actions,
+        [
+            "document.update",
+            "document.update",
+            "link.add",
+            "link.remove"
+        ]
+    );
+    assert!(second.next_cursor.is_some());
     Ok(())
 }
