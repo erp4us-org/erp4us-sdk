@@ -12,16 +12,17 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import time_ns
+import tomllib
 from uuid import uuid4
 
 from consumer import backend_blob, command, require
 from diagnostics_restart import rehearse_restart_wire
 from locked_http_consumer import SDK, build_http_consumer
 
-OWNER = "2fd94cc63a52a4025e5b1bf32b74aa9a711592d0"  # Backend #612 merge
-OWNER_LOCK = "a0ca6514c72f6f607e5d07e872620a221da85d318edc8a62d7e1b4e5275f383b"
+OWNER = "09284b41193b62644dc779cad5e708720a845708"  # Backend #614 merge
+OWNER_LOCK = "7f6ddae2db86018631b3d796e0bb38ec20568069b21c88c26259d11276822c38"
 OWNER_SPECS = {
-    "diagnostics-v1.yaml": "52c8fdec623e868e883b398e6b800cd67655290c2b60ac04c5c119c6d8182cde",
+    "diagnostics-v1.yaml": "06e6da4f0f0b94700866efdf3f3b3cb4eefcfda030bd0294db03a7a62fcfcb5e",
     "diagnostics-runtime-preview-v1.yaml": "8d2ccc48d2793af9aa0ff3d5297c58e82d025883dfd73cac9654e633c23bcab4",
     "diagnostics-restart-preview-v1.yaml": "f6b78633b81f4c8f7afed39adcdac0ece4f146a52ebb34bd568b69d9cacfbeea",
 }
@@ -29,6 +30,8 @@ HERE = Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.diagnostics.yaml")]
 EXEC = ["exec", "-T", "--user", "10001:10001"]
 ARTIFACT = "/run/erp4us/diagnostics/observation-v1.json"
+CONSUMER = "diagnostics-client-proof"
+PROVENANCE = SDK / "crates/erp4us-service-runtime/examples/sdk_provenance.py"
 
 
 def write_json(path, value):
@@ -54,6 +57,11 @@ def identity_fixture(owner, root):
     principals["fixture-restart"] = {
         "actor_id": str(uuid4()), "grants": [], "platform_permissions": ["platform.service.restart"],
     }
+    for subject, grant in [("fixture-services", "platform.services.read"),
+                           ("fixture-databases", "platform.database.read")]:
+        principals[subject] = {
+            "actor_id": str(uuid4()), "grants": [], "platform_permissions": [grant],
+        }
     key = root / "synthetic-signing.key"
     write_json(root / "issuer-jwks.json", create_issuer(key))
     write_json(root / "identity-policy.json", {"issuer": ISSUER, "audience": AUDIENCE, "principals": principals})
@@ -62,7 +70,46 @@ def identity_fixture(owner, root):
         token(subject="fixture-tenant", key=key, platform_permissions=[*permissions, "platform.service.restart"]),
         token(subject="fixture-health", key=key, exp=1),
         token(subject="fixture-restart", key=key),
+        token(subject="fixture-services", key=key),
+        token(subject="fixture-databases", key=key),
     ]
+
+
+def configure_catalog(root, environment):
+    mongo_password = token_hex(24)
+    result = subprocess.run(
+        [*COMPOSE, "exec", "-T", "mongo", "mongosh", "--nodb", "--norc", "--quiet",
+         "--file", "/dev/stdin"],
+        env=environment, text=True, capture_output=True, timeout=30, input=f"""
+        const password = process.env.MONGO_INITDB_ROOT_PASSWORD;
+        const admin = new Mongo("mongodb://fixture_root:" + password + "@mongo:27017/admin").getDB("admin");
+        const metrics = admin.getSiblingDB("fixture_metrics");
+        metrics.createCollection("empty");
+        metrics.empty.createIndex({{kind: 1}}, {{name: "synthetic-withheld-index"}});
+        admin.createRole({{
+            role: "fixtureMetadata",
+            privileges: ["empty", "missing"].map(collection => ({{
+                resource: {{db: "fixture_metrics", collection}}, actions: ["collStats", "listIndexes"]
+            }})),
+            roles: [],
+        }});
+        admin.createUser({{user: "fixture_metadata", pwd: "{mongo_password}", roles: ["fixtureMetadata"]}});
+        print("ready");
+        """,
+    )
+    require(result.returncode == 0 and result.stdout.strip() == "ready", "Could not provision MongoDB fixture")
+    write_json(root / "service-catalog.json", {"services": [
+        {"id": "diagnostics", "display_name": "Diagnostics", "probe": {"kind": "diagnostics"}},
+        {"id": "mongo", "display_name": "MongoDB", "probe": {"kind": "mongodb"}},
+        {"id": "worker", "display_name": "Fixture worker", "probe": {"kind": "none"}},
+    ]})
+    write_json(root / "mongo-allowlist.json", {"databases": [
+        {"name": "fixture_metrics", "owner_service": "worker",
+         "collections": [{"name": "empty"}, {"name": "missing"}]},
+    ]})
+    uri_file = root / "mongo-observer-uri"
+    uri_file.write_text(f"mongodb://fixture_metadata:{mongo_password}@mongo:27017/admin", encoding="utf-8")
+    uri_file.chmod(0o600)
 
 
 def rehearse(owner, root, owner_exe, client_exe):
@@ -70,7 +117,8 @@ def rehearse(owner, root, owner_exe, client_exe):
     require(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project)
             and project not in {"erp4us", "erp4us-preview"}, "Set an isolated COMPOSE_PROJECT_NAME")
     # NATS parses environment values as config tokens; use an alphabetic prefix.
-    environment = dict(os.environ, DIAGNOSTICS_TEST_NATS_PASSWORD=f"fixture-{token_hex(24)}")
+    environment = dict(os.environ, DIAGNOSTICS_TEST_NATS_PASSWORD=f"fixture-{token_hex(24)}",
+                       DIAGNOSTICS_TEST_MONGO_ROOT_PASSWORD=token_hex(24))
 
     def compose(*args):
         subprocess.run([*COMPOSE, *args], env=environment, check=True, timeout=90)
@@ -104,11 +152,15 @@ def rehearse(owner, root, owner_exe, client_exe):
     credentials = identity_fixture(owner, root)
     try:
         compose("up", "-d", "--wait", "--wait-timeout", "40")
+        configure_catalog(root, environment)
         compose("exec", "-T", "runner", "mkdir", "-p", "/proof", "/run/erp4us/diagnostics")
         for path, name in [(owner_exe, "diagnostics"), (client_exe, "consumer"),
                            (root / "issuer-jwks.json", "issuer-jwks.json"),
                            (root / "identity-policy.json", "identity-policy.json")]:
             compose("cp", str(path), f"runner:/proof/{name}")
+        for name in ("service-catalog.json", "mongo-allowlist.json", "mongo-observer-uri"):
+            compose("cp", str(root / name), f"runner:/proof/{name}")
+        compose("exec", "-T", "runner", "chown", "10001:10001", "/proof/mongo-observer-uri")
         start_owner()
         with subprocess.Popen(
             [*COMPOSE, *EXEC, "runner", "/proof/consumer"], env=environment,
@@ -133,6 +185,10 @@ def rehearse(owner, root, owner_exe, client_exe):
                 step("broker-down")
                 compose("start", "nats")
                 step("broker-up")
+                compose("stop", "-t", "5", "mongo")
+                step("mongo-down")
+                compose("start", "mongo")
+                step("mongo-up")
                 fixture(invalid=True)
                 step("invalid")
                 compose(*EXEC, "runner", "sh", "-ec", 'kill "$(cat /tmp/diagnostics.pid)"')
@@ -147,7 +203,34 @@ def rehearse(owner, root, owner_exe, client_exe):
                     consumer.kill()
     finally:
         compose("down", "--volumes")
-    print("Verified live Diagnostics grants, runtime states, bounded logs, NATS expiry and broker/owner recovery.")
+    print("Verified live Diagnostics grants, freshness, catalog, MongoDB metadata, logs and recovery.")
+
+
+def build_environment(root):
+    target, = (line.split()[1] for line in command("rustc", "-vV", cwd=root, capture=True).splitlines()
+               if line.startswith("host: "))
+    provenance = command(
+        sys.executable, "-B", str(PROVENANCE), "--package", CONSUMER, "--target", target,
+        cwd=root, capture=True,
+    )
+    return {**os.environ, "ERP4US_SDK_PROVENANCE_JSON": provenance.strip(),
+            "ERP4US_BUILD_GIT_SHA": "1" * 40, "ERP4US_BUILD_UNIX_MS": "1234"}
+
+
+def check_metadata(executable, root, revision):
+    metadata = json.loads(command(str(executable), "--metadata", cwd=root, capture=True))
+    require(metadata["service_id"] == CONSUMER and metadata["service_version"] == "0.0.0",
+            "Shared metadata should report the caller's package and service ID")
+    require(metadata["build_git_sha"] == "1" * 40 and metadata["built_at_unix_ms"] == 1234
+            and metadata["started_at_unix_ms"] > 1234,
+            "Shared metadata should preserve injected and independently observed times")
+    packages = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    expected = {(pkg["name"], pkg["version"], revision)
+                for pkg in packages if pkg.get("source", "").endswith(f"#{revision}")}
+    crates = metadata["sdk_crates"]
+    require(crates is not None and {(p["name"], p["version"], p["git_revision"]) for p in crates} == expected
+            and len(crates) == len(expected) == 3, "Shared metadata should contain all exact SDK dependencies")
+    print("Verified executable metadata against the independent per-crate Cargo Git lock entries.")
 
 
 def main():
@@ -169,9 +252,11 @@ def main():
         root = Path(directory)
         exe, consumer_lock = build_http_consumer(
             owner, OWNER, OWNER_LOCK, args.sdk_revision, root, HERE / "diagnostics_client.rs",
-            "diagnostics-client-proof", ("erp4us-diagnostics",),
-            features={"erp4us-diagnostics": ["restart"]},
+            CONSUMER, ("erp4us-diagnostics", "erp4us-service-runtime"),
+            features={"erp4us-diagnostics": ["restart"], "erp4us-service-runtime": ["metadata"]},
+            build_environment=build_environment,
         )
+        check_metadata(exe, root, args.sdk_revision)
         if not args.consumer_build_only:
             rehearse_restart_wire(exe)
         if not (args.consumer_build_only or args.restart_wire_only):

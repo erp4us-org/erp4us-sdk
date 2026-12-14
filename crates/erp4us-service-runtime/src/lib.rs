@@ -3,6 +3,9 @@
 pub mod config;
 pub mod lifecycle;
 
+#[cfg(feature = "metadata")]
+pub mod metadata;
+
 #[cfg(feature = "mongo")]
 pub mod mongo;
 

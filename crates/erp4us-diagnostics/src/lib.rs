@@ -1,10 +1,12 @@
 //! Platform observations from Diagnostics, with separately opt-in restart support.
 
+mod catalog;
 mod health;
 mod nats;
 mod observation;
 mod preview;
 
+pub use catalog::*;
 pub use health::*;
 pub use nats::*;
 pub use observation::ObservationWindow;

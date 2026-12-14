@@ -8,7 +8,7 @@ from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
 
-from consumer import FULL_SHA, command, require, sdk_source
+from consumer import FULL_SHA, command, reconcile_coupled_sdk_pins, require, sdk_crate_version, sdk_source
 from warehouse_workflow import owner_http, replica_set
 from workspace_session import identity_fixture
 
@@ -25,10 +25,15 @@ def replace_once(text, old, new):
 
 def migrate_sales(owner, revision):
     root = owner / "Cargo.toml"
-    manifest = root.read_text()
-    old_pin = f'rev = "{BASE_SDK}"'
-    require(manifest.count(old_pin) == 10, "Expected the ten coupled SDK pins in Backend")
-    root.write_text(manifest.replace(old_pin, f'rev = "{revision}"'))
+    lock = owner / "Cargo.lock"
+    original = lock.read_bytes()
+    require(sha256(original).hexdigest() == BACKEND_LOCK, "Pinned Backend lock digest mismatch")
+    sdk = Path(__file__).resolve().parents[2]
+    runtime_version = sdk_crate_version(sdk, revision, "erp4us-service-runtime")
+    updated_manifest, updated_lock = reconcile_coupled_sdk_pins(
+        root.read_text(encoding="utf-8"), original.decode(), BASE_SDK, revision, runtime_version,
+    )
+    root.write_text(updated_manifest, encoding="utf-8")
 
     sales = owner / "services/sales"
     manifest = sales / "Cargo.toml"
@@ -54,15 +59,9 @@ def migrate_sales(owner, revision):
                 response""")
     path.write_text(source)
 
-    lock = owner / "Cargo.lock"
-    original = lock.read_bytes()
-    require(sha256(original).hexdigest() == BACKEND_LOCK, "Pinned Backend lock digest mismatch")
-    old_source = sdk_source(BASE_SDK)
-    require(original.count(old_source.encode()) == 10, "Expected the ten coupled SDK lock entries")
-    updated = original.decode().replace(old_source, sdk_source(revision))
     owner_http_package = f'name = "erp4us-owner-http"\nversion = "0.1.0"\nsource = "{sdk_source(revision)}"'
     before = f'{owner_http_package}\ndependencies = [\n "form_urlencoded",\n'
-    candidate = replace_once(updated, before, before + ' "http",\n').encode()
+    candidate = replace_once(updated_lock, before, before + ' "http",\n').encode()
     lock.write_bytes(candidate)
     return candidate
 

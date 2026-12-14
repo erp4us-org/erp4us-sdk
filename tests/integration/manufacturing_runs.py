@@ -17,7 +17,9 @@ from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 import yaml
 
-from consumer import FULL_SHA, backend_blob, command, require, sdk_source
+from consumer import (
+    FULL_SHA, backend_blob, command, reconcile_coupled_sdk_pins, require, sdk_crate_version, sdk_source,
+)
 from warehouse_workflow import replica_set
 
 
@@ -109,13 +111,13 @@ def rehearse(backend, revision, build_only):
             require(sha256(raw).hexdigest() == digest, "Pinned owner input digest mismatch")
 
         manifest = tree / "Cargo.toml"
-        original = manifest.read_text(encoding="utf-8")
-        require(original.count(f'rev = "{SDK_BASE}"') == 10, "Unexpected owner SDK declarations")
-        manifest.write_text(original.replace(f'rev = "{SDK_BASE}"', f'rev = "{revision}"'),
-                            encoding="utf-8")
-        before = lock.read_bytes()
-        reconciled = before.replace(sdk_source(SDK_BASE).encode(), sdk_source(revision).encode())
-        require(reconciled != before, "Missing owner SDK lock sources")
+        runtime_version = sdk_crate_version(SDK, revision, "erp4us-service-runtime")
+        updated, new_lock = reconcile_coupled_sdk_pins(
+            manifest.read_text(encoding="utf-8"), lock.read_text(encoding="utf-8"),
+            SDK_BASE, revision, runtime_version,
+        )
+        manifest.write_text(updated, encoding="utf-8")
+        reconciled = new_lock.encode()
         lock.write_bytes(reconciled)
         prove_resolution(tree, revision)
 

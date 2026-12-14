@@ -18,11 +18,11 @@ jobs:
       - name: Verify standalone dependency resolution
         run: cargo metadata --locked --format-version 1 > /dev/null
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers -- -D warnings
-      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
-      - name: Rehearse exact Git SDK against the merged Diagnostics owner and JetStream
+      - run: cargo clippy --workspace --all-targets --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers -- -D warnings
+      - run: cargo test --workspace --locked --features erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-article-catalog/hyper-transport,erp4us-diagnostics/restart,erp4us-registry-models/hyper-transport,erp4us-notifications/hyper-transport,erp4us-workspace-session/hyper-transport,erp4us-owner-http/response-headers
+      - name: Rehearse exact Git SDK against merged Diagnostics, JetStream and MongoDB
         env:
-          BACKEND_REVISION: 2fd94cc63a52a4025e5b1bf32b74aa9a711592d0
+          BACKEND_REVISION: 09284b41193b62644dc779cad5e708720a845708
           SDK_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           COMPOSE_PROJECT_NAME: sdk-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}

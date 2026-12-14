@@ -32,6 +32,81 @@ Axum is used by the example only.
   fields in events. Subscriber formatting does not redact dependency events,
   spans or user input; avoid enabling dependency logging that exposes them.
 
+## Service identity and build provenance
+
+Enable the optional `metadata` feature on `erp4us-service-runtime` **`0.2.0`**
+at the [reviewed SDK revision](../../docs/component-versions.md#consumer-pin-migration-for-214).
+Capture once at the consumer's process entry point, before initialization.
+The package version must come from the consumer's compilation unit:
+
+```rust
+use erp4us_service_runtime::metadata::{
+    BuildMetadata, MetadataError, ServiceMetadata, SupportedContract,
+};
+
+fn service_identity() -> Result<ServiceMetadata<'static>, MetadataError> {
+    ServiceMetadata::capture(
+        "master-data",
+        BuildMetadata {
+            package_version: env!("CARGO_PKG_VERSION"),
+            git_sha: option_env!("ERP4US_BUILD_GIT_SHA"),
+            built_at_unix_ms: option_env!("ERP4US_BUILD_UNIX_MS"),
+            sdk_crates_json: option_env!("ERP4US_SDK_PROVENANCE_JSON"),
+        },
+        &[SupportedContract { id: "rest.master-data", version: "1.0.0" }],
+    )
+}
+```
+
+Declare the versions the service actually supports (the REST version above is
+illustrative). Each contract ID can list multiple exact versions; use separate
+IDs for NATS protocol and payload schema. The optional Git SHA (full lowercase
+commit ID) and build time (UTC Unix milliseconds) come from the trusted owner
+build as compile-time inputs. The helper samples runtime start independently.
+Missing or invalid optional inputs serialize as `null`; an explicitly collected
+empty dependency list serializes as `[]`. No runtime environment, Git checkout,
+dependency source URL, raw config, credential or image identity is read or
+reported. The output is descriptive metadata for the operator.
+
+Before building, run [the Python 3.11+ collector](examples/sdk_provenance.py)
+from the same reviewed SDK revision. Run it in the consumer's locked build
+context; use the **same single service package, target and explicit feature
+selection** for both commands. For example, from the Backend workspace root:
+
+```sh
+set -eu
+target=x86_64-unknown-linux-gnu
+export CARGO_TARGET_DIR="$TMPDIR/service-target"
+ERP4US_SDK_PROVENANCE_JSON=$(python3 -B "$REVIEWED_SDK_CHECKOUT/crates/erp4us-service-runtime/examples/sdk_provenance.py" \
+  --package master-data --target "$target")
+export ERP4US_SDK_PROVENANCE_JSON
+cargo build --locked --release --package master-data --target "$target"
+```
+
+Pass `--features`, `--no-default-features` or `--all-features` to both commands
+when used; use a separate invocation per service. The collector selects normal
+dependencies, including transitive dependencies, from `cargo tree --locked`
+for that package and target; it excludes dev/build edges, proc macros, inactive
+target dependencies and unrelated workspace members. It reads resolved full
+Git revisions from the same `Cargo.lock` for the canonical SDK source. It
+preserves multiple versions or revisions when Cargo actually resolved them.
+For explicitly selected path dependencies, pass `--sdk-checkout` for the
+trusted SDK checkout; the resolved package version is recorded and the Git
+revision is `null`, even if that directory is a Git checkout. If collection is
+unavailable, omit the input so the entire list is unknown. A collector error
+does not yield a partial list. The runtime validates the injected JSON and
+bounds it to 16 KiB and 64 crate entries; the service declares up to 32 contract
+versions.
+
+Use the existing private readiness response for the operator's numeric release
+field: attach `metadata.readiness_version()` as `SERVICE_VERSION_HEADER` when
+present, preserving the status, body and cache policy. Backend #614 observes
+this header only on a matching readiness result. Versions with prerelease/build
+suffixes remain exact in the full service metadata and are omitted from this
+numeric header. If the owner elects to serialize full metadata, keep it behind
+its existing private, authorized operator boundary with `Cache-Control:
+no-store`; this SDK installs no route.
+
 ## Run the representative service
 
 The [Axum example](examples/mongo_service.rs) binds to loopback, serves empty
@@ -101,7 +176,7 @@ workspace dependency and verify the consumer lock. For example:
 
 ```toml
 [workspace.dependencies]
-erp4us-service-runtime = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", version = "0.1.0", features = ["mongo", "json-tracing"] }
+erp4us-service-runtime = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<reviewed-full-sdk-sha>", version = "0.2.0", features = ["mongo", "json-tracing"] }
 ```
 
 1. Add `erp4us-service-runtime.workspace = true` to Master Data. Retain the
@@ -141,9 +216,11 @@ the subscriber and retain the service's allowlisted event fields, for example
 Manufacturing's `manufacturing_listening` and `plan_read_unavailable` in the
 [current Diagnostics log view](../erp4us-diagnostics/README.md). Event
 retention, redaction before recording and observer ingestion remain with the
-service and Platform. The future Backend catalog and Platform observer wire
-formats are tracked by [Backend #613](https://github.com/erp4us-org/erp4us/issues/613)
-and [Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243).
+  service and Platform. See the [merged Backend catalog][catalog] and
+  [Platform #243](https://github.com/erp4us-org/erp4us-platform/issues/243) for
+  the owner and observer boundaries.
+
+[catalog]: https://github.com/erp4us-org/erp4us/blob/09284b41193b62644dc779cad5e708720a845708/docs/development/diagnostics-catalog.md
 
 ## Follow-ups under [Backend #511](https://github.com/erp4us-org/erp4us/issues/511)
 

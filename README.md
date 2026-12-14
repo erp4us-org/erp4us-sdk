@@ -8,10 +8,10 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
-- `crates/erp4us-diagnostics`: [platform Diagnostics client](crates/erp4us-diagnostics/README.md) for application health, NATS/JetStream, runtime scans and redacted logs, with [separately opt-in restricted restart](crates/erp4us-diagnostics/README.md#restricted-manufacturing-restart).
+- `crates/erp4us-diagnostics`: [platform Diagnostics client](crates/erp4us-diagnostics/README.md) for service catalog, MongoDB metadata, application health, NATS/JetStream, runtime scans and redacted logs, with [separately opt-in restricted restart](crates/erp4us-diagnostics/README.md#restricted-manufacturing-restart).
 - `crates/erp4us-documents`: [opt-in Documents HTTP v1 client](crates/erp4us-documents/README.md) for linked reads, recoverable upload and verified immutable downloads.
 - `crates/erp4us-s3`: [opt-in private S3 transport](crates/erp4us-s3/README.md) for owner-authorized object reads, writes and deletes.
-- `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional MongoDB and JSON tracing.
+- `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional service metadata, MongoDB and JSON tracing.
 - `crates/erp4us-article-catalog`: [opt-in Master Data HTTP v1 catalog and article management client](crates/erp4us-article-catalog/README.md) for Rust consumers.
 - `crates/erp4us-partner-catalog`: [opt-in Master Data HTTP v1 partner catalog and edit client](crates/erp4us-partner-catalog/README.md) for Rust consumers.
 - `crates/erp4us-sales`: [opt-in Sales HTTP v1 quotation, order and ship-complete dispatch client](crates/erp4us-sales/README.md), with [numbered partial orders](docs/migration/partial-fulfillment.md) and a [combined order directory and exact number lookup](crates/erp4us-sales/README.md#combined-order-directory-and-business-number-lookup).
@@ -41,7 +41,7 @@ Protocol major in the NATS subject prefix, schema major at the suffix, complete 
 
 ## Versioning and consumer migration
 
-- Each Rust crate has its own package version (currently `0.1.0`); the NATS protocol major, payload schema major and producer service version are separate compatibility dimensions. A crate version does not imply a protocol or domain schema upgrade.
+- Each Rust crate has its own package version. See the [component inventory, bump policy, change notes and pin migration](docs/component-versions.md). The NATS protocol version, payload schema version and producer service version are separate compatibility dimensions.
 - The envelope is the shared technical contract; the Article schema and example are compatibility fixtures, not a transfer of domain ownership. The [envelope compatibility cases](contracts/examples/nats/article-registered-envelope-compatibility.json) start from the named `base`, optionally replace the transport `subject`, and overlay top-level `envelope` fields and exact-name `headers` (`null` removes a header). Apply `removeEnvelopeFields` after the overlay. When provided, serialize `prependEnvelopeMembers` before the other members of the same JSON object so both occurrences of a repeated name reach the reader. Preserve differently cased header names as separate entries. `expected` describes the reader outcome; `schemaErrorPaths` records expected shape errors in the object before any wire-only prefix is inserted.
 - The [offline Python reader](tests/contracts/article_reader.py) and Rust wire tests exercise the same cases with exact `1.0.0` support on both wire axes. The cases cover scope, actor and header consistency, rejection of duplicate known envelope metadata, and JetStream deduplication IDs for normal delivery and replay. The Python example leaves owner payload validation to the owner. The [live Python example](tests/contracts/article_jetstream.py) publishes the canonical Article fixture through `nats-py` and passes the received subject, headers and body to the same reader. It checks broker redelivery after a missed ACK and rejection of mismatched tenant scope and unsupported protocol and schema versions before any simulated business effect.
 - The [scoped config conformance example](contracts/examples/nats/config-authorization.md) uses shared offline Rust and Python cases for explicit grants, scope and version rejection, and reconciling notification hints against authorized snapshots across restart and replay. It does not activate a config contract or change the shared envelope.
@@ -819,9 +819,12 @@ image/version or deployment metadata.
 
 The [standalone Git-pinned client rehearsal](tests/integration/diagnostics_client.py)
 builds the Diagnostics owner from Backend
-`2fd94cc63a52a4025e5b1bf32b74aa9a711592d0` with its original lock. It runs the
-four actual routes with signed synthetic operators and a disposable JetStream
-broker. It covers authorization, owner/broker outage and recovery, runtime
+`09284b41193b62644dc779cad5e708720a845708` (#614) with its original lock. It runs
+the read routes with signed synthetic operators, disposable JetStream and an
+authenticated MongoDB metadata fixture. It covers authorization, owner/broker
+outage and recovery, the configured service catalog, MongoDB stop/recovery,
+unavailable vs. missing metadata, a measured zero count and withheld index
+names. It also checks runtime
 artifact freshness, rejected raw log fields, and bounded paginated logs with
 cross-actor and obsolete cursors. The NATS read distinguishes measured zero,
 null and unsupported metrics, checks the expiry of a retained sample and
@@ -837,8 +840,9 @@ cargo build --manifest-path "$OWNER_CHECKOUT/Cargo.toml" --locked -p diagnostics
 python3 -B tests/integration/diagnostics_client.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"
 ```
 
-`--consumer-build-only` checks the owner contract and locks without starting
-Compose. The full harness tears down its Compose project and volumes.
+`--consumer-build-only` checks the owner contract, locks and the standalone
+binary's per-crate provenance without starting Compose. The full harness tears
+down its Compose project and volumes.
 
 ```sh
 cargo test --locked -p erp4us-identity platform_observation

@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "erp4us-diagnostics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "erp4us-owner-http",
  "serde",
@@ -1104,10 +1104,13 @@ dependencies = [
 
 [[package]]
 name = "erp4us-service-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "mongodb",
+ "semver",
+ "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",
