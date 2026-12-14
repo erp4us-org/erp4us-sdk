@@ -8,7 +8,7 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-notifications`: [scoped notification publishing](crates/erp4us-notifications/README.md) over NATS and an [opt-in Registry Workspace inbox client](crates/erp4us-notifications/README.md#registry-workspace-inbox-http-v1).
 - `crates/erp4us-identity`: technical authentication/identity utilities used by Rust services.
 - `crates/erp4us-owner-http`: shared scoped HTTP primitives and an opt-in bounded Hyper adapter for trusted owner peers.
-- `crates/erp4us-diagnostics`: [platform Diagnostics client](crates/erp4us-diagnostics/README.md) for service catalog, MongoDB metadata, application health, NATS/JetStream, runtime scans and redacted logs, with [separately opt-in restricted restart](crates/erp4us-diagnostics/README.md#restricted-manufacturing-restart).
+- `crates/erp4us-diagnostics`: [platform Diagnostics client](crates/erp4us-diagnostics/README.md) for service catalog, MongoDB metadata, application health, NATS/JetStream, [configured runtime and structured events](crates/erp4us-diagnostics/README.md#configured-runtime-and-structured-events-v2), with [separately opt-in restricted restart](crates/erp4us-diagnostics/README.md#restricted-manufacturing-restart).
 - `crates/erp4us-documents`: [opt-in Documents HTTP v1 client and reference owner adapter](crates/erp4us-documents/README.md) for scoped document lifecycle, links, categories, audit, recoverable upload and verified immutable downloads.
 - `crates/erp4us-s3`: [opt-in private S3 transport](crates/erp4us-s3/README.md) for owner-authorized object reads, writes and deletes.
 - `crates/erp4us-service-runtime`: [opt-in Rust service bootstrap, health and shutdown](crates/erp4us-service-runtime/README.md), with optional service metadata, MongoDB and JSON tracing.
@@ -817,19 +817,25 @@ canary redaction through the artifact, API and browser. The preview scope is
 one disposable Compose project; these contracts expose no container
 image/version or deployment metadata.
 
+```sh
+cargo test --locked -p erp4us-identity platform_observation
+python -B tests/contracts/test_platform_observation.py --owner-root /path/to/public/backend -v
+```
+
+### Configured Diagnostics Git consumer
+
 The [standalone Git-pinned client rehearsal](tests/integration/diagnostics_client.py)
-builds the Diagnostics owner from Backend
-`09284b41193b62644dc779cad5e708720a845708` (#614) with its original lock. It runs
-the read routes with signed synthetic operators, disposable JetStream and an
-authenticated MongoDB metadata fixture. It covers authorization, owner/broker
-outage and recovery, the configured service catalog, MongoDB stop/recovery,
-unavailable vs. missing metadata, a measured zero count and withheld index
-names. It also checks runtime
-artifact freshness, rejected raw log fields, and bounded paginated logs with
-cross-actor and obsolete cursors. The NATS read distinguishes measured zero,
-null and unsupported metrics, checks the expiry of a retained sample and
-verifies that the observer reconnects. A loopback responder separately checks
-the NATS and log reply byte ceiling, HTTP 503 handling and log record limit.
+uses merged Backend #619 (`bd097bb415b6e44165221bdb46ba24018afc2d5d`) with its
+original lock and verifies the raw v1 and v2 OpenAPI digests. The same check
+exercises signed synthetic operators, disposable JetStream and MongoDB,
+independent v1 preview coverage, grant denials and recovery. V2 uses the
+exact Platform #244 collector with synthetic Engine replies to produce the
+artifact read by the real owner. The Rust client checks two replicas, stale
+or unavailable evidence, catalog-ID joins, independent release records,
+event page limits, actor and service cursor binding and generation gaps.
+Loopback replies also check HTTP body ceilings. This fixture exercises
+collector projection and real owner ingestion, not live Engine sampling or
+the production mount overlay.
 
 From a clean owner checkout at that pin, with the assigned disposable
 `COMPOSE_PROJECT_NAME` and the SDK Git revision accessible to Cargo:
@@ -837,17 +843,18 @@ From a clean owner checkout at that pin, with the assigned disposable
 ```sh
 export CARGO_TARGET_DIR="$TMPDIR/diagnostics-target"
 cargo build --manifest-path "$OWNER_CHECKOUT/Cargo.toml" --locked -p diagnostics
-python3 -B tests/integration/diagnostics_client.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"
+collector_revision=61e6cb544c684e6495cf882ace62f1bdb948a0ac
+curl -fsSL "https://raw.githubusercontent.com/erp4us-org/erp4us-platform/$collector_revision/scripts/observe-preview-runtime.py" \
+  -o "$TMPDIR/observe-preview-runtime.py"
+python3 -B tests/integration/diagnostics_client.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)" \
+  --collector "$TMPDIR/observe-preview-runtime.py"
 ```
 
-`--consumer-build-only` checks the owner contract, locks and the standalone
-binary's per-crate provenance without starting Compose. The full harness tears
-down its Compose project and volumes.
-
-```sh
-cargo test --locked -p erp4us-identity platform_observation
-python -B tests/contracts/test_platform_observation.py --owner-root /path/to/public/backend -v
-```
+The harness verifies the collector digest before loading it. The standalone
+consumer's reconciled lock must match the declared SDK revision and the pinned
+owner's registry package set. `--consumer-build-only` checks the pins, lock and
+executable's service metadata (including unknown inputs) without Compose or
+the collector argument. The full harness tears down its Compose volumes.
 
 The [Stage 01 scoped owner-read experiment](docs/compatibility/scoped-owner-read-delegation.md)
 uses synthetic proofs to evaluate caller-to-Procurement delegation for a

@@ -13,7 +13,7 @@ SDK = Path(__file__).resolve().parents[2]
 
 
 def build_http_consumer(owner, owner_revision, owner_digest, revision, root, source, name, crates,
-                        *, features=None, build_environment=None):
+                        *, features=None, build_environment=None, additional_sources=()):
     require(FULL_SHA.fullmatch(revision), "Expected an exact SDK Git SHA")
     sdk_lock = backend_blob(SDK, revision, "Cargo.lock")
     require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "SDK lock differs from the Git pin")
@@ -53,6 +53,8 @@ uuid = "={versions['uuid']}"
     (root / "rust-toolchain.toml").write_bytes(backend_blob(owner, owner_revision, "rust-toolchain.toml"))
     (root / "src").mkdir()
     shutil.copyfile(source, root / "src/main.rs")
+    for path in additional_sources:
+        shutil.copyfile(path, root / "src" / path.name)
     command("cargo", "metadata", "--format-version", "1", cwd=root, capture=True)
     reconciled = lock.read_bytes()
     after = tomllib.loads(reconciled.decode())

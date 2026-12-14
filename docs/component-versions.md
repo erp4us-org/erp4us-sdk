@@ -13,7 +13,7 @@ The verified baseline is SDK `78d1b24bee40897ab8081a8bdbe1fa01bfaae966` (#213 me
 | SDK crate | Baseline | After #214 |
 |---|---|---|
 | `erp4us-article-catalog` | `0.1.0` | `0.1.0` |
-| `erp4us-diagnostics` | `0.1.0` | `0.2.0` |
+| `erp4us-diagnostics` | `0.1.0` | `0.3.0` |
 | `erp4us-documents` | `0.1.0` | `0.1.0` |
 | `erp4us-identity` | `0.1.0` | `0.1.0` |
 | `erp4us-manufacturing` | `0.1.0` | `0.1.0` |
@@ -32,6 +32,7 @@ The verified baseline is SDK `78d1b24bee40897ab8081a8bdbe1fa01bfaae966` (#213 me
 `third-party/nkeys-compat` remains the excluded `nkeys` `0.4.5` patch, outside the SDK component inventory.
 
 - **Diagnostics `0.2.0`** adds the configured service catalog and allowlisted MongoDB metadata reads against Backend #614. The actual `0.1.0` baseline already contained NATS/JetStream observations and opt-in restart preview/confirmation; those APIs and their owner contracts carry forward.
+- **Diagnostics `0.3.0`** adds configured runtime inventory and structured events against Backend #619's independent v2 contract. The v1 clients and grants are unchanged. Consumers opting into v2 update the exact Git pin and the Diagnostics requirement to `0.3.0`, then reconcile and verify their lock.
 - **Service runtime `0.2.0`** adds opt-in service identity, build metadata and per-service SDK dependency provenance. The actual `0.1.0` baseline already contained config, lifecycle, MongoDB readiness and telemetry primitives; existing entry points carry forward.
 
 ### Documents `0.2.0` (SDK #216)
@@ -44,6 +45,10 @@ requirement to `0.2.0`, and reconcile and verify the consumer lock.
 `erp4us-owner-http` and `erp4us-s3` remain at `0.1.0`; there is no wire or
 stored-data migration. Roll back the Documents requirement, pin, lock and call
 sites together.
+
+Follow up with EML/MSG media types and an exact contract rehearsal after
+[Backend #622](https://github.com/erp4us-org/erp4us/pull/622) merges. Its pending
+contract is not used as a pin or evidence of Outlook compatibility.
 
 ## Consumer pin migration for #214
 

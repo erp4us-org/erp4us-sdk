@@ -1,6 +1,6 @@
 use crate::{
     ApplicationHealth, HeaderValue, LogCursor, LogLimit, LogReport, MongoDiagnostics, NatsReport,
-    Peer, RuntimeReport, ServiceCatalog,
+    Peer, RuntimeReport, ServiceCatalog, configured,
 };
 use erp4us_owner_http::hyper_transport::{
     Error as TransportError, JsonResponseError, check_no_store_json_response,
@@ -14,6 +14,8 @@ pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 // 16 collections × 64 projected indexes with up to 80 ASCII bytes per name
 // can exceed the legacy 64 KiB limit in a valid owner response.
 const MAX_DATABASE_RESPONSE_BYTES: usize = 256 * 1024;
+// 128 replicas can each include a full image reference, tag and measurements.
+const MAX_CONFIGURED_RUNTIME_BYTES: usize = 256 * 1024;
 const SUCCESS: &[u16] = &[200];
 
 /// Read from a fixed, trusted Diagnostics owner. Pass the current verified
@@ -38,6 +40,50 @@ impl<'a> Client<'a> {
 
     pub async fn runtime(&self, bearer: &HeaderValue) -> Result<RuntimeReport, Error> {
         self.read(bearer, "/v1/admin/runtime", None).await
+    }
+
+    /// Read configured per-replica observations with both `platform.runtime.read`
+    /// and `platform.services.read`. The v1 preview remains independent.
+    pub async fn configured_runtime(
+        &self,
+        bearer: &HeaderValue,
+    ) -> Result<configured::RuntimeReport, Error> {
+        self.read_bounded(
+            bearer,
+            "/v2/admin/runtime",
+            None,
+            MAX_CONFIGURED_RUNTIME_BYTES,
+        )
+        .await
+    }
+
+    /// Read approved structured events for one catalog ID with `platform.logs.read`.
+    /// On `CursorGone`, discard the previous window and reload without a cursor,
+    /// showing the discontinuity.
+    pub async fn configured_logs(
+        &self,
+        bearer: &HeaderValue,
+        service: &configured::CatalogId,
+        limit: LogLimit,
+        cursor: Option<&configured::EventCursor>,
+    ) -> Result<configured::LogReport, Error> {
+        let query = match cursor {
+            Some(cursor) => {
+                json!({"service": service.as_str(), "limit": limit.get(), "cursor": cursor.as_str()})
+            }
+            None => json!({"service": service.as_str(), "limit": limit.get()}),
+        };
+        let report: configured::LogReport = self
+            .read(bearer, "/v2/admin/diagnostic-logs", Some(query))
+            .await
+            .map_err(|error| match error {
+                Error::UnexpectedStatus(404) => Error::UnknownCatalogService,
+                _ => error,
+            })?;
+        if !report.matches_request(service, limit, cursor.is_some()) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(report)
     }
 
     /// Read the fixed NATS/JetStream observation with `platform.nats.read`.
@@ -117,6 +163,7 @@ pub enum Error {
     InvalidRequest,
     Unauthenticated,
     Forbidden,
+    UnknownCatalogService,
     CursorGone,
     Unavailable,
     Timeout,
@@ -151,6 +198,7 @@ impl fmt::Display for Error {
             Self::InvalidRequest => "invalid Diagnostics request",
             Self::Unauthenticated => "Diagnostics requires a verified caller",
             Self::Forbidden => "Diagnostics denied the platform read",
+            Self::UnknownCatalogService => "service is outside the configured Diagnostics catalog",
             Self::CursorGone => "Diagnostics log cursor no longer continues the same window",
             Self::Unavailable => "Diagnostics owner is unavailable",
             Self::Timeout => "Diagnostics read exceeded the deadline",

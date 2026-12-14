@@ -29,5 +29,9 @@ tracing = "=0.1.44"
 name = "mongo_service"
 required-features = ["mongo", "json-tracing"]
 
+[[example]]
+name = "service_metadata"
+required-features = ["metadata"]
+
 [lints]
 workspace = true

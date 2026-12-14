@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "erp4us-diagnostics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "erp4us-owner-http",
  "serde",
