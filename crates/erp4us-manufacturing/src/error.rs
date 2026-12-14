@@ -15,6 +15,9 @@ pub enum InputError {
     RunInputs,
     BomVersion,
     StockRunLocation,
+    MeasuredMaterials,
+    MeasuredDefinition,
+    MeasuredWarehouse,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]

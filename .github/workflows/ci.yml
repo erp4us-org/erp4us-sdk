@@ -425,6 +425,17 @@ jobs:
           git -C "$owner" switch --detach FETCH_HEAD
           cargo build --manifest-path "$owner/Cargo.toml" --locked -p manufacturing -p inventory -p master-data
           python -B tests/integration/stock_runs.py "$owner" "$SDK_REVISION"
+      - name: "Rehearse exact Git SDK measured KG runs against Backend #607"
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$TMPDIR/manufacturing-target"
+          owner="$TMPDIR/backend-measured-runs"
+          revision=ea59b7068ccd871191153b1f1d27110fef7ed14c
+          git init -q "$owner"
+          git -C "$owner" fetch --no-tags --depth=1 https://github.com/erp4us-org/erp4us.git "$revision"
+          git -C "$owner" switch --detach FETCH_HEAD
+          cargo build --manifest-path "$owner/Cargo.toml" --locked -p manufacturing -p inventory -p master-data
+          python -B tests/integration/measured_runs.py "$owner" "$SDK_REVISION"
   order-settlement-owner:
     runs-on: ubuntu-latest
     timeout-minutes: 30

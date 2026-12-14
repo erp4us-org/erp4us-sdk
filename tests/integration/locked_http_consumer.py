@@ -12,7 +12,8 @@ from consumer import FULL_SHA, SDK_URL, SDK_VERSION, backend_blob, command, requ
 SDK = Path(__file__).resolve().parents[2]
 
 
-def build_http_consumer(owner, owner_revision, owner_digest, revision, root, source, name, crates):
+def build_http_consumer(owner, owner_revision, owner_digest, revision, root, source, name, crates,
+                        *, features=None):
     require(FULL_SHA.fullmatch(revision), "Expected an exact SDK Git SHA")
     sdk_lock = backend_blob(SDK, revision, "Cargo.lock")
     require((SDK / "Cargo.lock").read_bytes() == sdk_lock, "SDK lock differs from the Git pin")
@@ -20,10 +21,14 @@ def build_http_consumer(owner, owner_revision, owner_digest, revision, root, sou
     require(sha256(owner_lock).hexdigest() == owner_digest, "Owner lock digest mismatch")
     before = tomllib.loads(owner_lock.decode())
     versions = {pkg["name"]: pkg["version"] for pkg in before["package"]}
-    git_dependencies = "\n".join(
-        f'{crate} = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}" }}'
-        for crate in crates
-    )
+    features = features or {}
+    git_dependencies = []
+    for crate in crates:
+        flags = f", features = {json.dumps(features[crate])}" if crate in features else ""
+        git_dependencies.append(
+            f'{crate} = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}"{flags} }}'
+        )
+    dependencies = "\n".join(git_dependencies)
     (root / "Cargo.toml").write_text(f"""
 [package]
 name = "{name}"
@@ -33,7 +38,7 @@ publish = false
 
 [dependencies]
 erp4us-owner-http = {{ git = "{SDK_URL}", rev = "{revision}", version = "{SDK_VERSION}", features = ["hyper-transport"] }}
-{git_dependencies}
+{dependencies}
 serde = {{ version = "={versions['serde']}", features = ["derive"] }}
 serde_json = "={versions['serde_json']}"
 tokio = {{ version = "={versions['tokio']}", features = ["rt", "net", "time"] }}

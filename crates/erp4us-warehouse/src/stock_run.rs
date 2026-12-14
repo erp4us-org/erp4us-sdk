@@ -88,18 +88,7 @@ where
         self.stock_run_exchange(Method::Post, run, &[200, 201])
             .await
             .map(|(status, posting)| ReservationOutcome::from_response(status, posting))
-            .map_err(|error| match error {
-                ClientError::Owner(OwnerError::UnexpectedStatus(408)) => {
-                    ClientError::Owner(OwnerError::RequestTimeout)
-                }
-                ClientError::Transport(_)
-                | ClientError::Owner(OwnerError::Unavailable | OwnerError::UnexpectedStatus(_))
-                | ClientError::ResponseMetadata(_)
-                | ClientError::InvalidResponse => {
-                    ClientError::StockRunOutcomeUnknown(Box::new(error))
-                }
-                _ => error,
-            })
+            .map_err(posting_error)
     }
 
     async fn stock_run_exchange(
@@ -121,6 +110,19 @@ where
             .valid_for(run)
             .then_some((status, posting))
             .ok_or(ClientError::InvalidResponse)
+    }
+}
+
+pub(crate) fn posting_error<E>(error: ClientError<E>) -> ClientError<E> {
+    match error {
+        ClientError::Owner(OwnerError::UnexpectedStatus(408)) => {
+            ClientError::Owner(OwnerError::RequestTimeout)
+        }
+        ClientError::Transport(_)
+        | ClientError::Owner(OwnerError::Unavailable | OwnerError::UnexpectedStatus(_))
+        | ClientError::ResponseMetadata(_)
+        | ClientError::InvalidResponse => ClientError::StockRunOutcomeUnknown(Box::new(error)),
+        _ => error,
     }
 }
 

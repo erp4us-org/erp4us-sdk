@@ -161,6 +161,7 @@ pub enum RunConflict {
     CommandConflict,
     BomChanged,
     StockRunAlreadyCompleted,
+    MeasuredRecordExists,
     #[serde(other)]
     Other,
 }
@@ -371,7 +372,15 @@ pub(crate) fn decode<R: DeserializeOwned, E>(
     response: ResponseWithMetadata,
     matches: impl FnOnce(&R) -> bool,
 ) -> Result<R, Error<E>> {
-    if response.response.body.len() > MAX_RESPONSE_BYTES {
+    decode_bounded(response, MAX_RESPONSE_BYTES, matches)
+}
+
+pub(crate) fn decode_bounded<R: DeserializeOwned, E>(
+    response: ResponseWithMetadata,
+    max_bytes: usize,
+    matches: impl FnOnce(&R) -> bool,
+) -> Result<R, Error<E>> {
+    if response.response.body.len() > max_bytes {
         return Err(Error::ResponseTooLarge);
     }
     response

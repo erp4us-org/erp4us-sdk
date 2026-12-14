@@ -16,8 +16,8 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - `crates/erp4us-sales`: [opt-in Sales HTTP v1 quotation, order and ship-complete dispatch client](crates/erp4us-sales/README.md), with [numbered partial orders](docs/migration/partial-fulfillment.md) and a [combined order directory and exact number lookup](crates/erp4us-sales/README.md#combined-order-directory-and-business-number-lookup).
 - `crates/erp4us-procurement`: [opt-in Procurement HTTP v1 issued order and receipt evidence client](crates/erp4us-procurement/README.md) for Rust consumers.
 - `crates/erp4us-registry-models`: [Registry Workspace model status, exact EUR budget and editable assistant policy](crates/erp4us-registry-models/README.md) for authorized Rust operator clients.
-- `crates/erp4us-manufacturing`: [opt-in Manufacturing HTTP client](crates/erp4us-manufacturing/README.md) for BOMs, production runs and [standalone whole-EA actuals](crates/erp4us-manufacturing/README.md#standalone-stock-runs).
-- `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md), with [partial fulfillment](docs/migration/partial-fulfillment.md) and [standalone stock posting evidence](crates/erp4us-warehouse/README.md#standalone-stock-run-posting).
+- `crates/erp4us-manufacturing`: [opt-in Manufacturing HTTP client](crates/erp4us-manufacturing/README.md) for BOMs, production runs, [standalone whole-EA actuals](crates/erp4us-manufacturing/README.md#standalone-stock-runs) and [measured KG runs](#exact-kg-measured-run-rehearsal).
+- `crates/erp4us-warehouse`: [opt-in Inventory HTTP client for warehouse layout, stock, movements and located reservations](crates/erp4us-warehouse/README.md), with [partial fulfillment](docs/migration/partial-fulfillment.md), [standalone stock posting evidence](crates/erp4us-warehouse/README.md#standalone-stock-run-posting) and opt-in [exact KG pool observations and posting](#exact-kg-measured-run-rehearsal).
 - `crates/erp4us-workspace-session`: [opt-in Master Data verified Workspace session reader](crates/erp4us-workspace-session/README.md) for Rust operator and integration consumers.
 - `third-party/nkeys-compat`: existing workspace dependency patch; retain until upstream compatibility is reviewed.
 - `contracts/schemas/nats-envelope-v1.json`: authoritative shared protocol schema; see [contract ownership](#contract-ownership).
@@ -436,6 +436,26 @@ python -B tests/integration/stock_runs.py "$OWNER_CHECKOUT" "$(git rev-parse HEA
 The Git commit must be available to Cargo. The harness tears down its Compose
 volumes. `--consumer-build-only` checks both contract pins and locked consumer
 resolution without starting any owners.
+
+### Exact KG measured-run rehearsal
+
+The existing `manufacturing-run-owner` job also runs the
+[measured-run consumer](tests/integration/measured_runs.py) against [Backend
+#607](https://github.com/erp4us-org/erp4us/pull/607) at
+`ea59b7068ccd871191153b1f1d27110fef7ed14c`. The consumer uses the exact SDK
+Git revision, checks scoped v2 responses against the pinned OpenAPI schemas,
+and runs real Manufacturing, Inventory and Master Data with signed synthetic
+actors and disposable MongoDB. It reconciles 100 KG into 70 KG good output,
+25 KG stockable residue and 5 KG explicit variance, then consumes the
+intermediate and residue in a second run. It verifies held stock, insufficient
+free-stock rollback, scope denials, seven immutable physical movements, and
+recovery after a deliberately discarded committed reply and owner restart.
+Only opening stock is seeded; all run movements are written by Inventory.
+
+Use the whole-EA rehearsal commands above with that owner revision and run
+`python -B tests/integration/measured_runs.py "$OWNER_CHECKOUT" "$(git rev-parse HEAD)"`.
+Use `--consumer-build-only` to verify the SDK Git pin, original owner
+lock digest and reconciled consumer lock without starting owners.
 
 ### Registry model capability status compatibility
 
