@@ -252,6 +252,7 @@ mod tests {
 
     const TEST_KEY: &[u8] = b"synthetic-unit-test-only-not-a-production-key";
     mod platform_observation;
+    mod scoped_http;
     mod scoped_owner_read;
 
     const PERMISSION: &str = "platform.runtime.read";

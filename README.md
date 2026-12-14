@@ -24,6 +24,9 @@ Part of [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190). The initi
 - The Article schema and example are compatibility fixtures for the Master Data contract.
 - `erpctl`, business services and domain-specific OpenAPI remain outside this SDK snapshot.
 
+For owner-side authorization and response handling, see the
+[scoped HTTP boundary migration recipe](docs/migration/scoped-http-boundaries.md).
+
 The standalone Cargo.lock was reconciled from the upstream seed and committed at `18fcce207f12edd6476cec3e107fb0c1234e1b68`; [SDK CI](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47063579887) passed the committed-lock gate. Keep `publish = false`; no package publishing or official releases. See the [messaging crate guide](crates/erp4us-messaging/README.md).
 
 Protocol major in the NATS subject prefix, schema major at the suffix, complete versions in headers and explicit supported ranges remain unchanged. Standalone CI includes an isolated broker lane and language-neutral schema checks. See the [reconciliation and rollback record](docs/migration/sdk-reconciliation.md) for the reviewed lockfiles, upstream PRs and exact Platform pins.
