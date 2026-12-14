@@ -16,22 +16,27 @@ import tomllib
 from uuid import uuid4
 
 from consumer import backend_blob, command, require
+from diagnostics_collector import CollectorFixture, POLICY
 from diagnostics_restart import rehearse_restart_wire
 from locked_http_consumer import SDK, build_http_consumer
 
-OWNER = "09284b41193b62644dc779cad5e708720a845708"  # Backend #614 merge
-OWNER_LOCK = "7f6ddae2db86018631b3d796e0bb38ec20568069b21c88c26259d11276822c38"
+OWNER = "bd097bb415b6e44165221bdb46ba24018afc2d5d"  # Backend #619 merge
+OWNER_LOCK = "e8eead1bfd5df547d4646ab6174c1c67f8b428171a6d008efe85643095136df7"
 OWNER_SPECS = {
     "diagnostics-v1.yaml": "06e6da4f0f0b94700866efdf3f3b3cb4eefcfda030bd0294db03a7a62fcfcb5e",
     "diagnostics-runtime-preview-v1.yaml": "8d2ccc48d2793af9aa0ff3d5297c58e82d025883dfd73cac9654e633c23bcab4",
     "diagnostics-restart-preview-v1.yaml": "f6b78633b81f4c8f7afed39adcdac0ece4f146a52ebb34bd568b69d9cacfbeea",
+    "diagnostics-runtime-v2.yaml": "744248e25472a16782fb2bfa62ad99a7f66df0a28632592f0ba703b55b4eab97",
 }
 HERE = Path(__file__).resolve().parent
 COMPOSE = ["docker", "compose", "-f", str(HERE / "compose.diagnostics.yaml")]
 EXEC = ["exec", "-T", "--user", "10001:10001"]
 ARTIFACT = "/run/erp4us/diagnostics/observation-v1.json"
+V2_ARTIFACT = "/run/erp4us/runtime-observation/observation-v2.json"
 CONSUMER = "diagnostics-client-proof"
-PROVENANCE = SDK / "crates/erp4us-service-runtime/examples/sdk_provenance.py"
+EXAMPLES = SDK / "crates/erp4us-service-runtime/examples"
+PROVENANCE = EXAMPLES / "sdk_provenance.py"
+METADATA_INPUTS = ("ERP4US_SDK_PROVENANCE_JSON", "ERP4US_BUILD_GIT_SHA", "ERP4US_BUILD_UNIX_MS")
 
 
 def write_json(path, value):
@@ -41,7 +46,10 @@ def write_json(path, value):
 
 def identity_fixture(owner, root):
     sys.path.insert(0, str(owner / "tests/integration"))
-    from identity_fixture import AUDIENCE, ISSUER, ORGANIZATION, TENANT, create_issuer, token
+    from identity_fixture import (
+        AUDIENCE, ISSUER, ORGANIZATION, SCOPED_DEMO_SUBJECT, TENANT, create_issuer,
+        scoped_demo_principal, token,
+    )
 
     permissions = ["platform.health.read", "platform.runtime.read", "platform.logs.read", "platform.nats.read"]
     subjects = ["fixture-health", "fixture-runtime", "fixture-logs", "fixture-nats", "fixture-other-logs"]
@@ -62,6 +70,11 @@ def identity_fixture(owner, root):
         principals[subject] = {
             "actor_id": str(uuid4()), "grants": [], "platform_permissions": [grant],
         }
+    principals["fixture-configured-runtime"] = {
+        "actor_id": str(uuid4()), "grants": [],
+        "platform_permissions": ["platform.services.read", "platform.runtime.read"],
+    }
+    principals[SCOPED_DEMO_SUBJECT] = scoped_demo_principal()
     key = root / "synthetic-signing.key"
     write_json(root / "issuer-jwks.json", create_issuer(key))
     write_json(root / "identity-policy.json", {"issuer": ISSUER, "audience": AUDIENCE, "principals": principals})
@@ -72,6 +85,8 @@ def identity_fixture(owner, root):
         token(subject="fixture-restart", key=key),
         token(subject="fixture-services", key=key),
         token(subject="fixture-databases", key=key),
+        token(subject="fixture-configured-runtime", key=key),
+        token(subject=SCOPED_DEMO_SUBJECT, key=key),
     ]
 
 
@@ -101,7 +116,8 @@ def configure_catalog(root, environment):
     write_json(root / "service-catalog.json", {"services": [
         {"id": "diagnostics", "display_name": "Diagnostics", "probe": {"kind": "diagnostics"}},
         {"id": "mongo", "display_name": "MongoDB", "probe": {"kind": "mongodb"}},
-        {"id": "worker", "display_name": "Fixture worker", "probe": {"kind": "none"}},
+        {"id": "worker", "display_name": "Fixture worker", "probe": {"kind": "none"},
+         "runtime_service": "worker-process"},
     ]})
     write_json(root / "mongo-allowlist.json", {"databases": [
         {"name": "fixture_metrics", "owner_service": "worker",
@@ -112,7 +128,7 @@ def configure_catalog(root, environment):
     uri_file.chmod(0o600)
 
 
-def rehearse(owner, root, owner_exe, client_exe):
+def rehearse(owner, root, owner_exe, client_exe, collector):
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
     require(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project)
             and project not in {"erp4us", "erp4us-preview"}, "Set an isolated COMPOSE_PROJECT_NAME")
@@ -123,11 +139,22 @@ def rehearse(owner, root, owner_exe, client_exe):
     def compose(*args):
         subprocess.run([*COMPOSE, *args], env=environment, check=True, timeout=90)
 
-    def start_owner():
+    def start_owner(*, configured=True):
+        settings = [
+            "-e", f"ERP4US_DIAGNOSTICS_RUNTIME_PROJECT={project}",
+            "-e", "ERP4US_DIAGNOSTICS_EVENT_CATALOG_FILE=/proof/event-catalog.json",
+        ] if configured else []
         compose(
-            *EXEC, "--detach", "runner", "sh", "-ec",
+            *EXEC, "--detach", *settings, "runner", "sh", "-ec",
             'echo "$$" > /tmp/diagnostics.pid; exec /proof/diagnostics >/dev/null 2>&1',
         )
+
+    def stop_owner():
+        compose(*EXEC, "runner", "sh", "-ec", 'kill "$(cat /tmp/diagnostics.pid)"')
+
+    def publish(path, destination):
+        compose("cp", str(path), f"runner:{destination}.next")
+        compose("exec", "-T", "runner", "mv", f"{destination}.next", destination)
 
     def fixture(*, stale=False, invalid=False, recovered=False):
         now = time_ns() // 1_000_000 - (31_000 if stale else 5)
@@ -145,23 +172,32 @@ def rehearse(owner, root, owner_exe, client_exe):
                          "manufacturing": "present_running" if recovered else "present_exited"},
             "logs": {"generation": generation, "first": 101, "records": records},
         })
-        compose("cp", str(path), f"runner:{ARTIFACT}.next")
-        compose("exec", "-T", "runner", "mv", f"{ARTIFACT}.next", ARTIFACT)
+        publish(path, ARTIFACT)
+
+    observations = CollectorFixture(collector, project)
+
+    def publish_v2(artifact):
+        path = root / "observation-v2.json"
+        path.write_bytes(observations.payload(artifact))
+        path.chmod(0o444)
+        publish(path, V2_ARTIFACT)
 
     generation = str(uuid4())
     credentials = identity_fixture(owner, root)
     try:
         compose("up", "-d", "--wait", "--wait-timeout", "40")
         configure_catalog(root, environment)
-        compose("exec", "-T", "runner", "mkdir", "-p", "/proof", "/run/erp4us/diagnostics")
+        compose("exec", "-T", "runner", "mkdir", "-p", "/proof",
+                "/run/erp4us/diagnostics", "/run/erp4us/runtime-observation")
+        write_json(root / "event-catalog.json", {"version": 1, "services": POLICY})
         for path, name in [(owner_exe, "diagnostics"), (client_exe, "consumer"),
                            (root / "issuer-jwks.json", "issuer-jwks.json"),
                            (root / "identity-policy.json", "identity-policy.json")]:
             compose("cp", str(path), f"runner:/proof/{name}")
-        for name in ("service-catalog.json", "mongo-allowlist.json", "mongo-observer-uri"):
+        for name in ("service-catalog.json", "mongo-allowlist.json", "mongo-observer-uri", "event-catalog.json"):
             compose("cp", str(root / name), f"runner:/proof/{name}")
         compose("exec", "-T", "runner", "chown", "10001:10001", "/proof/mongo-observer-uri")
-        start_owner()
+        start_owner(configured=False)
         with subprocess.Popen(
             [*COMPOSE, *EXEC, "runner", "/proof/consumer"], env=environment,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -177,6 +213,30 @@ def rehearse(owner, root, owner_exe, client_exe):
                 # The only bearer input is the client's stdin; outputs are step names.
                 consumer.stdin.write("\n".join(credentials) + "\n")
                 step("initial")
+                stop_owner()
+                step("owner-down")
+                start_owner()
+                step("v2-missing")
+                publish_v2(observations.sample())
+                step("v2-pending")
+                fresh = observations.sample()
+                publish_v2(fresh)
+                step("v2-fresh")
+                publish_v2({**fresh, "project": "foreign-project"})
+                step("v2-foreign")
+                publish_v2(observations.sample(replacement=True))
+                step("v2-reset")
+                publish_v2(observations.sample(replacement=True))
+                step("v2-recovered")
+                stale = observations.sample(replacement=True, expired=True)
+                stale["versions"] = {
+                    "state": "available", "observed_at_unix_ms": time_ns() // 1_000_000,
+                    "installed": {"platform_version": "0.1.0-alpha.1", "manifest_sha256": "1" * 64},
+                    "candidate": {"state": "verified", "platform_version": "0.1.0-alpha.2",
+                                  "manifest_sha256": "2" * 64, "relation": "newer"},
+                }
+                publish_v2(stale)
+                step("v2-stale")
                 fixture()
                 step("fresh")
                 fixture(stale=True)
@@ -191,7 +251,7 @@ def rehearse(owner, root, owner_exe, client_exe):
                 step("mongo-up")
                 fixture(invalid=True)
                 step("invalid")
-                compose(*EXEC, "runner", "sh", "-ec", 'kill "$(cat /tmp/diagnostics.pid)"')
+                stop_owner()
                 step("owner-down")
                 fixture(recovered=True)
                 start_owner()
@@ -230,6 +290,13 @@ def check_metadata(executable, root, revision):
     crates = metadata["sdk_crates"]
     require(crates is not None and {(p["name"], p["version"], p["git_revision"]) for p in crates} == expected
             and len(crates) == len(expected) == 3, "Shared metadata should contain all exact SDK dependencies")
+    env = {key: value for key, value in os.environ.items() if key not in METADATA_INPUTS}
+    unknown = json.loads(command("cargo", "run", "--locked", "--quiet", "--", "--metadata",
+                                 cwd=root, capture=True, env=env))
+    require(unknown["service_version"] == "0.0.0" and unknown["service_id"] == CONSUMER
+            and unknown["started_at_unix_ms"] > 1234
+            and all(unknown[key] is None for key in ("build_git_sha", "built_at_unix_ms", "sdk_crates")),
+            "Optional provenance must be unknown when it is not injected")
     print("Verified executable metadata against the independent per-crate Cargo Git lock entries.")
 
 
@@ -237,10 +304,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("owner", type=Path, help=f"Clean Diagnostics owner checkout at {OWNER}")
     parser.add_argument("sdk_revision", help="Full Git SHA of the candidate SDK")
+    parser.add_argument("--collector", type=Path, help="Local copy of the exact Platform #244 collector")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--consumer-build-only", action="store_true")
     mode.add_argument("--restart-wire-only", action="store_true")
     args = parser.parse_args()
+    if not (args.consumer_build_only or args.restart_wire_only) and not args.collector:
+        parser.error("--collector is required for the live rehearsal")
     owner = args.owner.resolve()
     require(command("git", "rev-parse", "HEAD", cwd=owner, capture=True).strip() == OWNER
             and not command("git", "status", "--porcelain", cwd=owner, capture=True),
@@ -255,15 +325,16 @@ def main():
             CONSUMER, ("erp4us-diagnostics", "erp4us-service-runtime"),
             features={"erp4us-diagnostics": ["restart"], "erp4us-service-runtime": ["metadata"]},
             build_environment=build_environment,
+            additional_sources=(HERE / "configured_diagnostics_client.rs", EXAMPLES / "service_metadata.rs"),
         )
-        check_metadata(exe, root, args.sdk_revision)
         if not args.consumer_build_only:
             rehearse_restart_wire(exe)
         if not (args.consumer_build_only or args.restart_wire_only):
             target = Path(os.environ["CARGO_TARGET_DIR"])
             require(target.is_absolute() and (target / "debug/diagnostics").is_file(),
                     "Set an absolute CARGO_TARGET_DIR and build the locked Diagnostics owner first")
-            rehearse(owner, root, target / "debug/diagnostics", exe)
+            rehearse(owner, root, target / "debug/diagnostics", exe, args.collector.resolve())
+        check_metadata(exe, root, args.sdk_revision)
         require((root / "Cargo.lock").read_bytes() == consumer_lock, "Standalone consumer lock changed")
     require((SDK / "Cargo.lock").read_bytes() == backend_blob(SDK, args.sdk_revision, "Cargo.lock"),
             "SDK lock changed during verification")

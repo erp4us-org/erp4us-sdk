@@ -5,7 +5,6 @@ use erp4us_diagnostics::{
     NatsObserverConnection, NatsReachability, Peer, Readiness, RuntimeState, ServiceReadiness,
     ServiceState, Unobserved,
 };
-use erp4us_service_runtime::metadata::{BuildMetadata, ServiceMetadata, SupportedContract};
 use std::{
     io::{self, BufRead, BufReader, Write},
     net::TcpListener,
@@ -13,6 +12,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{Instant, sleep};
+
+mod configured_diagnostics_client;
+mod service_metadata;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -82,6 +84,7 @@ async fn denials(client: &Client<'_>, bearer: &[HeaderValue]) {
         _,
         services,
         databases,
+        ..,
     ] = bearer
     else {
         panic!("expected ten fixture principals");
@@ -360,6 +363,7 @@ fn reply_from_loopback(
             .unwrap();
         let mut lines = BufReader::new(&socket).lines();
         assert_eq!(lines.next().unwrap().unwrap(), request_line);
+        let mut auth_count = 0;
         for line in lines {
             let line = line.unwrap().to_ascii_lowercase();
             if line.is_empty() {
@@ -369,7 +373,12 @@ fn reply_from_loopback(
                 !line.starts_with("x-erp4us-tenant:")
                     && !line.starts_with("x-erp4us-organization:")
             );
+            if line.starts_with("authorization:") {
+                assert_eq!(line, "authorization: bearer synthetic-wire-fixture");
+                auth_count += 1;
+            }
         }
+        assert_eq!(auth_count, 1);
         write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
         // The client may close immediately after seeing the oversized length.
         let _ = socket.write_all(body.as_bytes());
@@ -455,6 +464,33 @@ async fn bounded_replies() {
     let result = Client::new(&peer).databases(&bearer).await;
     responder.join().unwrap();
     assert_eq!(result.err(), Some(Error::ResponseTooLarge));
+
+    let request = "GET /v2/admin/runtime HTTP/1.1";
+    let (peer, responder) = reply_from_loopback(request, "200 OK", " ".repeat(256 * 1024 + 1));
+    let result = Client::new(&peer).configured_runtime(&bearer).await;
+    responder.join().unwrap();
+    assert_eq!(result.err(), Some(Error::ResponseTooLarge));
+
+    let worker = erp4us_diagnostics::configured::CatalogId::try_from("worker".to_owned()).unwrap();
+    let request = "GET /v2/admin/diagnostic-logs?limit=1&service=worker HTTP/1.1";
+    for (body, expected) in [
+        (
+            serde_json::json!({
+                "id": "another-service", "state": "unsupported", "expires_at_unix_ms": null,
+                "gap": null, "started_at_unix_ms": null, "through_unix_ms": null, "page": null,
+            })
+            .to_string(),
+            Error::InvalidResponse,
+        ),
+        (" ".repeat(MAX_RESPONSE_BYTES + 1), Error::ResponseTooLarge),
+    ] {
+        let (peer, responder) = reply_from_loopback(request, "200 OK", body);
+        let result = Client::new(&peer)
+            .configured_logs(&bearer, &worker, LogLimit::new(1).unwrap(), None)
+            .await;
+        responder.join().unwrap();
+        assert_eq!(result.err(), Some(expected));
+    }
 }
 
 async fn rehearse() {
@@ -463,7 +499,7 @@ async fn rehearse() {
     let mut input = io::stdin().lines();
     let bearer: Vec<_> = input
         .by_ref()
-        .take(10)
+        .take(12)
         .map(|line| HeaderValue::from_str(&format!("Bearer {}", line.unwrap())).unwrap())
         .collect();
     let [
@@ -477,11 +513,13 @@ async fn rehearse() {
         _,
         services,
         databases,
+        ..,
     ] = bearer.as_slice()
     else {
         panic!("expected fixture tokens");
     };
     let mut cursor = None;
+    let mut configured_page = None;
     let mut connections = 0;
     for step in input {
         let step = step.unwrap();
@@ -491,6 +529,8 @@ async fn rehearse() {
                 denials(&client, &bearer).await;
                 restart_without_host(&peer, &bearer).await;
                 bounded_replies().await;
+                configured_diagnostics_client::step(&step, &client, &bearer, &mut configured_page)
+                    .await;
                 connections = nats_connections(&client, nats, NatsReachability::Reachable, 0).await;
                 catalog(&client, services, databases, MongoReadiness::Ready).await;
                 assert!(matches!(
@@ -560,6 +600,13 @@ async fn rehearse() {
                     if services.manufacturing == ServiceState::PresentRunning
                 ));
             }
+            name if name.starts_with("v2-") => {
+                if name == "v2-missing" {
+                    jetstream(&client, health, Readiness::Ready).await;
+                }
+                configured_diagnostics_client::step(name, &client, &bearer, &mut configured_page)
+                    .await;
+            }
             _ => panic!("unknown rehearsal step"),
         }
         if matches!(step.as_str(), "initial" | "stale" | "invalid") {
@@ -573,24 +620,6 @@ async fn rehearse() {
     }
 }
 
-fn metadata() {
-    let identity = ServiceMetadata::capture(
-        "diagnostics-client-proof",
-        BuildMetadata {
-            package_version: env!("CARGO_PKG_VERSION"),
-            git_sha: option_env!("ERP4US_BUILD_GIT_SHA"),
-            built_at_unix_ms: option_env!("ERP4US_BUILD_UNIX_MS"),
-            sdk_crates_json: option_env!("ERP4US_SDK_PROVENANCE_JSON"),
-        },
-        &[SupportedContract {
-            id: "rest.diagnostics",
-            version: "1.4.0",
-        }],
-    )
-    .unwrap();
-    println!("{}", serde_json::to_string(&identity).unwrap());
-}
-
 fn main() {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -602,7 +631,7 @@ fn main() {
                 [flag, address, deployment, mode] if flag == "--restart-wire" => {
                     restart_wire(address, deployment, mode).await;
                 }
-                [flag] if flag == "--metadata" => metadata(),
+                [flag] if flag == "--metadata" => service_metadata::main().unwrap(),
                 [] => rehearse().await,
                 _ => panic!("unknown rehearsal arguments"),
             }

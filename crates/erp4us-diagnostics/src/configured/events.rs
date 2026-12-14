@@ -255,7 +255,7 @@ fn correlation_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<U
                 .filter(|id| {
                     id.get_version() == Some(Version::Random)
                         && id.get_variant() == Variant::RFC4122
-                        && id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) == wire
+                        && id.hyphenated().encode_lower(&mut Uuid::encode_buffer()) == wire.as_str()
                 })
                 .ok_or_else(|| serde::de::Error::custom("invalid opaque event correlation"))
         })
