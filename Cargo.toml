@@ -1,22 +1,12 @@
 [workspace]
 members = [
-    "crates/erp4us-article-catalog",
-    "crates/erp4us-diagnostics",
-    "crates/erp4us-documents",
     "crates/erp4us-identity",
-    "crates/erp4us-manufacturing",
     "crates/erp4us-messaging",
     "crates/erp4us-notifications",
     "crates/erp4us-owner-http",
-    "crates/erp4us-partner-catalog",
-    "crates/erp4us-procurement",
-    "crates/erp4us-registry-models",
     "crates/erp4us-s3",
-    "crates/erp4us-sales",
     "crates/erp4us-service-runtime",
     "crates/erp4us-values",
-    "crates/erp4us-warehouse",
-    "crates/erp4us-workspace-session",
 ]
 exclude = ["third-party/nkeys-compat"]
 resolver = "3"

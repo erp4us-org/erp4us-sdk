@@ -1,11 +1,13 @@
 mod client;
 mod subject;
 mod wire;
+mod worker;
 
 pub use client::{Connection, JetStream};
 pub use semver::{Version, VersionReq};
 pub use subject::{Kind, Layer, Route, Scope, Subject};
-pub use wire::{Actor, Contract, Delivery, Envelope, valid_traceparent};
+pub use wire::{Actor, Contract, Delivery, Envelope, TenantScope, valid_traceparent};
+pub use worker::{Outcome, Quarantine, Received, Settlement, Worker};
 // Native types needed for provisioning, pull-consumer lifecycle and explicit ACKs.
 pub use async_nats::jetstream::{
     AckKind, ErrorCode, consumer,
@@ -52,4 +54,10 @@ pub enum Error {
     JetStreamPublish(#[from] async_nats::jetstream::context::PublishError),
     #[error("JetStream acknowledged an unexpected stream")]
     UnexpectedStream,
+    #[error("JetStream consumer operation failed: {0}")]
+    Consume(&'static str, #[source] async_nats::Error),
+    #[error("JetStream delivery metadata does not match the durable")]
+    UnexpectedDelivery,
+    #[error("JetStream consumer stream ended")]
+    ConsumerEnded,
 }

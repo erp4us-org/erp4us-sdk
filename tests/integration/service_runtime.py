@@ -10,7 +10,7 @@ import subprocess
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 
-from warehouse_workflow import COMPOSE, replica_set
+from mongo_fixture import COMPOSE, replica_set
 
 
 def fixture_env(**settings):
@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--example", required=True)
     args = parser.parse_args()
     check_invalid_config(args.example)
-    with replica_set(extra_owners=("runtime_example",)) as (_, uris, _):
+    with replica_set(("runtime_example",)) as uris:
         uri = uris["runtime_example"]
         denied = uri.replace(urlsplit(uri).password, "synthetic-wrong-password", 1)
         with service(args.example, denied) as (process, port):

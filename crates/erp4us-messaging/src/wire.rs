@@ -22,10 +22,41 @@ pub trait Contract: Serialize + DeserializeOwned {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Actor {
     pub id: String,
     pub kind: String,
+}
+
+impl Actor {
+    pub fn user(id: Uuid) -> Self {
+        Self {
+            id: id.to_string(),
+            kind: "user".into(),
+        }
+    }
+
+    pub fn service(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: "service".into(),
+        }
+    }
+
+    pub fn agent(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: "agent".into(),
+        }
+    }
+}
+
+/// Tenant, optional organization and actor of a tenant-scoped envelope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TenantScope {
+    pub tenant_id: Uuid,
+    pub organization_id: Option<Uuid>,
+    pub actor: Actor,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -62,11 +93,53 @@ impl<T: Contract> Envelope<T> {
         source: &str,
         service: Version,
     ) -> Result<Self, Error> {
+        Self::new(payload, None, protocol, source, service)
+    }
+
+    /// Start a new correlation chain in a tenant, on behalf of a verified actor. The scope must
+    /// come from verified credentials or the service's own configuration, never from client input.
+    /// Persist this envelope before retrying durable sends.
+    pub fn tenant(
+        payload: T,
+        scope: TenantScope,
+        protocol: Version,
+        source: &str,
+        service: Version,
+    ) -> Result<Self, Error> {
+        Self::new(payload, Some(scope), protocol, source, service)
+    }
+
+    /// Continue the correlation chain of `cause`: same correlation, caused by its message.
+    pub fn caused_by<U>(mut self, cause: &Envelope<U>) -> Self {
+        self.correlation_id = cause.correlation_id;
+        self.causation_id = Some(cause.message_id);
+        self
+    }
+
+    fn new(
+        payload: T,
+        scope: Option<TenantScope>,
+        protocol: Version,
+        source: &str,
+        service: Version,
+    ) -> Result<Self, Error> {
         let schema = Version::parse(T::SCHEMA_VERSION).map_err(|_| Error::InvalidContract)?;
         let message_id = Uuid::new_v4();
+        let (tenant_id, organization_id, actor) = match scope {
+            Some(scope) => (
+                Some(scope.tenant_id),
+                scope.organization_id,
+                Some(scope.actor),
+            ),
+            None => (None, None, None),
+        };
         let envelope = Self {
             message_id,
-            message_type: T::ROUTE.subject(protocol.major, Scope::System, schema.major)?,
+            message_type: T::ROUTE.subject(
+                protocol.major,
+                tenant_id.map_or(Scope::System, Scope::Tenant),
+                schema.major,
+            )?,
             protocol_version: protocol,
             schema_version: schema,
             service_version: service,
@@ -74,9 +147,9 @@ impl<T: Contract> Envelope<T> {
                 .format(&Rfc3339)
                 .map_err(|_| Error::InvalidEnvelope("timestamp"))?,
             source_service: source.into(),
-            tenant_id: None,
-            organization_id: None,
-            actor: None,
+            tenant_id,
+            organization_id,
+            actor,
             correlation_id: message_id,
             causation_id: None,
             traceparent: None,

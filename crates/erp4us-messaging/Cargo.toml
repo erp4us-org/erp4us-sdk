@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 async-nats = { version = "=0.53.0", default-features = false, features = ["jetstream", "nkeys", "ring", "server_2_10"] }
+futures-util = "=0.3.32"
 semver = { version = "=1.0.28", features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -16,7 +17,6 @@ time = { version = "=0.3.55", features = ["formatting", "parsing"] }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-futures-util = "=0.3.32"
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
