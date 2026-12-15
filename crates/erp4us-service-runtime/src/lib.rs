@@ -11,3 +11,6 @@ pub mod mongo;
 
 #[cfg(feature = "json-tracing")]
 pub mod telemetry;
+
+#[cfg(feature = "version")]
+pub mod version;
