@@ -12,6 +12,7 @@ Shared Rust libraries for the [erp4us](https://github.com/erp4us-org/erp4us) ser
 | `erp4us-service-runtime` | Service bootstrap, health endpoints, graceful shutdown, tracing |
 | `erp4us-s3` | Private S3-compatible object storage transport |
 | `erp4us-values` | Exact quantities, money and unit prices |
+| `erp4us-letter` | The A4 business letter layout of printed documents (letterhead, address window, footer) as PDF |
 | `erp4us-notifications` | Scoped user notifications any service raises over JetStream, and the Registry inbox they land in |
 
 Clients for individual business services live next to their service in the
