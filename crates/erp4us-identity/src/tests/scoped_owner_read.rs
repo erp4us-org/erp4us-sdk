@@ -312,12 +312,7 @@ fn scoped_owner_read_rejects_confused_deputy_and_scope_substitution() {
         check(&auth, &chained, TARGET),
         Err(Denial::Unauthenticated)
     ));
-    Arc::get_mut(&mut auth.0)
-        .unwrap()
-        .principals
-        .get_mut("caller")
-        .unwrap()
-        .actor_id = PEER_ACTOR;
+    principal_mut(&mut auth, "caller").actor_id = PEER_ACTOR;
     assert!(matches!(
         check(&auth, &valid, TARGET),
         Err(Denial::Forbidden)
@@ -335,11 +330,7 @@ fn scoped_owner_read_requires_each_current_grant_in_the_exact_scope() {
             (TARGET.tenant, Uuid::from_u128(6)),
         ] {
             let mut auth = policy();
-            let principal = Arc::get_mut(&mut auth.0)
-                .unwrap()
-                .principals
-                .get_mut(subject)
-                .unwrap();
+            let principal = principal_mut(&mut auth, subject);
             let grant = &mut principal.grants[0];
             if (tenant, organization) == (TARGET.tenant, TARGET.organization) {
                 grant.permissions = vec![other_permission.into()];
