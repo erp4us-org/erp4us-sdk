@@ -9,7 +9,7 @@ Shared Rust libraries for the [erp4us](https://github.com/erp4us-org/erp4us) ser
 | `erp4us-identity` | Verify OAuth access tokens (RS256, JWKS), derive tenant/organization scope |
 | `erp4us-messaging` | NATS client, versioned subjects, the shared message envelope and the JetStream consumer loop |
 | `erp4us-owner-http` | Scoped HTTP helpers for calls between services |
-| `erp4us-service-runtime` | Service bootstrap, health endpoints, graceful shutdown, tracing |
+| `erp4us-service-runtime` | Service bootstrap, health endpoints, `GET /v1/version`, graceful shutdown, tracing |
 | `erp4us-s3` | Private S3-compatible object storage transport |
 | `erp4us-values` | Exact quantities, money and unit prices |
 | `erp4us-notifications` | Scoped user notifications any service raises over JetStream, and the Registry inbox they land in |
