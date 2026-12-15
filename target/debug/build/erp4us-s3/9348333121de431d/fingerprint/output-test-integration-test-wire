@@ -1,1 +1,0 @@
-{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["aws_sdk_s3","aws_smithy_runtime_api","aws_smithy_types","http_body_util","zeroize"]}

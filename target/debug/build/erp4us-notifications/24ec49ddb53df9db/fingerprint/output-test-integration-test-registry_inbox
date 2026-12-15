@@ -1,1 +1,0 @@
-{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["erp4us_identity","erp4us_messaging","erp4us_notifications","futures_util","serde","serde_json","thiserror","time","tokio","uuid"]}
