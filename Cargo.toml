@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/erp4us-identity",
+    "crates/erp4us-letter",
     "crates/erp4us-messaging",
     "crates/erp4us-notifications",
     "crates/erp4us-owner-http",
