@@ -7,13 +7,15 @@ Shared Rust libraries for the [erp4us](https://github.com/erp4us-org/erp4us) ser
 | Crate | Purpose |
 |---|---|
 | `erp4us-identity` | Verify OAuth access tokens (RS256, JWKS), derive tenant/organization scope |
-| `erp4us-messaging` | NATS client, versioned subjects and the shared message envelope |
+| `erp4us-messaging` | NATS client, versioned subjects, the shared message envelope and the JetStream consumer loop |
 | `erp4us-owner-http` | Scoped HTTP helpers for calls between services |
 | `erp4us-service-runtime` | Service bootstrap, health endpoints, graceful shutdown, tracing |
 | `erp4us-s3` | Private S3-compatible object storage transport |
-| `erp4us-notifications` | Publish scoped user notifications |
-| `erp4us-workspace-session` | Read the verified workspace session |
-| `erp4us-article-catalog`, `erp4us-partner-catalog`, `erp4us-sales`, `erp4us-procurement`, `erp4us-warehouse`, `erp4us-manufacturing`, `erp4us-documents`, `erp4us-diagnostics`, `erp4us-registry-models` | HTTP clients for individual services. These are business clients and are planned to move to their owning services. |
+| `erp4us-values` | Exact quantities, money and unit prices |
+| `erp4us-notifications` | Scoped user notifications any service raises over JetStream, and the Registry inbox they land in |
+
+Clients for individual business services live next to their service in the
+[erp4us](https://github.com/erp4us-org/erp4us) repository (for example `services/sales/client`).
 
 The authoritative NATS envelope schema is `contracts/schemas/nats-envelope-v1.json`.
 

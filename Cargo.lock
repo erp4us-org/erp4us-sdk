@@ -945,41 +945,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "erp4us-article-catalog"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "erp4us-diagnostics"
-version = "0.3.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "erp4us-documents"
-version = "0.4.0"
-dependencies = [
- "erp4us-owner-http",
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "erp4us-identity"
 version = "0.1.0"
 dependencies = [
@@ -990,15 +955,6 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
-]
-
-[[package]]
-name = "erp4us-manufacturing"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1049,38 +1005,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-partner-catalog"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "erp4us-procurement"
-version = "0.2.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "erp4us-registry-models"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "erp4us-s3"
 version = "0.1.0"
 dependencies = [
@@ -1091,18 +1015,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
-]
-
-[[package]]
-name = "erp4us-sales"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "erp4us-partner-catalog",
- "serde",
- "serde_json",
- "time",
- "uuid",
 ]
 
 [[package]]
@@ -1130,31 +1042,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
-]
-
-[[package]]
-name = "erp4us-warehouse"
-version = "0.1.0"
-dependencies = [
- "erp4us-article-catalog",
- "erp4us-manufacturing",
- "erp4us-owner-http",
- "erp4us-partner-catalog",
- "serde",
- "serde_json",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "erp4us-workspace-session"
-version = "0.1.0"
-dependencies = [
- "erp4us-owner-http",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
 ]
 
 [[package]]
