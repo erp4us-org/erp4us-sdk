@@ -21,6 +21,10 @@ pub const DEFAULT_LEEWAY_SECONDS: u64 = 60;
 pub const MAX_LEEWAY_SECONDS: u64 = 300;
 /// Minimum time between two JWKS reloads triggered by an unknown key ID.
 pub const JWKS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+/// How often the managed principals file named by `principals_file` is checked for changes.
+pub const PRINCIPALS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+/// Upper bound for the managed principals file.
+const MAX_PRINCIPALS_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Verifies issuer access tokens and resolves the operator-granted principal.
 #[derive(Clone)]
@@ -32,7 +36,134 @@ struct Policy {
     last_refresh: Mutex<Instant>,
     refresh_interval: Duration,
     validation: Validation,
+    principals: Principals,
+}
+
+type PrincipalMap = HashMap<String, Arc<Principal>>;
+
+/// The principals of the policy file, replaced by the managed principals file while that
+/// file exists and holds a valid list.
+struct Principals {
+    fixed: Arc<PrincipalMap>,
+    managed: Option<Managed>,
+}
+
+/// A principals file that an owner rewrites at runtime (by writing a temporary file and
+/// renaming it). A changed file is read again at most once per refresh interval; an invalid
+/// file keeps the last valid list, and a removed file returns to the policy's principals.
+struct Managed {
+    path: PathBuf,
+    refresh_interval: Duration,
+    checked: Mutex<(Option<Instant>, Option<Stamp>)>,
+    current: RwLock<Option<Arc<PrincipalMap>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&metadata);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            inode,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedFile {
     principals: HashMap<String, Principal>,
+}
+
+fn read_managed(path: &Path) -> Option<PrincipalMap> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_PRINCIPALS_BYTES + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() as u64 > MAX_PRINCIPALS_BYTES {
+        return None;
+    }
+    let file: ManagedFile = serde_json::from_slice(&data).ok()?;
+    if file.principals.keys().any(String::is_empty) {
+        return None;
+    }
+    Some(
+        file.principals
+            .into_iter()
+            .map(|(subject, principal)| (subject, Arc::new(principal)))
+            .collect(),
+    )
+}
+
+impl Managed {
+    fn new(path: PathBuf, refresh_interval: Duration) -> Self {
+        let managed = Self {
+            path,
+            refresh_interval,
+            checked: Mutex::new((None, None)),
+            current: RwLock::new(None),
+        };
+        managed.check(true);
+        managed
+    }
+
+    /// Re-read the file if it changed; `force` skips the refresh interval.
+    fn check(&self, force: bool) {
+        let mut checked = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
+        if !force
+            && checked
+                .0
+                .is_some_and(|last| last.elapsed() < self.refresh_interval)
+        {
+            return;
+        }
+        checked.0 = Some(Instant::now());
+        let stamp = Stamp::of(&self.path);
+        if stamp == checked.1 && !force {
+            return;
+        }
+        checked.1 = stamp;
+        let next = match stamp {
+            None => None,
+            Some(_) => match read_managed(&self.path) {
+                Some(principals) => Some(Arc::new(principals)),
+                // Keep the last valid list; the next change is read again.
+                None => return,
+            },
+        };
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = next;
+    }
+}
+
+impl Principals {
+    fn get(&self, subject: &str) -> Option<Arc<Principal>> {
+        if let Some(managed) = &self.managed {
+            managed.check(false);
+            let current = managed
+                .current
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(principals) = current {
+                return principals.get(subject).cloned();
+            }
+        }
+        self.fixed.get(subject).cloned()
+    }
 }
 
 /// Why an identity policy or issuer key set could not be loaded.
@@ -40,7 +171,7 @@ struct Policy {
 pub enum LoadError {
     /// The policy file is missing, unreadable or not valid policy JSON.
     Policy,
-    /// The issuer, audience, a subject or the leeway is not acceptable.
+    /// The issuer, audience, a subject, the leeway or the principals file path is not acceptable.
     PolicyValue,
     /// The JWKS file is missing, unreadable or not a JSON Web Key Set.
     Jwks,
@@ -58,7 +189,9 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Policy => "Invalid identity policy",
-            Self::PolicyValue => "Invalid issuer, audience, subject or leeway configuration",
+            Self::PolicyValue => {
+                "Invalid issuer, audience, subject, leeway or principals file configuration"
+            }
             Self::Jwks => "Invalid issuer JWKS",
             Self::KeyWithoutId => "An issuer signing key has no key ID",
             Self::InvalidKey => "Invalid issuer signing key",
@@ -84,6 +217,10 @@ struct Config {
     #[serde(default)]
     leeway_seconds: Option<u64>,
     principals: HashMap<String, Principal>,
+    /// A file whose `principals` replace the ones above while it exists; read again when
+    /// it changes, so that an owner can change grants without restarting the services.
+    #[serde(default)]
+    principals_file: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,6 +233,12 @@ pub struct Principal {
 }
 
 impl Principal {
+    /// The ERP actor that the operator bound to this subject.
+    #[must_use]
+    pub fn actor_id(&self) -> Uuid {
+        self.actor_id
+    }
+
     fn has_grant(&self, tenant: Uuid, organization: Uuid, permission: &str) -> bool {
         self.grants.iter().any(|grant| {
             grant.tenant_id == tenant
@@ -193,6 +336,10 @@ impl Auth {
 
     /// Load the identity policy and the issuer JWKS.
     ///
+    /// When the policy names a `principals_file`, its principals replace the policy's while
+    /// the file exists; it is checked for changes at most once per
+    /// [`PRINCIPALS_REFRESH_INTERVAL`].
+    ///
     /// When a token names an unknown key ID, the JWKS file is read again (at most once per
     /// [`JWKS_REFRESH_INTERVAL`]), so a rotated issuer key is picked up without a restart.
     pub fn try_load(config_path: &str, jwks_path: &str) -> Result<Self, LoadError> {
@@ -204,6 +351,20 @@ impl Auth {
         jwks_path: &str,
         refresh_interval: Duration,
     ) -> Result<Self, LoadError> {
+        Self::load_with_intervals(
+            config_path,
+            jwks_path,
+            refresh_interval,
+            PRINCIPALS_REFRESH_INTERVAL,
+        )
+    }
+
+    fn load_with_intervals(
+        config_path: &str,
+        jwks_path: &str,
+        refresh_interval: Duration,
+        principals_interval: Duration,
+    ) -> Result<Self, LoadError> {
         let config: Config = read_json(Path::new(config_path)).ok_or(LoadError::Policy)?;
         let leeway = config.leeway_seconds.unwrap_or(DEFAULT_LEEWAY_SECONDS);
         if !config.issuer.starts_with("https://")
@@ -211,6 +372,10 @@ impl Auth {
             || config.audience.trim().is_empty()
             || config.principals.keys().any(|subject| subject.is_empty())
             || leeway > MAX_LEEWAY_SECONDS
+            || config
+                .principals_file
+                .as_deref()
+                .is_some_and(|path| !Path::new(path).is_absolute())
         {
             return Err(LoadError::PolicyValue);
         }
@@ -228,7 +393,18 @@ impl Auth {
             last_refresh: Mutex::new(Instant::now()),
             refresh_interval,
             validation,
-            principals: config.principals,
+            principals: Principals {
+                fixed: Arc::new(
+                    config
+                        .principals
+                        .into_iter()
+                        .map(|(subject, principal)| (subject, Arc::new(principal)))
+                        .collect(),
+                ),
+                managed: config
+                    .principals_file
+                    .map(|path| Managed::new(PathBuf::from(path), principals_interval)),
+            },
         })))
     }
 
@@ -249,7 +425,8 @@ impl Auth {
         }
     }
 
-    pub fn authenticate(&self, headers: &HeaderMap) -> Result<&Principal, Denial> {
+    /// Verify the bearer token and return the principal bound to its subject.
+    pub fn authenticate(&self, headers: &HeaderMap) -> Result<Arc<Principal>, Denial> {
         let (scheme, token) = one_header(headers, header::AUTHORIZATION.as_str())
             .and_then(|value| value.split_once(' '))
             .ok_or(Denial::Unauthenticated)?;

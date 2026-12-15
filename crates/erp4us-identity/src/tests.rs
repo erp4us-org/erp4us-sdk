@@ -19,6 +19,7 @@ use std::{
 };
 
 mod load;
+mod managed;
 mod platform_observation;
 mod scoped_http;
 mod scoped_owner_read;
@@ -199,6 +200,13 @@ fn auth() -> Auth {
             },
         ),
     ]))
+}
+
+/// Change a policy principal of an `Auth` that nothing else shares.
+fn principal_mut<'a>(auth: &'a mut Auth, subject: &str) -> &'a mut Principal {
+    let policy = Arc::get_mut(&mut auth.0).unwrap();
+    let principals = Arc::get_mut(&mut policy.principals.fixed).unwrap();
+    Arc::get_mut(principals.get_mut(subject).unwrap()).unwrap()
 }
 
 fn bearer(token: &str) -> HeaderMap {
