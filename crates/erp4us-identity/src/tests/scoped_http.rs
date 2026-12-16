@@ -90,3 +90,41 @@ fn scoped_http_distinguishes_invalid_authentication_from_invalid_selectors() {
         }
     }
 }
+
+#[test]
+fn named_scope_takes_the_display_name_from_the_token() {
+    let auth = auth();
+    let named = |extra: Value| {
+        let mut claims = access_claims("scoped");
+        claims
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut headers = bearer(&sign(&claims, "at+jwt", TEST_KEY));
+        for (name, value) in [(TENANT_HEADER, TENANT), (ORGANIZATION_HEADER, ORGANIZATION)] {
+            headers.insert(name, HeaderValue::from_str(&value.to_string()).unwrap());
+        }
+        let named = auth.authorize_named(&headers, PERMISSION).unwrap();
+        assert_eq!(named.scope.actor, Uuid::from_u128(43));
+        named.actor_name
+    };
+    let long = "x".repeat(MAX_ACTOR_NAME_CHARS + 1);
+    for (claims, expected) in [
+        (
+            json!({"name": " Alex Example ", "preferred_username": "alex", "email": "a@example.test"}),
+            Some("Alex Example"),
+        ),
+        (
+            json!({"name": "", "preferred_username": "alex"}),
+            Some("alex"),
+        ),
+        (
+            json!({"name": 7, "email": "a@example.test"}),
+            Some("a@example.test"),
+        ),
+        (json!({"name": long, "preferred_username": "a\u{0}b"}), None),
+        (json!({}), None),
+    ] {
+        assert_eq!(named(claims.clone()).as_deref(), expected, "{claims}");
+    }
+}
