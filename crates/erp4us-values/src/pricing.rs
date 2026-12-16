@@ -44,14 +44,22 @@ impl<'de> Deserialize<'de> for UnitPrice {
     }
 }
 
-/// How the exact line value is rounded to the currency scale. Rounding happens once per line.
+/// How an exact amount is rounded to the currency scale. Rounding happens once per amount.
+///
+/// Every new calculation uses [`Rounding::COMMERCIAL`]. `HalfEven` only exists to check amounts
+/// that were saved before ADR 0009 settled on commercial rounding; never recalculate those.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Rounding {
-    /// Midpoints go to the even neighbour (ADR 0009 default).
-    #[default]
+    /// Midpoints go to the even neighbour. Historical: only for amounts saved under it.
     HalfEven,
-    /// Midpoints go away from zero.
+    /// Midpoints go away from zero (commercial rounding, ADR 0009).
+    #[default]
     HalfUp,
+}
+
+impl Rounding {
+    /// The one rule for new amounts: half-up, ties away from zero (0.125 → 0.13, −0.125 → −0.13).
+    pub const COMMERCIAL: Self = Self::HalfUp;
 }
 
 /// An exact, reduced fraction, displayed as `27/2000` or `300`.
@@ -118,6 +126,21 @@ pub fn line_net(
     Money::from_minor(minor, price.currency)
 }
 
+/// `amount × percent / 100`, exact and rounded once to the currency's minor digits; for a
+/// document discount or a tax amount on an already posted base.
+pub fn percent_of(
+    amount: &Money,
+    percent: &Decimal,
+    rounding: Rounding,
+) -> Result<Money, ValueError> {
+    let scaled = BigInt::from(amount.minor_units()) * big(percent);
+    let denominator = BigInt::from(100u8) * pow10(u32::from(percent.scale()));
+    let minor = round(&scaled, &denominator, rounding)
+        .to_i128()
+        .ok_or(ValueError::Overflow)?;
+    Money::from_minor(minor, amount.currency())
+}
+
 /// Divides `n / d` (d > 0) to an integer with the given midpoint rule.
 fn round(n: &BigInt, d: &BigInt, rounding: Rounding) -> BigInt {
     let (quotient, remainder) = n.abs().div_rem(d);
@@ -178,6 +201,64 @@ mod tests {
         assert_eq!(
             line_net(&minus, &p, Rounding::HalfUp).unwrap().amount(),
             "-1.01"
+        );
+    }
+
+    fn net(quantity: &str, unit: &str, price: UnitPrice) -> String {
+        let quantity = Quantity::parse(quantity, unit).unwrap();
+        line_net(&quantity, &price, Rounding::COMMERCIAL)
+            .unwrap()
+            .amount()
+            .to_owned()
+    }
+
+    #[test]
+    fn commercial_rounding_is_the_default_and_rounds_ties_away_from_zero() {
+        assert_eq!(Rounding::default(), Rounding::COMMERCIAL);
+        // 0.125 → 0.13 (a customer's calculator), not 0.12.
+        assert_eq!(net("1", "EA", price("0.125", "1", "EA")), "0.13");
+        assert_eq!(net("-1", "EA", price("0.125", "1", "EA")), "-0.13");
+        // 3 × 0.333 = 0.999 → 1.00; 3 × (1/3 per EA) = 1 exactly, rounded once.
+        assert_eq!(net("3", "EA", price("0.333", "1", "EA")), "1.00");
+        assert_eq!(net("3", "EA", price("1", "3", "EA")), "1.00");
+        // Decimal quantities: 0.125 KG × 0.1 / KG = 0.0125 → 0.01; 2.5 KG × 0.333 = 0.8325 → 0.83.
+        assert_eq!(net("0.125", "KG", price("0.1", "1", "KG")), "0.01");
+        assert_eq!(net("2.5", "KG", price("0.333", "1", "KG")), "0.83");
+        // 1.5 H × 0.33 = 0.495 → 0.50 (half-even would print 0.50 too); 0.5 × 0.05 = 0.025 → 0.03.
+        assert_eq!(net("1.5", "H", price("0.33", "1", "H")), "0.50");
+        assert_eq!(net("0.5", "H", price("0.05", "1", "H")), "0.03");
+    }
+
+    #[test]
+    fn percentages_round_once_on_the_posted_amount() {
+        let pct = |amount: &str, percent: &str| {
+            percent_of(
+                &Money::parse(amount, "EUR").unwrap(),
+                &percent.parse().unwrap(),
+                Rounding::COMMERCIAL,
+            )
+            .unwrap()
+            .amount()
+            .to_owned()
+        };
+        // VAT-like: 0.50 × 19 % = 0.095 → 0.10; 0.06 × 19 % = 0.0114 → 0.01; 7 % of 1.50 = 0.105.
+        assert_eq!(pct("0.50", "19"), "0.10");
+        assert_eq!(pct("0.06", "19"), "0.01");
+        assert_eq!(pct("1.50", "7"), "0.11");
+        // Discount: 4.50 × 5 % = 0.225 → 0.23; 10.01 × 2.5 % = 0.25025 → 0.25; credits mirror.
+        assert_eq!(pct("4.50", "5"), "0.23");
+        assert_eq!(pct("10.01", "2.5"), "0.25");
+        assert_eq!(pct("-4.50", "5"), "-0.23");
+        assert_eq!(pct("4.50", "0"), "0.00");
+        assert_eq!(
+            percent_of(
+                &Money::parse("4.50", "EUR").unwrap(),
+                &"5".parse().unwrap(),
+                Rounding::HalfEven
+            )
+            .unwrap()
+            .amount(),
+            "0.22"
         );
     }
 

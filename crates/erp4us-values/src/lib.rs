@@ -5,6 +5,8 @@
 //! * [`Money`]: an amount at exactly the currency's minor-unit scale.
 //! * [`UnitPrice`]: a price per positive [`Quantity`] basis.
 //! * [`line_net`]: `quantity × price / basis`, computed exactly and rounded once.
+//! * [`percent_of`]: `amount × percent / 100` (discounts, tax), exact and rounded once.
+//! * [`Rounding::COMMERCIAL`]: the one rule for new amounts, half-up (ties away from zero).
 //!
 //! All values travel as JSON strings, never as JSON numbers. What a unit means and how many
 //! fractional digits it allows is decided by the owning service through a [`ValueContext`].
@@ -20,7 +22,7 @@ pub use context::ValueContext;
 pub use currency::Currency;
 pub use decimal::Decimal;
 pub use money::Money;
-pub use pricing::{ExactRatio, Rounding, UnitPrice, line_net, line_ratio};
+pub use pricing::{ExactRatio, Rounding, UnitPrice, line_net, line_ratio, percent_of};
 pub use quantity::{Quantity, UnitCode};
 
 /// Why a value was rejected.

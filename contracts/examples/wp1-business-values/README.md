@@ -22,7 +22,8 @@ extra fields are rejected. Wrap them in an owner schema for policy constraints o
   locale separators, insignificant trailing zeros or negative zero.
 - Operating currencies: EUR, USD, CHF, GBP, CNY. JPY and KWD appear only in `conformanceOnly` cases.
 - Unit scales (e.g. `EA` 0, `KG` 3) are owner context. Pack conversions are frozen on the issued line.
-- Compute line amounts exactly and round once at currency scale (half-even by default); sum
+- Compute line amounts exactly and round once at currency scale. New amounts round half-up
+  (`proposed-half-up.json`); the `pricing` cases show the historical half-even results; sum
   posted amounts without rounding again.
 - `BusinessDate` comes from the posting instant in the owner's business time zone and is stored
   alongside a separate UTC `recordedAt`.
