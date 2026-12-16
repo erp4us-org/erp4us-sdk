@@ -267,14 +267,38 @@ pub struct Scope {
     pub actor: Uuid,
 }
 
+/// Longest display name, in characters, taken from a token.
+pub const MAX_ACTOR_NAME_CHARS: usize = 120;
+
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
     #[serde(rename = "typ")]
     kind: Option<String>,
+    #[serde(default)]
+    name: Option<serde_json::Value>,
+    #[serde(default)]
+    preferred_username: Option<serde_json::Value>,
+    #[serde(default)]
+    email: Option<serde_json::Value>,
 }
 
 impl Claims {
+    /// The first usable of `name`, `preferred_username` and `email`: a trimmed string of
+    /// at most [`MAX_ACTOR_NAME_CHARS`] characters without control characters.
+    fn display_name(&self) -> Option<String> {
+        [&self.name, &self.preferred_username, &self.email]
+            .into_iter()
+            .filter_map(|claim| claim.as_ref()?.as_str())
+            .map(str::trim)
+            .find(|name| {
+                !name.is_empty()
+                    && name.chars().count() <= MAX_ACTOR_NAME_CHARS
+                    && !name.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+    }
+
     fn access_subject(&self, header: &Header) -> Result<&str, Denial> {
         let access_token = match header.typ.as_deref() {
             Some("at+jwt" | "application/at+jwt") => true,
@@ -286,6 +310,17 @@ impl Claims {
         }
         Ok(&self.sub)
     }
+}
+
+/// An authorized scope and the display name the token gave for its actor.
+///
+/// The name is what the issuer said when the token was issued; record it with the work
+/// step it labels. It is never used for authorization.
+#[derive(Clone, Debug)]
+pub struct NamedScope {
+    pub scope: Scope,
+    /// `name`, else `preferred_username`, else `email`; `None` when the token has none.
+    pub actor_name: Option<String>,
 }
 
 /// Why a request was not authorized.
@@ -427,6 +462,10 @@ impl Auth {
 
     /// Verify the bearer token and return the principal bound to its subject.
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<Arc<Principal>, Denial> {
+        self.authenticated(headers).map(|(principal, _)| principal)
+    }
+
+    fn authenticated(&self, headers: &HeaderMap) -> Result<(Arc<Principal>, Claims), Denial> {
         let (scheme, token) = one_header(headers, header::AUTHORIZATION.as_str())
             .and_then(|value| value.split_once(' '))
             .ok_or(Denial::Unauthenticated)?;
@@ -435,7 +474,8 @@ impl Auth {
         }
         let (header, claims) = self.verified_claims::<Claims>(token)?;
         let subject = claims.access_subject(&header)?;
-        self.0.principals.get(subject).ok_or(Denial::Forbidden)
+        let principal = self.0.principals.get(subject).ok_or(Denial::Forbidden)?;
+        Ok((principal, claims))
     }
 
     fn verified_claims<T: serde::de::DeserializeOwned>(
@@ -467,16 +507,30 @@ impl Auth {
     }
 
     pub fn authorize(&self, headers: &HeaderMap, permission: &str) -> Result<Scope, Denial> {
-        let principal = self.authenticate(headers)?;
+        self.authorize_named(headers, permission)
+            .map(|named| named.scope)
+    }
+
+    /// Like [`Auth::authorize`], and also return the actor's display name from the
+    /// verified token, for commands that record who did a work step.
+    pub fn authorize_named(
+        &self,
+        headers: &HeaderMap,
+        permission: &str,
+    ) -> Result<NamedScope, Denial> {
+        let (principal, claims) = self.authenticated(headers)?;
         let tenant = scope_header(headers, TENANT_HEADER)?;
         let organization = scope_header(headers, ORGANIZATION_HEADER)?;
         if !principal.has_grant(tenant, organization, permission) {
             return Err(Denial::Forbidden);
         }
-        Ok(Scope {
-            tenant,
-            organization,
-            actor: principal.actor_id,
+        Ok(NamedScope {
+            scope: Scope {
+                tenant,
+                organization,
+                actor: principal.actor_id,
+            },
+            actor_name: claims.display_name(),
         })
     }
 
