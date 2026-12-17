@@ -22,6 +22,7 @@ impl Contract for Heartbeat {
 }
 
 let nats = Connection::connect("nats://localhost:4222", ConnectOptions::new()).await?;
+let heartbeat = Heartbeat { service: "my-service".into() };
 let envelope = Envelope::system(heartbeat, Version::new(1, 0, 0), "my-service", Version::new(0, 1, 0))?;
 nats.publish(&envelope).await?;
 ```
@@ -33,7 +34,6 @@ nats.publish(&envelope).await?;
   pull consumers.
 - `Envelope::decode` checks subject, headers and body together; inconsistent headers, unsupported
   versions or a contract/transport mismatch return a typed `Error`. Nothing is retried implicitly.
-
 - `Envelope::tenant` starts a tenant-scoped chain for a verified actor (`TenantScope`);
   `caused_by` continues the correlation of the message that caused it.
 
@@ -45,8 +45,8 @@ message at a time: decode the envelope, call the handler, then ACK, NAK or TERM.
 ```rust
 use erp4us_messaging::{Outcome, Worker};
 
-const BACKOFF: [Duration; 4] = [1, 2, 4, 8].map(Duration::from_secs);
-let worker = Worker::new("ERP4US_BUSINESS_EVENTS_V1", "my-durable", &BACKOFF)
+let backoff = [1, 2, 4, 8].map(std::time::Duration::from_secs);
+let worker = Worker::new("ERP4US_BUSINESS_EVENTS_V1", "my-durable", &backoff)
     .invalid_reason("invalid-or-forbidden-envelope");
 let error = worker
     .run::<ReceiptRecorded>(

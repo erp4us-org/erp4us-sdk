@@ -31,11 +31,12 @@ extra fields are rejected. Wrap them in an owner schema for policy constraints o
 ## Files
 
 - `examples.json`: synthetic corpus; `rejections` name the failing layer (test labels, not API errors).
-- `proposed-half-up.json`: non-normative corpus for a proposed half-up policy; not part of the v1 bundle.
+- `proposed-half-up.json`: midpoint cases for commercial rounding, exercised by
+  [the conformance tests](../../../crates/erp4us-values/tests/conformance.rs) separately from the v1 bundle.
 - `values.schema.json`: historical prototype, non-normative.
 
 ```sh
-python -B contracts/verify_business_values_bundle.py
-python -B tests/contracts/check.py
+python3 -B contracts/verify_business_values_bundle.py
+python3 -B tests/contracts/check.py
 node tests/contracts/wp1_business_values_reader.cjs
 ```
