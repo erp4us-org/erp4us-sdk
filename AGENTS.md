@@ -1,7 +1,8 @@
 # Working in erp4us-sdk
 
 Shared **technical** Rust libraries for the erp4us services: identity (token verification),
-messaging (NATS envelope and subjects), owner HTTP helpers, S3 transport and the service runtime.
+messaging, notifications, owner HTTP helpers, object storage, service runtime, exact values
+and letter layout.
 Business rules and business data models belong to the owning service in
 [erp4us](https://github.com/erp4us-org/erp4us), not here. See the
 [project rules](https://github.com/erp4us-org/erp4us/blob/main/AGENTS.md).

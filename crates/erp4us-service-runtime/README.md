@@ -2,8 +2,8 @@
 
 Building blocks for a service entry point: typed config from environment variables, a lifecycle
 with independent liveness and fresh readiness probes, signal-driven graceful shutdown, an optional
-MongoDB client helper, JSON tracing and build metadata. It installs no routes; the service maps
-outcomes to its own health endpoints.
+database client helper, JSON tracing and build metadata. Services map probe outcomes to their
+own health endpoints.
 
 ```rust
 use erp4us_service_runtime::{config, lifecycle::{Lifecycle, ShutdownSignal}, mongo::{self, Ping}};
@@ -23,6 +23,8 @@ Full example: `examples/mongo_service.rs` (Axum, `204`/`503` health, drains on S
 
 ## Features
 
+- `version`: merge `version::router(service)` into the service router to expose the build at
+  `GET /v1/version`. See [the response type](src/version.rs).
 - `mongo`: `mongo::{open_client, Ping, shutdown}` with bounded startup, one shared ping per in-flight
   probe and bounded cleanup. A ping checks responsiveness only, not collections or write access.
 - `json-tracing`: `telemetry::init_json()` installs a JSON subscriber on stderr.
