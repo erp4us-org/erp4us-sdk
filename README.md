@@ -1,6 +1,6 @@
 # erp4us SDK
 
-Shared Rust libraries for the [erp4us](https://github.com/erp4us-org/erp4us) services.
+Shared Rust libraries for building and extending the [erp4us](https://github.com/erp4us-org/erp4us) services.
 
 The [crates](crates/) cover identity, messaging, notifications, HTTP, service startup,
 object storage, exact values and business letters. Service clients and business rules
