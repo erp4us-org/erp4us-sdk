@@ -69,7 +69,7 @@ class ArticleReaderTest(unittest.TestCase):
     def test_matching_patch_versions_outside_either_supported_range(self):
         for axis in ("Protocol", "Schema"):
             with self.subTest(axis=axis):
-                header = f"Erp4us-{axis}-Version"
+                header = f"Nabs-{axis}-Version"
                 headers = {**self.headers, header: "1.0.1"}
                 self.assert_rejection(
                     {"outcome": f"unsupported{axis}"},
@@ -97,8 +97,8 @@ class ArticleReaderTest(unittest.TestCase):
 
     def test_missing_duplicate_unexpected_and_mismatched_metadata(self):
         content_type = "Content-Type"
-        causation_id = "Erp4us-Causation-Id"
-        tenant_id = "Erp4us-Tenant-Id"
+        causation_id = "Nabs-Causation-Id"
+        tenant_id = "Nabs-Tenant-Id"
         entries = list(self.headers.items())
         wrong_tenant = {**self.headers, tenant_id: self.envelope["organizationId"]}
         cases = (

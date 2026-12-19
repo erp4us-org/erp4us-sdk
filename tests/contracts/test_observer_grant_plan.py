@@ -20,7 +20,7 @@ SCOPE = {
     "organization": "3e793fb5-75a7-45f6-8f66-45a58fcec674",
 }
 PUBLISHER = "synthetic:sdk-publisher"
-STREAM = "ERP4US_BUSINESS_EVENTS_V1"
+STREAM = "NABS_BUSINESS_EVENTS_V1"
 DURABLE = "article-observer-2038bbdd0fd274a9c7c4d30346aaa9fb5a591df7"
 
 
@@ -34,7 +34,7 @@ class ObserverGrantPlanTest(unittest.TestCase):
             "observedState": "unknown",
             "publisherId": PUBLISHER,
             "manifest": manifest,
-            "bundleSha256": "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f",
+            "bundleSha256": "4b38c061c4df02cc4719ae77c8b6b2bb72bff2a86707b388206493a071bc1aab",
             "grantPlan": {
                 "tenantId": SCOPE["tenant"],
                 "organizationId": SCOPE["organization"],

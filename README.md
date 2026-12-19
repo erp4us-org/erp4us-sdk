@@ -1,6 +1,6 @@
-# erp4us SDK
+# NABS SDK
 
-Shared Rust libraries for building and extending the [erp4us](https://github.com/erp4us-org/erp4us) services.
+Shared Rust libraries for building and extending the [Not Another Business System (NABS)](https://github.com/erp4us-org/erp4us) services.
 
 The [crates](crates/) cover identity, messaging, notifications, HTTP, service startup,
 object storage, exact values and business letters. Service clients and business rules
@@ -14,7 +14,7 @@ See the [wire schemas](contracts/schemas/), [examples](contracts/examples/) and
 Services depend on the SDK by Git revision:
 
 ```toml
-erp4us-messaging = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<commit>" }
+nabs-messaging = { git = "https://github.com/erp4us-org/erp4us-sdk", rev = "<commit>" }
 ```
 
 To update, change the revision for all SDK crates in the backend `Cargo.toml` together and run

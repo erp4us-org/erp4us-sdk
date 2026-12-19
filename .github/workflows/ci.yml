@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SDK_FEATURES: erp4us-service-runtime/mongo,erp4us-service-runtime/json-tracing,erp4us-service-runtime/metadata,erp4us-service-runtime/version,erp4us-notifications/hyper-transport,erp4us-owner-http/response-headers,erp4us-owner-http/problem
+      SDK_FEATURES: nabs-service-runtime/mongo,nabs-service-runtime/json-tracing,nabs-service-runtime/metadata,nabs-service-runtime/version,nabs-notifications/hyper-transport,nabs-owner-http/response-headers,nabs-owner-http/problem
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -85,7 +85,7 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: sdk-runtime-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          cargo build --locked -p erp4us-service-runtime --features mongo,json-tracing --example mongo_service
+          cargo build --locked -p nabs-service-runtime --features mongo,json-tracing --example mongo_service
           python3 -B tests/integration/service_runtime.py --example target/debug/examples/mongo_service
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()

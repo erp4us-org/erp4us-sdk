@@ -32,7 +32,7 @@ extra fields are rejected. Wrap them in an owner schema for policy constraints o
 
 - `examples.json`: synthetic corpus; `rejections` name the failing layer (test labels, not API errors).
 - `proposed-half-up.json`: midpoint cases for commercial rounding, exercised by
-  [the conformance tests](../../../crates/erp4us-values/tests/conformance.rs) separately from the v1 bundle.
+  [the conformance tests](../../../crates/nabs-values/tests/conformance.rs) separately from the v1 bundle.
 - `values.schema.json`: historical prototype, non-normative.
 
 ```sh

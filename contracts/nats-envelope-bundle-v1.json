@@ -13,8 +13,8 @@
     "upstreamRepository": "erp4us-org/erp4us",
     "upstreamRevision": "e1fb71341c6a00cd9951e82f03364633de3108c0",
     "files": {
-      "contracts/schemas/nats-article-registered-v1.json": "ee89d81666c6288db759a1e4837d05449fea25d81ee6db37e9e064a13f978960",
-      "contracts/examples/nats/article-registered-v1.json": "c82e174cd7e8b6176e966082b81720eab53a2c14f2c31054521cf66e79434245"
+      "contracts/schemas/nats-article-registered-v1.json": "bf51803e286d7ed577e41cae17dc21a5a319a71783aeac5bf6e02e49c766462a",
+      "contracts/examples/nats/article-registered-v1.json": "2985fcffa7d43440a0680c07f55b9c4b5c22059af2c239ea7c9a5fdc29fb7661"
     }
   }
 }

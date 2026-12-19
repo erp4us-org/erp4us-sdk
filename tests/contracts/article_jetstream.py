@@ -79,9 +79,9 @@ class ArticleJetStreamTest(unittest.IsolatedAsyncioTestCase):
         await repeated.ack_sync(timeout=TIMEOUT)
 
         for field, header, value, rejection in (
-            ("tenantId", "Erp4us-Tenant-Id", envelope["organizationId"], "invalidEnvelope"),
-            ("protocolVersion", "Erp4us-Protocol-Version", "1.0.1", "unsupportedProtocol"),
-            ("schemaVersion", "Erp4us-Schema-Version", "1.0.1", "unsupportedSchema"),
+            ("tenantId", "Nabs-Tenant-Id", envelope["organizationId"], "invalidEnvelope"),
+            ("protocolVersion", "Nabs-Protocol-Version", "1.0.1", "unsupportedProtocol"),
+            ("schemaVersion", "Nabs-Schema-Version", "1.0.1", "unsupportedSchema"),
         ):
             with self.subTest(field=field):
                 # Give each negative publication its own wire identity so broker
@@ -97,8 +97,8 @@ class ArticleJetStreamTest(unittest.IsolatedAsyncioTestCase):
                     **headers,
                     header: value,
                     "Nats-Msg-Id": message_id,
-                    "Erp4us-Message-Id": message_id,
-                    "Erp4us-Correlation-Id": message_id,
+                    "Nabs-Message-Id": message_id,
+                    "Nabs-Correlation-Id": message_id,
                 }
                 sequence, body = await publish(invalid_headers, invalid_envelope)
                 message = await receive(1, invalid_headers, body, sequence)

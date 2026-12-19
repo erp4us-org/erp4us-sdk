@@ -74,7 +74,7 @@ async def observe(message, nc, tenant, organization, subject, seen):
             message.subject != subject
             or envelope["tenantId"] != tenant
             or envelope.get("organizationId") != organization
-            or envelope["sourceService"] != "erp4us.master-data"
+            or envelope["sourceService"] != "nabs.master-data"
         ):
             raise RejectedMessage("outsideAssignment")
     except RejectedMessage as error:

@@ -15,8 +15,8 @@ sys.path.insert(0, str(CONTRACTS))
 from verify_observer_bundle import load_verified_bundle, read_document
 
 # Bundle explicitly supported by the historical Registry fixture.
-REVIEWED_DIGEST = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f"
-STREAM = "ERP4US_BUSINESS_EVENTS_V1"
+REVIEWED_DIGEST = "4b38c061c4df02cc4719ae77c8b6b2bb72bff2a86707b388206493a071bc1aab"
+STREAM = "NABS_BUSINESS_EVENTS_V1"
 MAX_RECORD_BYTES = 64 * 1024
 
 

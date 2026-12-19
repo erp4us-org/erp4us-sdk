@@ -1,10 +1,10 @@
-# Working in erp4us-sdk
+# Working in the NABS SDK
 
-Shared **technical** Rust libraries for the erp4us services: identity (token verification),
+Shared **technical** Rust libraries for the NABS services: identity (token verification),
 messaging, notifications, owner HTTP helpers, object storage, service runtime, exact values
 and letter layout.
 Business rules and business data models belong to the owning service in
-[erp4us](https://github.com/erp4us-org/erp4us), not here. See the
+[NABS](https://github.com/erp4us-org/erp4us), not here. See the
 [project rules](https://github.com/erp4us-org/erp4us/blob/main/AGENTS.md).
 
 - Typed errors, no panics outside tests, no `unsafe`.
