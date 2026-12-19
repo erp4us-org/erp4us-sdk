@@ -51,7 +51,7 @@ class BundleTest(unittest.TestCase):
     def test_rejects_former_envelope_authority(self):
         path = self.root / MANIFEST
         manifest = json.loads(path.read_text())
-        manifest["envelope"]["currentAuthority"] = "erp4us-org/erp4us"
+        manifest["envelope"]["currentAuthority"] = "notbs-org/core"
         path.write_text(json.dumps(manifest))
         self.assert_rejected("Invalid NATS envelope metadata")
 

@@ -115,7 +115,7 @@ jobs:
       - name: Check out a pinned Backend contract owner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: erp4us-org/erp4us
+          repository: notbs-org/core
           # Backend main merge of #308, independent of the downstream rehearsal baseline.
           ref: 5d5e6da6b279a0f1139c7a63ed7f67a5575ab375
           path: backend-preview-owner
@@ -185,7 +185,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: erp4us-org/erp4us
+          repository: notbs-org/core
           ref: main
           path: backend
           persist-credentials: false

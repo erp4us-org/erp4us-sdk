@@ -116,7 +116,7 @@ def load_verified_bundle(root, expected_digest=None):
     index = read_document(raw_index)
     if (
         index.get("bundleVersion") != "1"
-        or index.get("backendRepository") != "erp4us-org/erp4us"
+        or index.get("backendRepository") != "notbs-org/core"
         or index.get("backendRevision") != BACKEND_REVISION
     ):
         raise ValueError("Unexpected observer bundle version or backend provenance")

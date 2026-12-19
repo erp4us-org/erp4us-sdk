@@ -2,15 +2,15 @@
   "manifestVersion": "1",
   "envelope": {
     "path": "contracts/schemas/nats-envelope-v1.json",
-    "targetAuthority": "erp4us-org/erp4us-sdk",
-    "currentAuthority": "erp4us-org/erp4us-sdk",
+    "targetAuthority": "notbs-org/sdk",
+    "currentAuthority": "notbs-org/sdk",
     "protocolVersion": "1.0.0",
     "schemaVersion": "1.0.0",
     "sha256": "ec56ac2f3e14bb92d4e36d38f46c8afd8ac7c43942a8bdda38c817634d25eeb3"
   },
   "articleCompatibilityFixtures": {
     "owner": "Master Data",
-    "upstreamRepository": "erp4us-org/erp4us",
+    "upstreamRepository": "notbs-org/core",
     "upstreamRevision": "e1fb71341c6a00cd9951e82f03364633de3108c0",
     "files": {
       "contracts/schemas/nats-article-registered-v1.json": "bf51803e286d7ed577e41cae17dc21a5a319a71783aeac5bf6e02e49c766462a",

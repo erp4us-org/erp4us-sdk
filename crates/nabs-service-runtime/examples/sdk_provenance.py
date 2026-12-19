@@ -8,7 +8,7 @@ import re
 import subprocess
 import tomllib
 
-SDK_URL = "https://github.com/erp4us-org/erp4us-sdk"
+SDK_URL = "https://github.com/notbs-org/sdk"
 SDK_SOURCES = {SDK_URL, f"{SDK_URL}.git"}
 SDK_NAME = r"nabs-[a-z0-9-]{1,56}"
 TREE_ENTRY = re.compile(rf"({SDK_NAME}) v(\S+)(?: \((.*)\))?")

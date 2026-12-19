@@ -34,7 +34,7 @@ class ObserverGrantPlanTest(unittest.TestCase):
             "observedState": "unknown",
             "publisherId": PUBLISHER,
             "manifest": manifest,
-            "bundleSha256": "4b38c061c4df02cc4719ae77c8b6b2bb72bff2a86707b388206493a071bc1aab",
+            "bundleSha256": "6fb0e873737e7b680753891a7f805288de5b5bdd78c04d3e57434e6037f017bb",
             "grantPlan": {
                 "tenantId": SCOPE["tenant"],
                 "organizationId": SCOPE["organization"],

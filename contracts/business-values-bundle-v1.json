@@ -1,7 +1,7 @@
 {
   "manifestVersion": "1",
   "vocabularyVersion": "1.0.0",
-  "authority": "erp4us-org/erp4us-sdk",
+  "authority": "notbs-org/sdk",
   "files": {
     "contracts/schemas/business-values-v1.json": "f5cc42c5f3d5a7815ea0339a1fbf3575214cb44f6b191d8bbfdd206109d6f6f2",
     "contracts/examples/wp1-business-values/examples.json": "279e57c0b75fbab6735d7d648f0ea745385e97f7eff20ad744364e25400e943d"
