@@ -127,7 +127,7 @@ jobs:
           python -B tests/contracts/test_platform_observation.py --owner-root backend-preview-owner -v
       - name: Verify the notification inbox exchanges against Registry v1
         run: |
-          git -C backend-preview-owner fetch --no-tags --depth=1 origin 151c6af6b83309039ddabef34b4cb0245cc50cf9
+          git -C backend-preview-owner fetch --no-tags --depth=1 origin a5beaa630b656d23d36c3baea9237df8eb84c353
           python -B tests/contracts/registry_notification_inbox.py --owner-root backend-preview-owner
 
   broker:

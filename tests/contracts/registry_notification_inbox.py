@@ -14,9 +14,9 @@ from pinned_owner import verified_blobs
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "crates/nabs-notifications/tests/fixtures/registry-inbox-v1.json"
-REVISION = "151c6af6b83309039ddabef34b4cb0245cc50cf9"
+REVISION = "a5beaa630b656d23d36c3baea9237df8eb84c353"
 SPEC = "contracts/openapi/registry-workspace-notifications-v1.yaml"
-DIGEST = "f4287fa966657a5ed5ff0463e2a3dd7330f72e9c34bbb68dc3a6683b73b258e2"
+DIGEST = "24ebb12a0aeaf40fed12db831030344a46b2885995869201680dde31fdf9496f"
 BASE = "https://fixture.invalid/" + SPEC
 INBOX = "/v1/workspace/notifications"
 
