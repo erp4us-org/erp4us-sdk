@@ -21,3 +21,9 @@ cargo test --workspace --locked
 ```
 
 Do not add process documents, evidence files or run logs to the repository.
+
+## Product principles
+
+[Manifest](https://github.com/erp4us-org/.github/blob/main/MANIFESTO.md) · [Vision](https://github.com/erp4us-org/.github/blob/main/VISION.md) · [English manifesto](https://github.com/erp4us-org/.github/blob/main/MANIFESTO.en.md) · [English vision](https://github.com/erp4us-org/.github/blob/main/VISION.en.md)
+
+Before adding a shared abstraction, identify the duplicated technical work it removes for callers. Keep business decisions in the owning service.
