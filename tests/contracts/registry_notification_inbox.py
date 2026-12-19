@@ -24,12 +24,13 @@ INBOX = "/v1/workspace/notifications"
 def verify(owner_root):
     spec = yaml.safe_load(verified_blobs(owner_root, REVISION, {SPEC: DIGEST})[SPEC])
     validate(spec)
-    assert spec["info"]["version"] == "1.0.0"
+    assert spec["info"]["version"] == "1.1.0"
     assert spec["security"] == [{"bearer": []}]
     scopes = spec["components"]["parameters"]
-    assert [(p["name"], p["in"], p["required"]) for p in scopes.values()] == [
+    assert [(p["name"], p["in"], p.get("required", False)) for p in scopes.values()] == [
         ("X-Nabs-Tenant", "header", True),
         ("X-Nabs-Organization", "header", True),
+        ("include", "query", False),  # 1.1: optional, without it the 1.0 exchange is unchanged.
     ]
     registry = Registry().with_resource(BASE, DRAFT202012.create_resource(spec))
 
