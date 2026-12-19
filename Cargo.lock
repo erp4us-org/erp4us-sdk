@@ -951,7 +951,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "erp4us-identity"
+name = "nabs-identity"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
@@ -964,7 +964,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-letter"
+name = "nabs-letter"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide 0.8.9",
@@ -975,7 +975,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-messaging"
+name = "nabs-messaging"
 version = "0.1.0"
 dependencies = [
  "async-nats",
@@ -990,12 +990,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-notifications"
+name = "nabs-notifications"
 version = "0.1.0"
 dependencies = [
- "erp4us-identity",
- "erp4us-messaging",
- "erp4us-owner-http",
+ "nabs-identity",
+ "nabs-messaging",
+ "nabs-owner-http",
  "futures-util",
  "serde",
  "serde_json",
@@ -1006,7 +1006,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-owner-http"
+name = "nabs-owner-http"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -1022,7 +1022,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-s3"
+name = "nabs-s3"
 version = "0.1.0"
 dependencies = [
  "aws-sdk-s3",
@@ -1035,7 +1035,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-service-runtime"
+name = "nabs-service-runtime"
 version = "0.2.0"
 dependencies = [
  "axum",
@@ -1051,7 +1051,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "erp4us-values"
+name = "nabs-values"
 version = "0.1.0"
 dependencies = [
  "num-bigint",

@@ -21,15 +21,15 @@ PROTOCOL_SUPPORT = "1.0.0"
 SCHEMA_SUPPORT = "1.0.0"
 
 HEADER_FIELDS = {
-    "Erp4us-Protocol-Version": "protocolVersion",
-    "Erp4us-Schema-Version": "schemaVersion",
-    "Erp4us-Service-Version": "serviceVersion",
-    "Erp4us-Message-Id": "messageId",
-    "Erp4us-Correlation-Id": "correlationId",
-    "Erp4us-Causation-Id": "causationId",
-    "Erp4us-Source": "sourceService",
-    "Erp4us-Tenant-Id": "tenantId",
-    "Erp4us-Organization-Id": "organizationId",
+    "Nabs-Protocol-Version": "protocolVersion",
+    "Nabs-Schema-Version": "schemaVersion",
+    "Nabs-Service-Version": "serviceVersion",
+    "Nabs-Message-Id": "messageId",
+    "Nabs-Correlation-Id": "correlationId",
+    "Nabs-Causation-Id": "causationId",
+    "Nabs-Source": "sourceService",
+    "Nabs-Tenant-Id": "tenantId",
+    "Nabs-Organization-Id": "organizationId",
     "traceparent": "traceparent",
     "tracestate": "tracestate",
 }

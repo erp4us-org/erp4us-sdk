@@ -15,8 +15,8 @@ from mongo_fixture import COMPOSE, replica_set
 
 def fixture_env(**settings):
     return {
-        "ERP4US_RUNTIME_BIND": "127.0.0.1:0",
-        "ERP4US_RUNTIME_READINESS_MS": "250",
+        "NABS_RUNTIME_BIND": "127.0.0.1:0",
+        "NABS_RUNTIME_READINESS_MS": "250",
         **settings,
     }
 
@@ -24,10 +24,10 @@ def fixture_env(**settings):
 def check_invalid_config(example):
     sentinel = "synthetic-private-value"
     for settings, reason in [
-        ({}, "ERP4US_RUNTIME_MONGO_URI is required"),
-        ({"ERP4US_RUNTIME_BIND": sentinel}, "ERP4US_RUNTIME_BIND is invalid"),
-        ({"ERP4US_RUNTIME_READINESS_MS": sentinel}, "ERP4US_RUNTIME_READINESS_MS is invalid"),
-        ({"ERP4US_RUNTIME_MONGO_URI": f"bad://fixture:{sentinel}@127.0.0.1"},
+        ({}, "NABS_RUNTIME_MONGO_URI is required"),
+        ({"NABS_RUNTIME_BIND": sentinel}, "NABS_RUNTIME_BIND is invalid"),
+        ({"NABS_RUNTIME_READINESS_MS": sentinel}, "NABS_RUNTIME_READINESS_MS is invalid"),
+        ({"NABS_RUNTIME_MONGO_URI": f"bad://fixture:{sentinel}@127.0.0.1"},
          "invalid MongoDB client configuration"),
     ]:
         run = subprocess.run(
@@ -41,7 +41,7 @@ def check_invalid_config(example):
 @contextmanager
 def service(example, uri):
     with subprocess.Popen(
-        [example], env=fixture_env(ERP4US_RUNTIME_MONGO_URI=uri),
+        [example], env=fixture_env(NABS_RUNTIME_MONGO_URI=uri),
         stderr=subprocess.PIPE, text=True,
     ) as process:
         try:

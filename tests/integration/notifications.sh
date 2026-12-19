@@ -7,6 +7,6 @@ for role in ADMIN PUBLISHER READER; do
     export "NOTIFICATION_TEST_${role}_PASSWORD=fixture-$password"
 done
 if [ "$#" -eq 0 ]; then
-    set -- cargo test --locked -p erp4us-notifications --example inventory_shortage -- --ignored
+    set -- cargo test --locked -p nabs-notifications --example inventory_shortage -- --ignored
 fi
 exec sh tests/integration/messaging.sh "$@"

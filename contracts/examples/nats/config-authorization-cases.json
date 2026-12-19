@@ -3,12 +3,12 @@
     "subject": "v1.config.system.messaging-test.query.settings.get.v1",
     "headers": {
       "Content-Type": "application/json",
-      "Erp4us-Protocol-Version": "1.0.0",
-      "Erp4us-Schema-Version": "1.0.0",
-      "Erp4us-Service-Version": "0.1.0",
-      "Erp4us-Message-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
-      "Erp4us-Correlation-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
-      "Erp4us-Source": "erp4us.messaging-test-reader"
+      "Nabs-Protocol-Version": "1.0.0",
+      "Nabs-Schema-Version": "1.0.0",
+      "Nabs-Service-Version": "0.1.0",
+      "Nabs-Message-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "Nabs-Correlation-Id": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
+      "Nabs-Source": "nabs.messaging-test-reader"
     },
     "envelope": {
       "messageType": "v1.config.system.messaging-test.query.settings.get.v1",
@@ -18,7 +18,7 @@
       "messageId": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
       "correlationId": "d907c199-9e3f-4dcf-b74c-4c67862d455c",
       "timestamp": "2026-11-23T12:00:00Z",
-      "sourceService": "erp4us.messaging-test-reader",
+      "sourceService": "nabs.messaging-test-reader",
       "payload": {"key": "synthetic"}
     },
     "trusted": {
@@ -33,14 +33,14 @@
     "subject": "v1.config.ddcae139-c1e8-47d2-8b48-349cb6f30ce5.messaging-test.event.settings.changed.v1",
     "headers": {
       "Content-Type": "application/json",
-      "Erp4us-Protocol-Version": "1.0.0",
-      "Erp4us-Schema-Version": "1.0.0",
-      "Erp4us-Service-Version": "0.1.0",
-      "Erp4us-Message-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
-      "Erp4us-Correlation-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
-      "Erp4us-Source": "erp4us.messaging-test",
-      "Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
-      "Erp4us-Organization-Id": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee",
+      "Nabs-Protocol-Version": "1.0.0",
+      "Nabs-Schema-Version": "1.0.0",
+      "Nabs-Service-Version": "0.1.0",
+      "Nabs-Message-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "Nabs-Correlation-Id": "53207a94-739d-4c19-943d-f50f9be2938b",
+      "Nabs-Source": "nabs.messaging-test",
+      "Nabs-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "Nabs-Organization-Id": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee",
       "Nats-Msg-Id": "53207a94-739d-4c19-943d-f50f9be2938b"
     },
     "envelope": {
@@ -51,7 +51,7 @@
       "messageId": "53207a94-739d-4c19-943d-f50f9be2938b",
       "correlationId": "53207a94-739d-4c19-943d-f50f9be2938b",
       "timestamp": "2026-11-23T12:00:00Z",
-      "sourceService": "erp4us.messaging-test",
+      "sourceService": "nabs.messaging-test",
       "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
       "organizationId": "a5bc22e5-cf68-4cbc-8fb9-2112c07dddee",
       "actor": {"kind": "service", "id": "fixture-writer"},
@@ -98,7 +98,7 @@
         "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
         "actor": {"kind": "service", "id": "fixture-reader"}
       },
-      "headers": {"Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
+      "headers": {"Nabs-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
       "expected": "forbidden"
     },
     {
@@ -108,21 +108,21 @@
         "tenantId": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
         "actor": {"kind": "service", "id": "fixture-reader"}
       },
-      "headers": {"Erp4us-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
+      "headers": {"Nabs-Tenant-Id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"},
       "expected": "invalidWire"
     },
     {
       "name": "protocol minor is outside exact support",
       "base": "query",
       "envelope": {"protocolVersion": "1.1.0"},
-      "headers": {"Erp4us-Protocol-Version": "1.1.0"},
+      "headers": {"Nabs-Protocol-Version": "1.1.0"},
       "expected": "unsupportedProtocol"
     },
     {
       "name": "schema minor is outside exact support",
       "base": "changed",
       "envelope": {"schemaVersion": "1.1.0"},
-      "headers": {"Erp4us-Schema-Version": "1.1.0"},
+      "headers": {"Nabs-Schema-Version": "1.1.0"},
       "expected": "unsupportedSchema"
     },
     {"name": "next notification requests a snapshot", "base": "changed", "expected": "reconcile"},
@@ -179,32 +179,32 @@
         "messageType": "v1.config.87ae5f2a-c155-405a-b62a-5b6fe238db33.messaging-test.event.settings.changed.v1",
         "tenantId": "87ae5f2a-c155-405a-b62a-5b6fe238db33"
       },
-      "headers": {"Erp4us-Tenant-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
+      "headers": {"Nabs-Tenant-Id": "87ae5f2a-c155-405a-b62a-5b6fe238db33"},
       "expected": "forbidden"
     },
     {
       "name": "valid foreign organization is outside the grant",
       "base": "changed",
       "envelope": {"organizationId": "227ba87f-589d-445e-a0b0-248a052816c0"},
-      "headers": {"Erp4us-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
+      "headers": {"Nabs-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
       "expected": "forbidden"
     },
     {
       "name": "organization header disagrees with envelope",
       "base": "changed",
-      "headers": {"Erp4us-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
+      "headers": {"Nabs-Organization-Id": "227ba87f-589d-445e-a0b0-248a052816c0"},
       "expected": "invalidWire"
     },
     {
       "name": "missing organization header for an organization-scoped envelope",
       "base": "changed",
-      "headers": {"Erp4us-Organization-Id": null},
+      "headers": {"Nabs-Organization-Id": null},
       "expected": "invalidWire"
     },
     {
       "name": "matching grant cannot fix contradictory source metadata",
       "base": "changed",
-      "headers": {"Erp4us-Source": "erp4us.other"},
+      "headers": {"Nabs-Source": "nabs.other"},
       "expected": "invalidWire"
     },
     {

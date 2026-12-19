@@ -43,8 +43,8 @@ def verify_bundle(root, vendored_envelope=None):
     envelope = manifest.get("envelope")
     if not isinstance(envelope, dict) or (
         envelope.get("path") != ENVELOPE
-        or envelope.get("currentAuthority") != "erp4us-org/erp4us-sdk"
-        or envelope.get("targetAuthority") != "erp4us-org/erp4us-sdk"
+        or envelope.get("currentAuthority") != "notbs-org/sdk"
+        or envelope.get("targetAuthority") != "notbs-org/sdk"
         or not matches(V1, envelope.get("protocolVersion"))
         or not matches(V1, envelope.get("schemaVersion"))
     ):
@@ -53,7 +53,7 @@ def verify_bundle(root, vendored_envelope=None):
     article = manifest.get("articleCompatibilityFixtures")
     if not isinstance(article, dict) or (
         article.get("owner") != "Master Data"
-        or article.get("upstreamRepository") != "erp4us-org/erp4us"
+        or article.get("upstreamRepository") != "notbs-org/core"
         or not matches(r"[0-9a-f]{40}", article.get("upstreamRevision"))
     ):
         raise ValueError("Invalid Article fixture provenance")

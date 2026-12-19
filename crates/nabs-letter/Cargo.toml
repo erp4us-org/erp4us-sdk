@@ -1,0 +1,20 @@
+[package]
+name = "nabs-letter"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The A4 business letter layout of printed documents: letterhead, address window, information block, fold marks and footer"
+
+[dependencies]
+miniz_oxide = "=0.8.9"
+pdf-writer = "=0.16.0"
+png = "=0.18.1"
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

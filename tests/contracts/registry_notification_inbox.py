@@ -13,10 +13,10 @@ import yaml
 from pinned_owner import verified_blobs
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "crates/erp4us-notifications/tests/fixtures/registry-inbox-v1.json"
-REVISION = "151c6af6b83309039ddabef34b4cb0245cc50cf9"
+FIXTURE = ROOT / "crates/nabs-notifications/tests/fixtures/registry-inbox-v1.json"
+REVISION = "a5beaa630b656d23d36c3baea9237df8eb84c353"
 SPEC = "contracts/openapi/registry-workspace-notifications-v1.yaml"
-DIGEST = "f4287fa966657a5ed5ff0463e2a3dd7330f72e9c34bbb68dc3a6683b73b258e2"
+DIGEST = "24ebb12a0aeaf40fed12db831030344a46b2885995869201680dde31fdf9496f"
 BASE = "https://fixture.invalid/" + SPEC
 INBOX = "/v1/workspace/notifications"
 
@@ -24,12 +24,13 @@ INBOX = "/v1/workspace/notifications"
 def verify(owner_root):
     spec = yaml.safe_load(verified_blobs(owner_root, REVISION, {SPEC: DIGEST})[SPEC])
     validate(spec)
-    assert spec["info"]["version"] == "1.0.0"
+    assert spec["info"]["version"] == "1.1.0"
     assert spec["security"] == [{"bearer": []}]
     scopes = spec["components"]["parameters"]
-    assert [(p["name"], p["in"], p["required"]) for p in scopes.values()] == [
-        ("X-Erp4us-Tenant", "header", True),
-        ("X-Erp4us-Organization", "header", True),
+    assert [(p["name"], p["in"], p.get("required", False)) for p in scopes.values()] == [
+        ("X-Nabs-Tenant", "header", True),
+        ("X-Nabs-Organization", "header", True),
+        ("include", "query", False),  # 1.1: optional, without it the 1.0 exchange is unchanged.
     ]
     registry = Registry().with_resource(BASE, DRAFT202012.create_resource(spec))
 

@@ -1,0 +1,36 @@
+[package]
+name = "nabs-owner-http"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+problem = ["dep:axum"]
+response-headers = ["dep:http"]
+hyper-transport = [
+    "dep:form_urlencoded",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tokio",
+]
+
+[dependencies]
+axum = { version = "=0.8.9", optional = true }
+form_urlencoded = { version = "=1.2.3", optional = true }
+http = { version = "=1.5.0", optional = true }
+http-body-util = { version = "=0.1.5", optional = true }
+hyper = { version = "=1.12.0", features = ["client", "http1"], optional = true }
+hyper-util = { version = "=0.1.21", features = ["tokio"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "=1.54.1", features = ["net", "rt", "time"], optional = true }
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

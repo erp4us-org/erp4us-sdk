@@ -16,7 +16,7 @@ def verify_bundle(root, vendored_schema=None):
     if not isinstance(manifest, dict) or (
         manifest.get("manifestVersion") != "1"
         or manifest.get("vocabularyVersion") != "1.0.0"
-        or manifest.get("authority") != "erp4us-org/erp4us-sdk"
+        or manifest.get("authority") != "notbs-org/sdk"
     ):
         raise ValueError("Invalid business value bundle metadata")
     files = manifest.get("files")

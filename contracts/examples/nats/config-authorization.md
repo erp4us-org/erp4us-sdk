@@ -29,6 +29,6 @@ and principals are synthetic; nothing here is a deployed route or provider.
   `snapshotScope` overrides the result scope. `restart` keeps only the confirmed state.
 
 ```sh
-cargo test --locked -p erp4us-messaging --test wire shared_config
+cargo test --locked -p nabs-messaging --test wire shared_config
 python3 -B tests/contracts/test_config_authorization.py -v
 ```

@@ -5,7 +5,7 @@ about: Describe a SDK technical proposal, options and acceptance criteria
 
 **Problem and affected SDK users or components:**
 
-For strategic requirements and cross-repository RFCs, open or link an issue in [the main ERP4US repository](https://github.com/erp4us-org/erp4us/issues).
+For strategic requirements and cross-repository RFCs, open or link an issue in [the main NABS repository](https://github.com/notbs-org/core/issues).
 
 **Proposed approach and alternatives:**
 

@@ -42,7 +42,7 @@ async def publish_for_scope(routes, authorized_scope, subject, headers, body, *,
         raise PermissionError("No account for authorized scope")
     envelope = json.loads(body)
     if authorized_scope != (envelope["tenantId"], envelope["organizationId"]) or (
-        authorized_scope != (headers["Erp4us-Tenant-Id"], headers["Erp4us-Organization-Id"])
+        authorized_scope != (headers["Nabs-Tenant-Id"], headers["Nabs-Organization-Id"])
     ):
         raise PermissionError("Event scope does not match authorized scope")
     if replay_sequence is not None:
@@ -116,9 +116,9 @@ class OrganizationAccountsTest(unittest.IsolatedAsyncioTestCase):
             "messageId": message_id, "correlationId": message_id,
         }).encode()
         headers_b = {
-            **headers_a, "Erp4us-Organization-Id": OTHER_ORGANIZATION,
-            "Nats-Msg-Id": message_id, "Erp4us-Message-Id": message_id,
-            "Erp4us-Correlation-Id": message_id,
+            **headers_a, "Nabs-Organization-Id": OTHER_ORGANIZATION,
+            "Nats-Msg-Id": message_id, "Nabs-Message-Id": message_id,
+            "Nabs-Correlation-Id": message_id,
         }
 
         js_a = await self.provision("a", subject)
@@ -224,7 +224,7 @@ class OrganizationAccountsTest(unittest.IsolatedAsyncioTestCase):
         scope_b = (tenant, OTHER_ORGANIZATION)
         body_a = json.dumps(envelope_a).encode()
         body_b = json.dumps({**envelope_a, "organizationId": OTHER_ORGANIZATION}).encode()
-        headers_b = {**headers_a, "Erp4us-Organization-Id": OTHER_ORGANIZATION}
+        headers_b = {**headers_a, "Nabs-Organization-Id": OTHER_ORGANIZATION}
         js_a = await self.provision("a", subject)
         js_b = await self.provision("b", subject)
         observer_a, core_a, replies_a = await self.observe_account("a", subject)
@@ -333,9 +333,9 @@ class OrganizationAccountsTest(unittest.IsolatedAsyncioTestCase):
             "messageId": message_id, "correlationId": message_id,
         }).encode()
         headers = {
-            **headers, "Erp4us-Organization-Id": organization,
-            "Nats-Msg-Id": message_id, "Erp4us-Message-Id": message_id,
-            "Erp4us-Correlation-Id": message_id,
+            **headers, "Nabs-Organization-Id": organization,
+            "Nats-Msg-Id": message_id, "Nabs-Message-Id": message_id,
+            "Nabs-Correlation-Id": message_id,
         }
         ack = await js.publish(subject, body, headers=headers)
         self.assertEqual(ack.stream, STREAM)

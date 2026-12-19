@@ -10,19 +10,19 @@
     {
       "name": "higher protocol minor",
       "envelope": {"protocolVersion": "1.1.0"},
-      "headers": {"Erp4us-Protocol-Version": "1.1.0"},
+      "headers": {"Nabs-Protocol-Version": "1.1.0"},
       "expected": "unsupportedProtocol"
     },
     {
       "name": "higher payload patch",
       "envelope": {"schemaVersion": "1.0.1"},
-      "headers": {"Erp4us-Schema-Version": "1.0.1"},
+      "headers": {"Nabs-Schema-Version": "1.0.1"},
       "expected": "unsupportedSchema"
     },
     {
       "name": "consistent foreign organization",
       "envelope": {"organizationId": "847afe67-a7b1-4128-ab14-dec450c74b05"},
-      "headers": {"Erp4us-Organization-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
+      "headers": {"Nabs-Organization-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
       "expected": "scopeDenied"
     },
     {
@@ -32,7 +32,7 @@
         "tenantId": "847afe67-a7b1-4128-ab14-dec450c74b05",
         "messageType": "v1.business.847afe67-a7b1-4128-ab14-dec450c74b05.inventory.event.notification.raised.v1"
       },
-      "headers": {"Erp4us-Tenant-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
+      "headers": {"Nabs-Tenant-Id": "847afe67-a7b1-4128-ab14-dec450c74b05"},
       "expected": "scopeDenied"
     },
     {
@@ -42,8 +42,8 @@
     },
     {
       "name": "unexpected source",
-      "envelope": {"sourceService": "erp4us.registry"},
-      "headers": {"Erp4us-Source": "erp4us.registry"},
+      "envelope": {"sourceService": "nabs.registry"},
+      "headers": {"Nabs-Source": "nabs.registry"},
       "expected": "producerDenied"
     },
     {
@@ -79,7 +79,7 @@
     {
       "name": "correlation cannot cite the current event",
       "envelope": {"correlationId": "619aff27-2184-4346-ad4d-75619884dc06"},
-      "headers": {"Erp4us-Correlation-Id": "619aff27-2184-4346-ad4d-75619884dc06"},
+      "headers": {"Nabs-Correlation-Id": "619aff27-2184-4346-ad4d-75619884dc06"},
       "expected": "invalidCorrelation"
     },
     {

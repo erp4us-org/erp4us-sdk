@@ -195,8 +195,8 @@ class ArticleObserverTest(unittest.IsolatedAsyncioTestCase):
     def fresh_event(self):
         message_id = str(uuid4())
         return (
-            {**self.headers, "Nats-Msg-Id": message_id, "Erp4us-Message-Id": message_id,
-             "Erp4us-Correlation-Id": message_id},
+            {**self.headers, "Nats-Msg-Id": message_id, "Nabs-Message-Id": message_id,
+             "Nabs-Correlation-Id": message_id},
             {**self.envelope, "messageId": message_id, "correlationId": message_id},
         )
 
@@ -249,17 +249,17 @@ class ArticleObserverTest(unittest.IsolatedAsyncioTestCase):
         replay = await self.publish(subject, replay_headers, envelope)
         foreign_headers, foreign_body = self.fresh_event()
         await self.publish(
-            other_subject, {**foreign_headers, "Erp4us-Tenant-Id": OTHER_SCOPE},
+            other_subject, {**foreign_headers, "Nabs-Tenant-Id": OTHER_SCOPE},
             {**foreign_body, "tenantId": OTHER_SCOPE, "messageType": other_subject},
         )
         expected = [f"observed sequence={first}", f"duplicate sequence={replay}"]
         rejected_sequences = []
         for field, header, value, reason in (
-            ("tenantId", "Erp4us-Tenant-Id", OTHER_SCOPE, "invalidEnvelope"),
-            ("organizationId", "Erp4us-Organization-Id", OTHER_SCOPE, "outsideAssignment"),
-            ("sourceService", "Erp4us-Source", "erp4us.other-service", "outsideAssignment"),
-            ("protocolVersion", "Erp4us-Protocol-Version", "1.0.1", "unsupportedProtocol"),
-            ("schemaVersion", "Erp4us-Schema-Version", "1.0.1", "unsupportedSchema"),
+            ("tenantId", "Nabs-Tenant-Id", OTHER_SCOPE, "invalidEnvelope"),
+            ("organizationId", "Nabs-Organization-Id", OTHER_SCOPE, "outsideAssignment"),
+            ("sourceService", "Nabs-Source", "nabs.other-service", "outsideAssignment"),
+            ("protocolVersion", "Nabs-Protocol-Version", "1.0.1", "unsupportedProtocol"),
+            ("schemaVersion", "Nabs-Schema-Version", "1.0.1", "unsupportedSchema"),
         ):
             invalid_headers, invalid_body = self.fresh_event()
             sequence = await self.publish(
@@ -347,7 +347,7 @@ class ArticleObserverTest(unittest.IsolatedAsyncioTestCase):
         pending = await self.publish(self.subject, *self.fresh_event())
         foreign_headers, foreign_body = self.fresh_event()
         await self.publish(
-            self.other_subject, {**foreign_headers, "Erp4us-Tenant-Id": OTHER_SCOPE},
+            self.other_subject, {**foreign_headers, "Nabs-Tenant-Id": OTHER_SCOPE},
             {**foreign_body, "tenantId": OTHER_SCOPE, "messageType": self.other_subject},
         )
         changed = await self.js.add_consumer(

@@ -40,9 +40,9 @@ def check_version_metadata(subject, headers, body, name):
     assert parts[0] == "v" + body["protocolVersion"].split(".")[0], name
     assert parts[-1] == "v" + body["schemaVersion"].split(".")[0], name
     for field, header in (
-        ("protocolVersion", "erp4us-protocol-version"),
-        ("schemaVersion", "erp4us-schema-version"),
-        ("serviceVersion", "erp4us-service-version"),
+        ("protocolVersion", "nabs-protocol-version"),
+        ("schemaVersion", "nabs-schema-version"),
+        ("serviceVersion", "nabs-service-version"),
     ):
         values = [
             value for key, value in headers.items()
@@ -67,7 +67,7 @@ for field, header in (
     ("tenantId", "Tenant-Id"),
     ("organizationId", "Organization-Id"),
 ):
-    assert headers["Erp4us-" + header] == body[field]
+    assert headers["Nabs-" + header] == body[field]
 assert headers["Nats-Msg-Id"] == body["messageId"]
 assert headers["Content-Type"] == "application/json"
 for field, invalid in (

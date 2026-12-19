@@ -40,7 +40,7 @@ def outcome(validator, subject, headers, body):
         return "invalidWire"
     if (decoded["tenantId"], decoded["organizationId"]) != (TENANT, ORGANIZATION):
         return "scopeDenied"
-    if decoded["sourceService"] != "erp4us.inventory" or decoded["actor"]["id"] != SERVICE_ACTOR:
+    if decoded["sourceService"] != "nabs.inventory" or decoded["actor"]["id"] != SERVICE_ACTOR:
         return "producerDenied"
     message = decoded["messageId"]
     correlation = decoded["correlationId"]
